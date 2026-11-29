@@ -1,7 +1,7 @@
 import { testTime } from "./test-time.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -189,8 +189,11 @@ try {
     const missingLinks = missingPackedDocumentLinks(packedFiles, file => readFileSync(join(installedRoot, file), 'utf8'));
     if (missingLinks.length > 0) throw new Error(`Packed documentation has missing targets: ${missingLinks.join(', ')}`);
     assertPackedMarkdownMatches(packedFiles, file => readFileSync(join(installedRoot, file), 'utf8'), file => readFileSync(join(repoRoot, file), 'utf8'));
+    // npm initializes CommonJS projects. Both generated probe modules must opt into ESM.
     const aliasProbe = readFileSync(join(repoRoot, 'test/helpers/workspace-alias-probe.ts'), 'utf8')
-      .replace('../../src/services/pm-runner.ts', '@unbrained/pm-web/dist/services/pm-runner.js');
+      .replace('../../src/services/pm-runner.ts', '@unbrained/pm-web/dist/services/pm-runner.js')
+      .replace("'./probe.ts'", "'./probe.mts'");
+    copyFileSync(join(repoRoot, 'test/helpers/probe.ts'), join(scenarioRoot, 'probe.mts'));
     const probeFile = join(scenarioRoot, 'workspace-alias-probe.mts');
     writeFileSync(probeFile, `${aliasProbe}\nawait workspaceAliasProbe(process.argv[2]);\n`);
     run(scenario.manager === 'bun' ? bunCommand : process.execPath, [probeFile, join(scenarioRoot, 'alias-tracker')], scenarioRoot, scenarioEnvironment);

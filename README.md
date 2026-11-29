@@ -178,7 +178,7 @@ pm web doctor --json
 | `PM_WEB_STARTUP_TIMEOUT_MS` | No | Detached health deadline (default: 30000 ms; `--startup-timeout` takes precedence) |
 | `PM_WEB_STATE_DIR` | No | Directory for the `--detach` pidfile used by `pm web stop` (default: OS temp dir) |
 | `PROJECTS_ROOT` | No | Host-mounted root for persistent pm workspaces (default: `/app/projects`) |
-| `PM_WEB_PM_CONCURRENCY` | No | Maximum concurrent child processes for CLI-only fallback commands (default: `8`); fallback commands for one workspace always serialize |
+| `PM_WEB_PM_CONCURRENCY` | No | Maximum concurrent pm commands across trackers (default `8`). Commands sharing a tracker serialize, including SDK and CLI work. |
 | `PM_WEB_PM_CLIENT_CACHE_MAX` | No | Maximum number of least-recently-used workspace `PmClient` instances retained per server process (default: `256`) |
 | `PM_CLI_BIN` | No | Explicit pm CLI executable path (default: packaged CLI, then `pm` from `PATH`) |
 | `PM_WEB_DB_POOL_MAX` | No | PostgreSQL pool size including one dedicated realtime listener (default: `20`, minimum: `2`) |
@@ -197,6 +197,12 @@ pm web doctor --json
 | `OIDC_COOKIE_SECRET` | With OIDC | Dedicated secret for signed, short-lived login state; at least 32 characters in production |
 | `OIDC_SCOPES` | No | Requested scopes (default: `openid profile email`) |
 | `OIDC_REQUIRE_VERIFIED_EMAIL` | No | Reject identities without a provider-verified email when `true` |
+
+The runner and project-deletion tests exercise one-slot serialization and canonicalize
+temporary roots before observing storage hooks. To repeat those probes against the test
+database, run `PM_WEB_PM_CONCURRENCY=1 node scripts/with-test-db.ts node --test --test-concurrency=2 test/pm-runner.test.ts test/workspace-alias.test.ts test/projects-routes.test.ts test/fixture-resources.test.ts`.
+A missed checkpoint names the child, queue admission or eviction hook. A teardown
+that interrupts acquisition disposes the resource and rejects the interrupted setup.
 
 New pm-web projects configure local Ollama search automatically and install the `pm-graph` package into the project workspace (from npm, via the per-project package catalog). Graph GET/HEAD requests only read the installed export model or the built-in fallback and never install or activate extensions. Editors can choose **Enable pm-graph** in the graph view, which calls `POST /api/projects/:projectId/pm/graph/provision` with CSRF protection; viewers keep access to the fallback graph and cannot provision. Provisioning retries are idempotent. Neo4j graph rows are scoped per pm-web project so syncing one project does not overwrite another.
 

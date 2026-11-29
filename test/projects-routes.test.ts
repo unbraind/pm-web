@@ -12,12 +12,13 @@ import { failedFixtureSetup } from './helpers/fixture-resources.ts';
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { singleCommandSlot, singleSlotTests, waitForProbe } from "./helpers/probe.ts";
 import { deferred } from "./helpers/deferred.ts";
 import { getPmClient, getProjectDir, runSerialized } from "../src/services/pm-runner.ts";
 import { pool } from '../src/db.ts';
 import { PmClient } from '@unbrained/pm-cli/sdk';
 import { createPlainContractTracker } from "./helpers/plain-contract-tracker.ts";
-import { chmod, mkdir, mkdtemp, lstat, readdir, readFile, readlink, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, lstat, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -109,7 +110,7 @@ async function patchProject(
  * denied request. Mirrors the pattern established by `extensions-routes.test.ts`.
  */
 async function setupFsHarness(): Promise<{ restore: () => Promise<void>; logPath: string }> {
-  const root = await mkdtemp(path.join(tmpdir(), "pm-web-projects-"));
+  const root = await mkdtemp(path.join(await realpath(tmpdir()), "pm-web-projects-"));
   try {
   const fakePm = path.join(root, "fake-pm.cjs");
   const logPath = path.join(root, "commands.log");
@@ -402,18 +403,18 @@ test('projects: deletion refuses when an ancestor symlink is retargeted while it
   const requests: Promise<unknown>[] = [];
   try {
     const held = runSerialized(cwd, () => hold.promise, holding.resolve); requests.push(held);
-    await holding.promise;
+    await waitForProbe('project deletion hold', holding.promise, held);
     Reflect.set(fs.promises, 'realpath', new Proxy(original, { apply(target, receiver, args) {
       if (watch && String(args[0]) === cwd) discovery.resolve();
       return Reflect.apply(target, receiver, args);
     } }));
     watch = true;
     const deletion = authedFetch(server, owner, `/api/projects/${project.id}`, { method: 'DELETE' }); requests.push(deletion);
-    await discovery.promise;
+    await waitForProbe('project deletion discovery', discovery.promise, deletion);
     watch = false;
     // Admissions are ordered, so this one is pinned only after the deletion joined the admitted queue.
     const after = runSerialized(cwd, async () => undefined, queued.resolve); requests.push(after);
-    await queued.promise;
+    await waitForProbe('project deletion queue admission', queued.promise, after);
     await rm(parent);
     await symlink(parentB, parent, link);
     hold.resolve();
@@ -548,18 +549,21 @@ test('projects: deletion owns its row and queue through commit while unrelated p
     await assert.rejects(stat(cwd), (error: NodeJS.ErrnoException) => error.code === 'ENOENT');
     watchSecond = true;
     const second = authedFetch(server, owner, `/api/projects/${project.id}`, { method: 'DELETE' }); requests.push(second);
-    await earlyLookup.promise; // Metadata discovery may precede the lock; cleanup still waits for the tracker queue.
+    await waitForProbe('second project deletion discovery', earlyLookup.promise, second); // Metadata discovery may precede the lock; cleanup still waits for the tracker queue.
     watchSecond = false;
     const admission = runSerialized(cwd, async () => {
       queuedWork = true;
       return (await pool.query('SELECT id FROM pm_projects WHERE id=$1', [project.id])).rowCount;
     }, queued.resolve); requests.push(admission);
-    await queued.promise;
+    await waitForProbe('post-deletion admission', queued.promise, admission);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(queuedWork, false, 'physical admissions must wait through the project-row commit');
-    const independent = await authedFetch(server, owner, `/api/projects/${other.id}`, { method: 'DELETE' });
-    assert.equal(independent.status, 200, 'an unrelated project must proceed while this deletion is held');
+    const independent = authedFetch(server, owner, `/api/projects/${other.id}`, { method: 'DELETE' }); requests.push(independent);
+    if (!singleCommandSlot()) {
+      assert.equal((await waitForProbe('independent deletion command slot', independent)).status, 200);
+    }
     await controller.query('SELECT pg_advisory_unlock($1)', [controllerPid]);
+    assert.equal((await independent).status, 200);
     assert.equal((await first).status, 200);
     assert.equal((await second).status, 404, 'the waiting delete must refuse the old project after commit');
     assert.equal(await admission, 0, 'queued work must only observe the committed row removal');
@@ -631,7 +635,7 @@ test('projects: ancestor retarget during eviction refuses without changing eithe
   let deletion: Promise<Response> | undefined;
   try {
     deletion = authedFetch(server, owner, `/api/projects/${project.id}`, { method: 'DELETE' });
-    await eviction.entered;
+    await waitForProbe('physical eviction leaf lstat', eviction.entered, deletion);
     await rm(parent); await symlink(otherParent, parent, process.platform === 'win32' ? 'junction' : 'dir');
     eviction.release();
     const response = await deletion;
@@ -644,8 +648,8 @@ test('projects: ancestor retarget during eviction refuses without changing eithe
     await assertDeletionRemoves(server, owner, project.id, originalDirectory);
     assert.deepEqual(await storageSnapshot(otherDirectory), beforeOther, 'retry must also leave the other tracker unchanged');
   } finally {
-    eviction.release(); await deletion;
-    eviction.restore();
+    eviction.release(); eviction.restore();
+    await Promise.allSettled([deletion]);
     await rm(parent, { force: true }); await rename(originalParent, parent);
     await rm(otherParent, { recursive: true, force: true });
   }
@@ -661,7 +665,7 @@ test('projects: leaf replacement during eviction refuses the new inode and prese
   let deletion: Promise<Response> | undefined;
   try {
     deletion = authedFetch(server, owner, `/api/projects/${project.id}`, { method: 'DELETE' });
-    await eviction.entered;
+    await waitForProbe('physical eviction leaf lstat', eviction.entered, deletion);
     await rename(cwd, saved); moved = true;
     const replacement = await createPlainContractTracker(cwd);
     await replacement.client.create({ type: 'Task', title: 'Replacement inode must survive' });
@@ -673,8 +677,8 @@ test('projects: leaf replacement during eviction refuses the new inode and prese
     assert.equal(response.status, 409, await response.text());
     assert.equal((await pool.query('SELECT id FROM pm_projects WHERE id=$1', [project.id])).rowCount, 1);
   } finally {
-    eviction.release(); await deletion;
-    eviction.restore();
+    eviction.release(); eviction.restore();
+    await Promise.allSettled([deletion]);
     if (moved) { await rm(cwd, { recursive: true, force: true }); await rename(saved, cwd); }
   }
 });
@@ -691,4 +695,18 @@ test('projects: deleting a leaf symlink unlinks only the leaf and preserves its 
   await assertDeletionRemoves(server, owner, project.id, leaf);
   assert.deepEqual(await storageSnapshot(target), before);
   assert.equal((await pool.query('SELECT id FROM pm_projects WHERE id=$1', [other.id])).rowCount, 1);
+});
+
+/** Exercise the real deletion hooks under both constrained runner settings on every host. */
+test('deletion probes complete with a symlinked temporary directory and one command slot', async t => {
+  const base = await mkdtemp(path.join(tmpdir(), 'project-probe-prefix-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const physical = path.join(base, 'physical'), logical = path.join(base, 'logical');
+  await mkdir(physical);
+  await symlink(physical, logical, process.platform === 'win32' ? 'junction' : 'dir');
+  const stdout = await singleSlotTests(import.meta.url, [
+    '--test-name-pattern=^projects: (ancestor retarget during eviction|leaf replacement during eviction|deletion owns its row)',
+  ], 60_000, { DATABASE_URL: process.env.DATABASE_URL, JWT_SECRET: process.env.JWT_SECRET,
+    PM_WEB_TEST_SCHEMA_READY: process.env.PM_WEB_TEST_SCHEMA_READY, TMPDIR: logical, TMP: logical, TEMP: logical });
+  assert.match(stdout, /# pass 3\b/);
 });
