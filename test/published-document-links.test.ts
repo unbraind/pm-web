@@ -204,7 +204,7 @@ test('Markdown blob destinations are consumed once without truncated bare URL co
   for (const document of [
     `[readme](${url})`, `![image](${url})`, `[readme](<${url}>)`,
     `[readme](${url} "${titleUrl}")`, `[readme](${url} "Title (with parentheses) ${titleUrl}")`, `[readme][ref]\n[ref]: ${url}`,
-    `[readme][ref]\n[ref]: <${url}>`, `[readme][ref]\n[ref]: ${url} "${titleUrl}"`, `[readme][ref]\n[ref]: ${url} "[title](${titleUrl})"`, `<${url}>`, url,
+    `[readme][ref]\n[ref]: <${url}>`, `[readme][ref]\n\n[ref]: ${url} "${titleUrl}"`, `[readme][ref]\n\n[ref]: ${url} "[title](${titleUrl})"`, `<${url}>`, url,
   ]) {
     assert.deepEqual(markdownDestinations(document), [url], document);
     const calls: string[] = [];
@@ -301,4 +301,65 @@ test('Markdown URL escapes and character references are decoded exactly once for
   assert.deepEqual(missingPackedDocumentLinks([files[0]!], () => document), [
     'docs/readme.md: a&b(c).md', String.raw`docs/readme.md: a\(b).md`,
   ]);
+});
+
+test('compact reference compatibility preserves every destination rendered from the original paragraph', () => {
+  const blob = 'https://github.com/unbraind/pm-web/blob/main/';
+  const visible = [
+    ['[broken](missing.md)', 'missing.md'],
+    ['![missing](picture.png)', 'picture.png'],
+    [`[broken](${blob}missing.md)`, `${blob}missing.md`],
+    [`${blob}missing.md`, `${blob}missing.md`],
+  ];
+  for (const [markup, destination] of visible) {
+    for (const [open, close] of [['"', '"'], ["'", "'"], ['(', ')']]) {
+      for (const separation of [' ', '\n', '\r\n  ', '\r']) {
+        const definition = `[r]: README.md${separation}${open} ${markup} ${close}`;
+        const source = `[guide][r]\n${definition}`;
+        assert.ok(markdownDestinations(source).includes(destination), source);
+      }
+    }
+  }
+  const reviewExample = '[guide][r]\n[r]: README.md\n"[broken](missing.md)"';
+  assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => reviewExample), ['README.md: missing.md']);
+  const genuineDefinition = '[guide][r]\n\n[r]: README.md\n"[title](ignored.md)"';
+  assert.deepEqual(markdownDestinations(genuineDefinition), ['README.md']);
+  assert.deepEqual(markdownDestinations('[guide][r]\n[r]:\n  nested.md'), ['nested.md']);
+  const malformed = '[guide][r]\n[r]: \x60 [broken](ignored.md) \x60';
+  assert.deepEqual(markdownDestinations(malformed), []);
+});
+
+test('GFM table cells delimit inlines independently while ordinary code spans stay excluded', () => {
+  const blob = 'https://github.com/unbraind/pm-web/blob/main/';
+  for (const ticks of ['`', '``', '```']) {
+    const table = [
+      '| A | B | C |',
+      '| --- | --- | --- |',
+      `| ${ticks} | [guide](missing.md) ${blob}missing.md | ${ticks} |`,
+      '| cell | `[code](ignored.md)` | ![pic](image.png) |',
+    ].join('\n');
+    assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => table), ['README.md: missing.md', 'README.md: image.png']);
+    assert.deepEqual(missingRevisionLinks(table, () => 'absent'), { missing: [`${blob}missing.md`], unresolved: [] });
+  }
+});
+
+test('GFM footnote continuation blocks retain destinations without exposing code examples', () => {
+  const blob = 'https://github.com/unbraind/pm-web/blob/main/';
+  for (const indent of ['    ', '\t']) {
+    const footnote = [
+      'Note[^audit].',
+      '',
+      '[^audit]: First paragraph.',
+      '',
+      `${indent}[guide](missing.md) and ${blob}missing.md`,
+      '',
+      `${indent}> ![picture](image.png)`,
+      '',
+      `${indent}~~~md`, `${indent}[code](ignored.md) ${blob}ignored.md`, `${indent}~~~`,
+      '',
+      `${indent}    [indented](ignored.md)`,
+    ].join('\n');
+    assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => footnote), ['README.md: missing.md', 'README.md: image.png']);
+    assert.deepEqual(missingRevisionLinks(footnote, () => 'absent'), { missing: [`${blob}missing.md`], unresolved: [] });
+  }
 });

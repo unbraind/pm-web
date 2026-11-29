@@ -41,10 +41,13 @@ the suites above enforce these contracts. Inspection of lint, duplication and
 docstring scripts showed source-code scopes, whereas packaging and document-link
 checks read README, CHANGELOG, nested published Markdown and tracker receipts.
 
-The published-document audit reads Markdown link and image destinations, reference
-definitions (including unused ones), and repository blob URLs in prose. Code
-spans, fenced or indented code blocks, and link titles can contain examples
-without creating audit targets. Both the npm and Bun packed-consumer checks
+The published-document audit reads GitHub Flavored Markdown link and image
+destinations, including table cells, footnote continuations, reference definitions
+and repository blob URLs in prose. Code spans, fenced or indented code blocks,
+and parsed link titles can contain examples without creating audit targets.
+For a legacy compact reference followed by its definition on the next line,
+the audit also checks the definition's destination while retaining the links
+rendered from the original paragraph. Both npm and Bun packed-consumer checks
 resolve relative destinations against the tarball inventory.
 The publish verifier also examines every tracked file for a shell shebang, so
 even docs-only CI retains both release verification commands.

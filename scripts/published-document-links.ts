@@ -1,6 +1,8 @@
 import { posix } from 'node:path';
 import { parse, postprocess, preprocess } from 'micromark';
-import { gfmAutolinkLiteral } from 'micromark-extension-gfm-autolink-literal';
+import { gfm } from 'micromark-extension-gfm';
+// The GFM bundle does not expose the autolink extension's token types.
+import type {} from 'micromark-extension-gfm-autolink-literal';
 import { decodeString } from 'micromark-util-decode-string';
 
 /** Whether a repository object can be checked in this checkout. */
@@ -8,9 +10,9 @@ export type RevisionPresence = 'present' | 'absent' | 'unresolved';
 
 const blobPrefix = 'https://github.com/unbraind/pm-web/blob/';
 
-/** Tokenize CommonMark plus GitHub's bare URL syntax, including nested block and inline content. */
+/** Tokenize GitHub Flavored Markdown, including nested block and inline content. */
 function markdownEvents(document: string) {
-  const parser = parse({ extensions: [gfmAutolinkLiteral()] });
+  const parser = parse({ extensions: [gfm()] });
   return postprocess(parser.document().write(preprocess()(document, 'utf8', true)));
 }
 
@@ -23,30 +25,32 @@ export function stripFencedCode(document: string): string {
   return lines.filter(line => line !== undefined).join('\n');
 }
 
-/** Preserve the audit's compact standalone reference followed immediately by its matching definition. */
-function linkAuditEvents(document: string) {
-  const events = markdownEvents(document);
-  const parts: string[] = [];
-  let copied = 0;
-  for (const [phase, token] of events) {
-    if (phase !== 'enter' || token.type !== 'paragraph') continue;
-    const paragraph = document.slice(token.start.offset, token.end.offset);
-    const use = /^!?\[[^[\]\r\n]*\]\[(?<label>[^\]\r\n]+)\][ \t]*(?:\r\n?|\n)(?= {0,3}\[\k<label>\]:)/i.exec(paragraph);
-    if (use) {
-      const end = token.start.offset + use[0].length;
-      parts.push(document.slice(copied, end), '\n');
-      copied = end;
+/**
+ * Audit a legacy compact reference followed immediately by its matching definition.
+ * A standalone parse can add the definition's destination. All rendered links
+ * still come from the original source, where a definition cannot interrupt a paragraph.
+ */
+function compactReferenceDestination(paragraph: string): string | undefined {
+  const use = /^!?\[[^[\]\r\n]*\]\[(?<label>[^\]\r\n]+)\][ \t]*(?:\r\n?|\n)(?= {0,3}\[\k<label>\]:)/i.exec(paragraph);
+  if (!use) return undefined;
+  for (const [phase, token, context] of markdownEvents(paragraph.slice(use[0].length))) {
+    if (phase === 'enter' && token.type === 'definitionDestinationString') {
+      return decodeString(context.sliceSerialize(token));
     }
+    if (phase === 'exit' && (token.type === 'definition' || token.type === 'paragraph')) break;
   }
-  return copied ? markdownEvents(parts.join('') + document.slice(copied)) : events;
+  return undefined;
 }
 
 /** Read link and image destinations, including unused reference definitions and prose blob URLs. */
 export function markdownDestinations(document: string): string[] {
   const destinations = new Set<string>();
-  for (const [phase, token, context] of linkAuditEvents(document)) {
+  for (const [phase, token, context] of markdownEvents(document)) {
     if (phase !== 'enter') continue;
-    if (token.type === 'resourceDestinationString' || token.type === 'definitionDestinationString') {
+    if (token.type === 'paragraph') {
+      const destination = compactReferenceDestination(document.slice(token.start.offset, token.end.offset));
+      if (destination !== undefined) destinations.add(destination);
+    } else if (token.type === 'resourceDestinationString' || token.type === 'definitionDestinationString') {
       destinations.add(decodeString(context.sliceSerialize(token)));
     } else if (token.type === 'autolinkProtocol' || token.type === 'literalAutolinkHttp') {
       const url = context.sliceSerialize(token);
