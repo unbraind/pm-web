@@ -13,6 +13,8 @@ import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
+import { readAcrossStorageSwitch } from './helpers/workspace-alias-probe.ts';
+import { waitForProbe } from './helpers/probe.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
@@ -217,12 +219,12 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
       admissions[index]!.resolve();
     })));
   try {
-    await metadataReady.promise;
+    await waitForProbe('alias metadata discovery', metadataReady.promise, queued);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(admittedEarly, false, 'no alias may be admitted while its metadata resolution is held');
     metadataReleased = true;
     releaseMetadata.resolve();
-    await Promise.all(admissions.map(admission => admission.promise));
+    await waitForProbe('directory alias admissions', Promise.all(admissions.map(a => a.promise)), queued);
     await change('update-item', pmRoot, item.id);
     assert.equal(entered, false, 'resolved read binding overtook the existing relative-root queue');
   } finally {
@@ -236,16 +238,17 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
 /** Initial authorization does not permit storage reads after a separately committed queued revocation. */
 test('revocation while an authorized read is queued prevents its storage callback', async t => {
   const { viewer, project, cwd, item } = await fixture(t);
-  let release!: () => void, selected!: () => void;
-  const held = runOnPinnedStorage(await pinProjectStorage(cwd), () => new Promise<void>(resolve => { release = resolve; }));
+  let selected!: () => void;
+  const gate = deferred<void>();
+  const held = runOnPinnedStorage(await pinProjectStorage(cwd), () => gate.promise);
   const authorized = new Promise<void>(resolve => { selected = resolve; });
   let called = false;
   const pending = readAuthorizedProject(viewer.id, project.id, async reader => { called = true; return reader.get(item.id); }, selected);
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
   try {
-    await authorized;
+    await waitForProbe('authorized read admission', authorized, refused);
     await change('revoke', project.id, viewer.id);
-  } finally { release(); }
+  } finally { gate.resolve(); await Promise.allSettled([held, refused]); }
   await held;
   await refused;
   assert.equal(called, false, 'final authorization alone must not allow the storage callback to run');
@@ -325,9 +328,10 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
       else seen = (await reader.complete()).items.find(row => row.id === item.id)?.title ?? '';
       return seen;
     });
-    await started;
-    await retarget(cwd, storageB);
-    continueRead();
+    try {
+      await waitForProbe(`authorized ${method} read`, started, pending);
+      await retarget(cwd, storageB);
+    } finally { continueRead(); await Promise.allSettled([pending]); }
     await assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 409, method);
     assert.equal(seen, item.title, method);
     assert.notEqual(seen, 'SWITCHED-TARGET', method);
@@ -335,19 +339,19 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
 
   await retarget(cwd, storageA);
   const admitted = (await pinProjectStorage(cwd));
-  let release!: () => void;
-  const held = runOnPinnedStorage(admitted, () => new Promise<void>(resolve => { release = resolve; }));
+  const gate = deferred<void>();
+  const held = runOnPinnedStorage(admitted, () => gate.promise);
   let entered = false;
   let selected!: () => void;
   const authorized = new Promise<void>(resolve => { selected = resolve; });
   const queued = readAuthorizedProject(viewer.id, project.id, async () => { entered = true; return 1; }, selected);
   const refused = assert.rejects(queued, error => error instanceof ProjectReadError && error.status === 409);
   try {
-    await authorized;
+    await waitForProbe('authorized read admission', authorized, refused);
     await retarget(cwd, storageB);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(entered, false, 'queued read followed the new target while holding the old tracker queue');
-  } finally { release(); }
+  } finally { gate.resolve(); await Promise.allSettled([held, refused]); }
   await held;
   await refused;
   assert.equal(entered, false);
@@ -374,60 +378,30 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
     trackerSeen = (await reader.get(item.id)).item.title ?? '';
     return trackerSeen;
   });
-  await trackerStarted;
-  await retarget(path.join(storageA, '.agents', 'pm'), trackerB);
-  trackerContinue();
+  try {
+    await waitForProbe('authorized tracker read', trackerStarted, trackerRead);
+    await retarget(path.join(storageA, '.agents', 'pm'), trackerB);
+  } finally { trackerContinue(); await Promise.allSettled([trackerRead]); }
   await assert.rejects(trackerRead, error => error instanceof ProjectReadError && error.status === 409);
   assert.equal(trackerSeen, item.title);
   await retarget(path.join(storageA, '.agents', 'pm'), trackerA);
 
   for (const timeoutMs of [undefined, 30_000]) for (const jsonOutput of [false, true]) {
     await retarget(cwd, storageA);
-    const pin = (await pinProjectStorage(cwd));
-    let releaseCommand!: () => void;
-    const commandHeld = runOnPinnedStorage(pin, () => new Promise<void>(resolve => { releaseCommand = resolve; }));
-    let settled = false;
-    let admitted!: () => void;
-    const admission = new Promise<void>(resolve => { admitted = resolve; });
-    const command = runPm({ userId: owner.id, slug: project.slug, args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned: admitted }).then(result => { settled = true; return result; });
-    await admission;
-    await retarget(cwd, storageB);
-    assert.equal(settled, false, `json ${String(jsonOutput)} followed the retargeted workspace`);
-    releaseCommand();
-    const result = await command;
-    await commandHeld;
+    const result = await readAcrossStorageSwitch(cwd, `${timeoutMs ? 'CLI' : 'SDK'} ${jsonOutput ? 'JSON' : 'TOON'}`,
+      onStoragePinned => runPm({ userId: owner.id, slug: project.slug, args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned }),
+      () => retarget(cwd, storageB));
     assert.equal(result.ok, true, result.stderr);
     assert.match(result.stdout, new RegExp(item.title));
     assert.doesNotMatch(result.stdout, /SWITCHED-TARGET/);
   }
   await retarget(cwd, storageA);
-  const historicalPin = (await pinProjectStorage(cwd));
-  let releaseHistory!: () => void;
-  const historyHeld = runOnPinnedStorage(historicalPin, () => new Promise<void>(resolve => { releaseHistory = resolve; }));
-  let historySettled = false;
-  let historyAdmitted!: () => void;
-  const historyAdmission = new Promise<void>(resolve => { historyAdmitted = resolve; });
-  const historical = runGetItemAt(owner.id, project.slug, item.id, '1', historyAdmitted).then(result => { historySettled = true; return result; });
-  await historyAdmission;
-  await retarget(cwd, storageB);
-  assert.equal(historySettled, false, 'historical read followed the retargeted workspace');
-  releaseHistory();
-  assert.equal((await historical).document.metadata.title, item.title);
-  await historyHeld;
+  const historical = await readAcrossStorageSwitch(cwd, 'historical read',
+    admitted => runGetItemAt(owner.id, project.slug, item.id, '1', admitted), () => retarget(cwd, storageB));
+  assert.equal(historical.document.metadata.title, item.title);
   await retarget(cwd, storageA);
-  const listPin = (await pinProjectStorage(cwd));
-  let releaseList!: () => void;
-  const listHeld = runOnPinnedStorage(listPin, () => new Promise<void>(resolve => { releaseList = resolve; }));
-  let listSettled = false;
-  let listAdmitted!: () => void;
-  const listAdmission = new Promise<void>(resolve => { listAdmitted = resolve; });
-  const listed = readCompletePmItems(owner.id, project.slug, false, true, false, listAdmitted).then(result => { listSettled = true; return result; });
-  await listAdmission;
-  await retarget(cwd, storageB);
-  assert.equal(listSettled, false, 'complete read followed the retargeted workspace');
-  releaseList();
-  const complete = await listed;
-  await listHeld;
+  const complete = await readAcrossStorageSwitch(cwd, 'complete read',
+    admitted => readCompletePmItems(owner.id, project.slug, false, true, false, admitted), () => retarget(cwd, storageB));
   assert.equal(complete.ok, true, complete.ok ? '' : complete.stderr);
   assert.equal(complete.ok && complete.result.items.some(row => row.title === 'SWITCHED-TARGET'), false);
   assert.equal(complete.ok && complete.result.items.some(row => row.id === item.id), true);
@@ -483,7 +457,7 @@ test('revocation during the final asynchronous storage check refuses the read re
     return result;
   });
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
-  try { await paused; await change('revoke', project.id, viewer.id); }
+  try { await waitForProbe('final read metadata', paused, refused); await change('revoke', project.id, viewer.id); }
   finally {
     release();
     try { await refused; } finally { Reflect.set(fs.promises, 'realpath', original); }
