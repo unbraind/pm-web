@@ -239,7 +239,16 @@ async function runProcess(cwd, args, options = {}) {
     });
 }
 /** Spawn pm against storage captured when the operation joined the workspace queue. */
-function runPinnedProcess(storage, args, options = {}) {
+async function runPinnedProcess(storage, args, options = {}) {
+    try {
+        await assertPhysicalProjectStorage(storage);
+    }
+    catch (error) {
+        if (error instanceof ProjectStorageChangedError || error instanceof StorageDiscoveryTimeoutError) {
+            return { ok: false, stdout: "", stderr: error.message };
+        }
+        throw error;
+    }
     return runProcess(storage.workspace, args, { ...options, pmPath: storage.tracker });
 }
 /** Resolve aliases and dangling targets; unresolvable paths retain a non-throwing lexical identity. */
@@ -268,17 +277,17 @@ async function physicalWorkspacePath(workspace) {
 /** Refuse a changed or unprovable storage binding before touching project data. */
 export class ProjectStorageChangedError extends Error {
     /** Report only a fixed refusal, without retaining paths or provider diagnostics. */
-    constructor() { super('Project storage changed while its deletion waited; nothing was removed.'); }
+    constructor() { super('Project storage changed during the operation.'); }
 }
-/** Capture without following the leaf; missing entries stay distinct from unreadable identities. */
-async function storageEntryStamp(file) {
+/** Capture without following the leaf. A resolved fallback through a loop names no accessible object. */
+async function storageEntryStamp(file, lookup = "entry") {
     try {
         const info = await fs.promises.lstat(file, { bigint: true });
         return { device: info.dev.toString(), inode: info.ino.toString(), symlink: info.isSymbolicLink(), directory: info.isDirectory() };
     }
     catch (error) {
         const code = error.code;
-        return code === 'ENOENT' || code === 'ENOTDIR' ? null : undefined;
+        return code === 'ENOENT' || code === 'ENOTDIR' || (lookup === 'resolved' && code === 'ELOOP') ? null : undefined;
     }
 }
 /** Treat an unreadable identity as unprovable, even if both snapshots failed. */
@@ -308,12 +317,17 @@ async function pinWorkspaceStorage(workspace, relativeTracker) {
     const logicalParent = path.dirname(absolute), leaf = path.basename(absolute);
     const parent = await physicalWorkspacePath(logicalParent);
     const parentStamp = await storageEntryStamp(parent);
-    const leafStamp = await storageEntryStamp(path.join(parent, leaf));
+    const entryPath = path.join(parent, leaf);
+    const leafStamp = await storageEntryStamp(entryPath);
     // An ELOOP fallback can still canonicalize its accessible parent without following the leaf.
     if (physical === absolute && leafStamp?.symlink)
-        physical = path.join(parent, leaf);
-    return { workspace: physical, tracker: await physicalWorkspacePath(path.join(physical, relativeTracker)),
-        entry: { logicalParent, parent, leaf, parentStamp, leafStamp } };
+        physical = entryPath;
+    const tracker = await physicalWorkspacePath(path.join(physical, relativeTracker));
+    const [workspaceStamp, trackerStamp] = await Promise.all([
+        physical === entryPath ? leafStamp : storageEntryStamp(physical, "resolved"),
+        storageEntryStamp(tracker, "resolved"),
+    ]);
+    return { workspace: physical, tracker, workspaceStamp, trackerStamp, entry: { logicalParent, parent, leaf, parentStamp, leafStamp } };
 }
 /** Identify shared tracker storage even when only the tracker, rather than its workspace, is a symlink. */
 async function physicalWorkspaceIdentity(workspace) {
@@ -413,18 +427,61 @@ async function runQueuedStorage(storage, work) {
  * @param userId - The owning user's id.
  * @param slug - The project slug.
  * @param prefix - The pm item-id prefix for the workspace.
+ * @param onCreatedStorage - Receives verified cleanup authority for a directory created by this call.
+ * @returns The storage used for initialization and both follow-ups.
  */
-export async function initProject(userId, slug, prefix) {
-    const dir = getProjectDir(userId, slug);
-    await fs.promises.mkdir(dir, { recursive: true });
-    const result = await runSerialized(dir, storage => runPinnedProcess(storage, [
-        "workspace", "init", "--workspace", storage.workspace, "--prefix", prefix,
-        "--defaults", "--agent-guidance", "skip",
-    ], { timeoutMs: 15_000 }));
-    if (!result.ok)
-        throw new Error(result.stderr || "pm init failed");
-    await configureLocalOllamaSearch(dir);
-    await ensureGraphExtension(userId, slug);
+export async function initProject(userId, slug, prefix, onCreatedStorage) {
+    const dir = path.resolve(getProjectDir(userId, slug));
+    const logicalParent = path.dirname(dir);
+    await fs.promises.mkdir(logicalParent, { recursive: true });
+    const { parent, parentStamp } = await boundedStorageDiscovery(async () => {
+        const parent = await physicalWorkspacePath(logicalParent);
+        const parentStamp = await storageEntryStamp(parent);
+        if (!parentStamp?.directory)
+            throw new ProjectStorageChangedError();
+        return { parent, parentStamp };
+    });
+    const target = path.join(parent, path.basename(dir));
+    const created = await fs.promises.mkdir(target, { recursive: true }) === target;
+    const createdStamp = created ? await boundedStorageDiscovery(() => storageEntryStamp(target)) : undefined;
+    if (created && !createdStamp?.directory)
+        throw new ProjectStorageChangedError();
+    return admitStorage(async () => {
+        const pin = await pinWorkspaceStorage(target, path.join('.agents', 'pm'));
+        if (pin.entry.parent !== parent || !sameStorageEntry(parentStamp, pin.entry.parentStamp)
+            || (created && !sameStorageEntry(createdStamp, pin.entry.leafStamp)))
+            throw new ProjectStorageChangedError();
+        return { ...pin, entry: { ...pin.entry, logicalParent } };
+    }, async (admitted) => {
+        await assertProjectStorage(admitted);
+        const result = await runPinnedProcess(admitted, [
+            "workspace", "init", "--workspace", admitted.workspace, "--prefix", prefix,
+            "--defaults", "--agent-guidance", "skip",
+        ], { timeoutMs: 15_000 });
+        const storage = await validateInitializedStorage(admitted);
+        if (created)
+            onCreatedStorage?.(storage);
+        if (!result.ok)
+            throw new Error(result.stderr || "pm init failed");
+        await configureLocalOllamaSearch(storage);
+        await provisionGraphExtension(async (args, timeoutMs) => {
+            await assertProjectStorage(storage);
+            return runPinnedProcess(storage, args, { timeoutMs });
+        });
+        await assertProjectStorage(storage);
+        return storage;
+    });
+}
+/** The init command may create a missing tracker at the already pinned path. */
+async function validateInitializedStorage(admitted) {
+    const trackerStamp = admitted.trackerStamp === null
+        ? await boundedStorageDiscovery(() => storageEntryStamp(admitted.tracker, "resolved"))
+        : admitted.trackerStamp;
+    if (trackerStamp && !trackerStamp.directory)
+        throw new ProjectStorageChangedError();
+    const storage = { ...admitted, trackerStamp };
+    await assertProjectStorage(storage);
+    return storage;
 }
 /**
  * Write local Ollama search settings into a project's `settings.json`.
@@ -433,10 +490,12 @@ export async function initProject(userId, slug, prefix) {
  * an SDK read snapshot; the SDK preserves opaque keys, serializes concurrent
  * writes and appends verified workspace history under its workspace lock.
  *
- * @param projectDir - The project workspace directory.
+ * @param projectDir - The admitted storage or a workspace to pin for a standalone settings update.
  */
 export async function configureLocalOllamaSearch(projectDir) {
-    const pmRoot = path.join(projectDir, ".agents", "pm");
+    const storage = typeof projectDir === 'string' ? await pinProjectStorage(projectDir) : projectDir;
+    await assertProjectStorage(storage);
+    const pmRoot = storage.tracker;
     if (!await pathExists(getSettingsPath(pmRoot)))
         return;
     const { settings, warnings } = await readSettingsWithMetadata(pmRoot);
@@ -447,6 +506,7 @@ export async function configureLocalOllamaSearch(projectDir) {
     settings.providers.ollama.base_url = OLLAMA_BASE_URL;
     settings.providers.ollama.model = OLLAMA_EMBEDDING_MODEL;
     settings.vector_store.lancedb.path = ".agents/pm/search/lancedb/";
+    await assertProjectStorage(storage);
     await writeSettings(pmRoot, settings, "web.configure-local-ollama-search");
 }
 /**
@@ -483,11 +543,11 @@ export class PmWebCompleteListReceiptError extends Error {
  * the extensions routes' catalog join.
  */
 export async function readProjectExtensionStates(projectDir) {
-    return readPinnedProjectExtensionStates(await pinProjectStorage(projectDir));
+    return runSerialized(projectDir, storage => readExtensionInventory((args, timeoutMs) => runPinnedProcess(storage, args, { timeoutMs })));
 }
-/** Read inventory against the same admitted storage used by the provisioning transaction. */
-async function readPinnedProjectExtensionStates(storage) {
-    const result = await runOnPinnedStorage(storage, pin => runPinnedProcess(pin, ["extension", "--json"], { timeoutMs: 15_000 }));
+/** Read inventory through the caller's admitted command runner. */
+async function readExtensionInventory(run) {
+    const result = await run(["extension", "--json"], 15_000);
     const states = new Map();
     if (!result.ok || !result.stdout) {
         return { ok: false, states, error: result.stderr || "pm extension --json failed" };
@@ -521,9 +581,6 @@ async function readPinnedProjectExtensionStates(storage) {
  * mid-download. A hung install still terminates, just later.
  */
 export const INSTALL_COMMAND_TIMEOUT_MS = 180_000;
-async function runExtensionCommand(storage, args, timeoutMs) {
-    return runOnPinnedStorage(storage, pin => runPinnedProcess(pin, args, { timeoutMs }));
-}
 let graphProvisionInventoryHook;
 /** @internal Pause after real inventory so regressions can retarget a tracker before installation. */
 export function setGraphProvisionInventoryHookForTest(hook) {
@@ -542,17 +599,16 @@ const pendingGraphProvisions = new Map();
  * the verified `npm:pm-graph` constant.
  *
  * Explicit editor provisioning and graph sync call this; GET routes must never do so.
- * Graph sync calls this before `pm pm-graph export`,
- * and {@link initProject} calls it on project creation, so the user-facing
- * graph behaviour is unchanged.
+ * Graph sync calls this before `pm pm-graph export`. Project initialization
+ * uses the same provisioning routine inside its existing queue reservation.
  */
 export async function ensureGraphExtension(userId, slug) {
     const storage = await pinProjectStorage(getProjectDir(userId, slug));
-    const identity = storage.tracker;
+    const identity = JSON.stringify([storage.tracker, storage.trackerStamp]);
     const pending = pendingGraphProvisions.get(identity);
     if (pending)
         return pending;
-    const provision = provisionGraphExtension(storage);
+    const provision = runOnPinnedStorage(storage, pin => provisionGraphExtension((args, timeoutMs) => runPinnedProcess(pin, args, { timeoutMs })));
     pendingGraphProvisions.set(identity, provision);
     try {
         return await provision;
@@ -562,7 +618,7 @@ export async function ensureGraphExtension(userId, slug) {
     }
 }
 /** Perform one explicit provisioning transaction; concurrent callers share its result. */
-async function provisionGraphExtension(storage) {
+async function provisionGraphExtension(run) {
     // Resolve the verified npm install spec from the catalog — never a raw path.
     const npmSpec = resolveNpmSpec("pm-graph");
     if (!npmSpec) {
@@ -573,7 +629,7 @@ async function provisionGraphExtension(storage) {
             error: "pm-graph is not present in the package catalog.",
         };
     }
-    const inventory = await readPinnedProjectExtensionStates(storage);
+    const inventory = await readExtensionInventory(run);
     if (!inventory.ok) {
         return { ok: false, installed: false, active: false, error: inventory.error };
     }
@@ -582,7 +638,7 @@ async function provisionGraphExtension(storage) {
     const installed = Boolean(graphState);
     const active = Boolean(graphState?.active && graphState?.enabled);
     if (!installed) {
-        const install = await runExtensionCommand(storage, ["install", npmSpec, "--project"], INSTALL_COMMAND_TIMEOUT_MS);
+        const install = await run(["install", npmSpec, "--project"], INSTALL_COMMAND_TIMEOUT_MS);
         if (!install.ok) {
             return {
                 ok: false,
@@ -593,7 +649,7 @@ async function provisionGraphExtension(storage) {
         }
     }
     if (!active) {
-        const activate = await runExtensionCommand(storage, ["extension", "activate", "pm-graph", "--project"]);
+        const activate = await run(["extension", "activate", "pm-graph", "--project"]);
         if (!activate.ok) {
             return {
                 ok: false,
@@ -767,13 +823,14 @@ export async function evictPmClient(pmRoot) {
         pmClientCache.delete((await pmClientIdentity(pmRoot)).key);
     }
     else {
-        await boundedStorageDiscovery(async () => { await assertPinnedProjectEntry(pmRoot); return pmRoot; });
+        await assertProjectStorage(pmRoot);
         pmClientCache.delete(JSON.stringify([pmRoot.tracker, pmRoot.workspace]));
     }
 }
 /** Read SDK command ownership for the project layer used by isolated maintenance processes. */
 export async function readProjectCommandOwners(projectDir) {
     return runSerialized(projectDir, async (storage) => {
+        await assertPhysicalProjectStorage(storage);
         const result = await pmClientForPinned(storage).packageDescribe(undefined, { project: true });
         const owners = result.details.command_ownership;
         if (!result.ok || !Array.isArray(owners))
@@ -833,8 +890,10 @@ export function assertObservationalInventoryWarnings(warnings) {
  * Static contribution inventories with no item types remain compatible with observational reads.
  */
 export async function observationalItemFolders(storage) {
+    await assertPhysicalProjectStorage(storage);
     const { settings, warnings } = await readSettingsWithMetadata(storage.tracker);
     assertObservationalInventoryWarnings(warnings);
+    await assertPhysicalProjectStorage(storage);
     const discovered = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
     if (discovered.effective.some(extension => (extension.contributions?.item_types?.length ?? 0) > 0
         || (extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined))) {
@@ -846,10 +905,16 @@ export async function observationalItemFolders(storage) {
 /** Certify an observational corpus only while the SDK/schema folder inventory remains proven and unchanged. */
 export async function readObservationalCompleteList(storage, includeBody = false) {
     const folders = await observationalItemFolders(storage);
+    await assertPhysicalProjectStorage(storage);
     const result = await listAllComplete({ includeBody }, { pmRoot: storage.tracker, cwd: storage.workspace, noExtensions: true });
     if (JSON.stringify(await observationalItemFolders(storage)) !== JSON.stringify(folders))
         throw new Error('Item-folder inventory changed during the read.');
     return certifyPmWebCompleteList(result);
+}
+/** Certify an extension-aware corpus after validating its resolved workspace and tracker objects. */
+async function readCompletePinnedItems(storage, includeBody) {
+    await assertPhysicalProjectStorage(storage);
+    return certifyPmWebCompleteList(await pmClientForPinned(storage).listAllComplete({ includeBody }));
 }
 /**
  * Read and certify every item in a project through the public high-level SDK.
@@ -873,9 +938,10 @@ export async function readCompletePmItems(userId, slug, includeBody = false, noE
         try {
             const result = noExtensions
                 ? await readObservationalCompleteList(storage, includeBody)
-                : certifyPmWebCompleteList(await pmClientForPinned(storage).listAllComplete({ includeBody }));
+                : await readCompletePinnedItems(storage, includeBody);
             if (sourceOrder) {
                 // Only identifiers/order come from this light scan; heavy collections stay in certified rows.
+                await assertPhysicalProjectStorage(storage);
                 const sourceItems = await listAllItemMetadataLight(storage.tracker);
                 const certifiedById = new Map(result.items.map((item) => [item.id, item]));
                 const items = sourceItems.map((item) => {
@@ -1018,7 +1084,6 @@ function withPositionals(action, positionals, options) {
  * into `stdout`, so routes that read either field keep working.
  */
 async function runPmInProcess(opts, storage) {
-    const client = pmClientForPinned(storage);
     const { action, options, positionals } = parsePmArgs(opts.args);
     // The linked-test runner consumes repeatable JSON entries as an array;
     // unlike `add`, the SDK does not normalize a single `addJson` string.
@@ -1026,7 +1091,8 @@ async function runPmInProcess(opts, storage) {
         options.addJson = [options.addJson];
     }
     try {
-        const result = await client.run(action, {
+        await assertPhysicalProjectStorage(storage);
+        const result = await pmClientForPinned(storage).run(action, {
             options: withPositionals(action, positionals, options),
         });
         const stdout = JSON.stringify(result) ?? "";
@@ -1194,31 +1260,62 @@ async function commandOwnershipError(storage, expected, env) {
  *   invalid ref or a version/timestamp outside the available history range.
  */
 export async function runGetItemAt(userId, slug, itemId, ref, onStoragePinned = () => { }) {
-    return runSerialized(getProjectDir(userId, slug), storage => getItemAt(itemId, ref, { pmRoot: storage.tracker, cwd: storage.workspace }), onStoragePinned);
+    return runSerialized(getProjectDir(userId, slug), async (storage) => {
+        await assertPhysicalProjectStorage(storage);
+        return getItemAt(itemId, ref, { pmRoot: storage.tracker, cwd: storage.workspace });
+    }, onStoragePinned);
+}
+/** Compare the resolved directory identities shared by project checks and alias-pinned commands. */
+function assertDirectoryStamps(storage, workspace, tracker) {
+    if (!sameStorageEntry(storage.workspaceStamp, workspace) || !sameStorageEntry(storage.trackerStamp, tracker)) {
+        throw new ProjectStorageChangedError();
+    }
+}
+/** A command may keep using its original alias target only while the captured objects still exist there. */
+export async function assertPhysicalProjectStorage(storage) {
+    await boundedStorageDiscovery(async () => {
+        const [workspace, tracker] = await Promise.all([
+            storageEntryStamp(storage.workspace, "resolved"),
+            storageEntryStamp(storage.tracker, "resolved"),
+        ]);
+        assertDirectoryStamps(storage, workspace, tracker);
+    });
+}
+/** Revalidate the captured physical parent, leaf stamps and tracker binding within the discovery deadline. */
+export function assertProjectStorage(storage, directory) {
+    return boundedStorageDiscovery(() => assertPinnedProjectEntry(storage, directory));
 }
 /** Verify the admitted object and its logical binding; validation reads never become mutation paths. */
-async function assertPinnedProjectEntry(storage) {
+async function assertPinnedProjectEntry(storage, directory) {
     const { entry } = storage;
+    if (directory !== undefined && path.resolve(directory) !== path.join(entry.logicalParent, entry.leaf))
+        throw new ProjectStorageChangedError();
     const parentStamp = await storageEntryStamp(entry.parent);
-    const leafStamp = await storageEntryStamp(path.join(entry.parent, entry.leaf));
-    const workspace = await physicalWorkspacePath(path.join(entry.parent, entry.leaf));
+    const entryPath = path.join(entry.parent, entry.leaf);
+    const leafStamp = await storageEntryStamp(entryPath);
+    const workspace = await physicalWorkspacePath(entryPath);
     const tracker = await physicalWorkspacePath(path.join(storage.workspace, '.agents', 'pm'));
     const boundParent = await physicalWorkspacePath(entry.logicalParent);
     if (entry.parentStamp?.symlink || boundParent !== entry.parent
         || !sameStorageEntry(entry.parentStamp, parentStamp) || !sameStorageEntry(entry.leafStamp, leafStamp)
         || workspace !== storage.workspace || tracker !== storage.tracker)
         throw new ProjectStorageChangedError();
+    const [workspaceStamp, trackerStamp] = await Promise.all([
+        workspace === entryPath ? leafStamp : storageEntryStamp(workspace, "resolved"),
+        storageEntryStamp(tracker, "resolved"),
+    ]);
+    assertDirectoryStamps(storage, workspaceStamp, trackerStamp);
 }
 /**
  * Remove only the admitted project entry after eviction succeeds and its identity is revalidated.
  * Every mutation uses the captured physical parent plus leaf. A leaf symlink is unlinked without
  * recursing into its target. A captured missing entry needs no filesystem mutation.
  *
- * @param storage - Admission-time parent, leaf inode/device and physical SDK cache identities.
+ * @param storage - Admission-time path and directory identities for the parent, leaf, workspace and tracker.
  */
 export async function deleteProjectDir(storage) {
     await evictPmClient(storage);
-    await boundedStorageDiscovery(async () => { await assertPinnedProjectEntry(storage); return storage; });
+    await assertProjectStorage(storage);
     const entry = storage.entry;
     if (entry.leafStamp === null && (entry.parentStamp === null || entry.parentStamp?.directory))
         return;

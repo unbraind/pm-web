@@ -15,6 +15,8 @@ import fs from "node:fs";
 import { singleCommandSlot, singleSlotTests, waitForProbe } from "./helpers/probe.ts";
 import { deferred } from "./helpers/deferred.ts";
 import { getPmClient, getProjectDir, runSerialized } from "../src/services/pm-runner.ts";
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
+import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
 import { pool } from '../src/db.ts';
 import { PmClient } from '@unbrained/pm-cli/sdk';
 import { createPlainContractTracker } from "./helpers/plain-contract-tracker.ts";
@@ -475,6 +477,108 @@ test('projects: successful filesystem cleanup permits deletion of present and ab
     assert.equal((await pool.query('SELECT id FROM pm_projects WHERE id=$1', [project.id])).rowCount, 0);
     assert.equal((await authedFetch(server, owner, `/api/projects/${project.id}`)).status, 404);
   }
+});
+
+/** A synthetic metadata change must stop creation and retain its row and partial workspace for cleanup. */
+test('projects: initialization keeps its admission pin for settings, graph and failure cleanup', async t => {
+  const { server, owner } = await setupProjectsTest(t);
+  setLogLevel(t, 'error');
+  const logs = captureLogs(t);
+  const commandLog = process.env.FAKE_PM_LOG!;
+  const { pmRoot } = await createPlainContractTracker(path.join(path.dirname(commandLog), 'template'));
+  const baseline = await readFile(path.join(pmRoot, 'settings.json'));
+  for (const stage of ['settings', 'graph', 'cleanup']) {
+    await t.test(stage, async t => {
+      const directory = getProjectDir(owner.id, stage);
+      await writeFile(commandLog, '');
+      // Only this private CLI fixture runs. Its marker selects the operation boundary.
+      await writeFile(process.env.PM_CLI_BIN!, String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const cmd = process.argv[2];
+fs.appendFileSync(process.env.FAKE_PM_LOG, cmd + '\n');
+if (cmd === 'workspace') {
+  fs.cpSync(${JSON.stringify(pmRoot)}, '.agents/pm', { recursive: true });
+  fs.writeFileSync('.agents/pm/fixture', 'preserve');
+  if (${JSON.stringify(stage)} === 'cleanup') process.exit(1);
+}
+process.stdout.write(JSON.stringify({details:{extensions:[]}}));
+`);
+      const marker = stage === 'graph' ? 'extension' : 'workspace';
+      reportChangedInode(t, directory, () => fs.readFileSync(commandLog, 'utf8').includes(marker));
+      const response = await authedFetch(server, owner, '/api/projects', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: stage, prefix: stage }),
+      });
+      assert.equal(response.status, 500);
+      assert.equal((await response.json() as { cleanup_pending?: boolean }).cleanup_pending, true);
+      assert.equal((await stat(directory)).isDirectory(), true);
+      assert.equal(await readFile(path.join(directory, '.agents/pm/fixture'), 'utf8'), 'preserve');
+      if (stage !== 'graph') assert.deepEqual(await readFile(path.join(directory, '.agents/pm/settings.json')), baseline);
+      const rows = await pool.query('SELECT id FROM pm_projects WHERE user_id=$1 AND slug=$2', [owner.id, stage]);
+      assert.equal(rows.rowCount, 1);
+      const commands = (await readFile(commandLog, 'utf8')).trim().split('\n');
+      assert.deepEqual(commands, stage === 'graph' ? ['workspace', 'extension'] : ['workspace']);
+    });
+  }
+  const events = logs.map(line => JSON.parse(line) as { event: string; project_hash?: string; message?: string });
+  const pending = events.filter(event => event.event === 'project_cleanup_pending');
+  assert.equal(pending.length, 3);
+  assert.ok(pending.every(event => /^[a-f0-9]{64}$/.test(event.project_hash ?? '')));
+  const errors = events.filter(event => event.event === 'create_project_error');
+  assert.equal(errors.length, 3, 'every pending cleanup retains its original creation diagnostic');
+  assert.ok(errors.every(event => event.message === 'Server operation failed (private details redacted)'));
+});
+
+/** Rollback may retire a fresh directory and row only when this request created the storage. */
+test('projects: failed initialization cleans its own directory and preserves pre-existing storage', async t => {
+  const { server, owner } = await setupProjectsTest(t);
+  await writeFile(process.env.PM_CLI_BIN!, '#!/usr/bin/env node\nprocess.exit(1);\n');
+  const existing = getProjectDir(owner.id, 'existing');
+  await mkdir(existing, { recursive: true });
+  await writeFile(path.join(existing, 'marker'), 'keep');
+  for (const name of ['fresh', 'existing']) {
+    const response = await authedFetch(server, owner, '/api/projects', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, prefix: name }),
+    });
+    assert.equal(response.status, 500);
+    const body = await response.json() as { cleanup_pending?: boolean };
+    assert.equal(body.cleanup_pending, name === 'existing' ? true : undefined);
+    assert.equal((await pool.query('SELECT id FROM pm_projects WHERE user_id=$1 AND slug=$2', [owner.id, name])).rowCount, name === 'existing' ? 1 : 0);
+  }
+  assert.equal(await readFile(path.join(existing, 'marker'), 'utf8'), 'keep');
+  assert.equal(fs.existsSync(getProjectDir(owner.id, 'fresh')), false);
+});
+
+/** Compensation must be tied to the creation stamp, even when subsequent discovery is internally consistent. */
+test('projects: initialization refuses a directory identity change between creation and admission', async t => {
+  const { server, owner } = await setupProjectsTest(t);
+  const directory = getProjectDir(owner.id, 'new-project');
+  const cliMarker = path.join(path.dirname(process.env.PM_CLI_BIN!), 'called');
+  await writeFile(process.env.PM_CLI_BIN!, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(cliMarker)}, 'unexpected initialization');
+process.exit(1);
+`);
+  let discoveryStarted = false;
+  const realpath = fs.promises.realpath;
+  await mkdir(path.dirname(directory), { recursive: true });
+  const physicalDirectory = path.join(await realpath(path.dirname(directory)), path.basename(directory));
+  t.mock.method(fs.promises, 'realpath', async (candidate: string) => {
+    if (path.resolve(candidate) === physicalDirectory) {
+      discoveryStarted = true;
+    }
+    return realpath(candidate);
+  });
+  reportChangedInode(t, directory, () => discoveryStarted);
+  const response = await authedFetch(server, owner, '/api/projects', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'New project', prefix: 'new' }),
+  });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Failed to create project', cleanup_pending: true });
+  assert.equal(discoveryStarted, true);
+  assert.equal((await stat(directory)).isDirectory(), true);
+  assert.equal(fs.existsSync(cliMarker), false);
+  assert.equal((await pool.query('SELECT id FROM pm_projects WHERE user_id=$1 AND slug=$2', [owner.id, 'new-project'])).rowCount, 1);
 });
 
 /** Failed initialization must also keep its row when a real cleanup obstruction prevents rollback. */

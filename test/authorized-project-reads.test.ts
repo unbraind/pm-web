@@ -6,11 +6,13 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import fs, { existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
 import { readAcrossStorageSwitch } from './helpers/workspace-alias-probe.ts';
@@ -232,6 +234,114 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
     release();
     try { await held; await queued; }
     finally { Reflect.set(fs.promises, 'realpath', original); }
+  }
+});
+
+/** Queue one read behind its physical tracker, change its fixture, and verify the callback stayed blocked. */
+async function assertQueuedStorageRefusal(cwd: string, principal: string, projectId: string, changeStamp: () => void): Promise<void> {
+  let called = false;
+  const release = deferred<void>(), selected = deferred<void>();
+  const hold = runOnPinnedStorage(await pinProjectStorage(cwd), () => release.promise);
+  const result = readAuthorizedProject(principal, projectId, async () => { called = true; }, selected.resolve);
+  const refused = assert.rejects(result, error => error instanceof ProjectReadError && error.status === 409);
+  try {
+    await waitForProbe('authorized read admission', selected.promise, refused);
+    changeStamp();
+  } finally { release.resolve(); await Promise.allSettled([hold, refused]); }
+  await hold;
+  await refused;
+  assert.equal(called, false);
+}
+
+/** Recreated directory metadata invalidates queued authority even when both path strings stay identical. */
+test('authorized reads refuse changed admission stamps before invoking the reader', async t => {
+  const { viewer, project, cwd } = await fixture(t);
+  let admitted = false;
+  reportChangedInode(t, cwd, () => admitted);
+  await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { admitted = true; });
+});
+
+/** An unchanged alias is valid, but neither of its resolved directories may change identity while queued. */
+test('authorized reads refuse changed identities behind unchanged directory aliases', async t => {
+  const { root, cwd, viewer, project, item } = await fixture(t);
+  const workspace = path.join(root, 'workspace-target');
+  const tracker = path.join(root, 'tracker-target');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await rename(cwd, workspace);
+  await symlink(workspace, cwd, linkType);
+  const trackerLink = path.join(workspace, '.agents', 'pm');
+  await rename(trackerLink, tracker);
+  await symlink(tracker, trackerLink, linkType);
+  assert.equal(await readAuthorizedProject(viewer.id, project.id, async reader => (await reader.get(item.id)).item.id), item.id);
+
+  for (const [label, directory] of [['workspace', workspace], ['tracker', tracker]] as const) {
+    await t.test(label, async t => {
+      let changed = false;
+      reportChangedInode(t, directory, () => changed);
+      await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { changed = true; });
+      changed = false;
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, async reader => {
+        const id = (await reader.get(item.id)).item.id;
+        changed = true;
+        return id;
+      }), error => error instanceof ProjectReadError && error.status === 409);
+    });
+  }
+});
+
+/** Verify the transport maps a pin conflict to the documented status with no item body. */
+test('GET reports changed admission stamps as HTTP 409', async t => {
+  const { viewer, project, cwd, server, item } = await fixture(t);
+  let observations = 0;
+  reportChangedInode(t, cwd, () => ++observations > 1);
+  const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/get/${item.id}`);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+});
+
+/** Simulate a changed tracker only after the scoped complete read reaches settings metadata. */
+test('complete reads report tracker changes during the scoped operation as HTTP 409', async t => {
+  const { viewer, project, pmRoot, server } = await fixture(t);
+  const settings = path.join(fs.realpathSync(pmRoot), 'settings.json');
+  // The board also reads contracts before calling complete().
+  for (const [endpoint, precedingReads] of [['search?q=needle', 1], ['board', 2], ['export', 1], ['calendar.ics', 1]] as const) {
+    for (const method of ['GET', 'HEAD']) {
+      await t.test(`${method} ${endpoint}`, async t => {
+        let settingsObserved = false;
+        let completedSettingsReads = 0;
+        let changed = false;
+        reportChangedInode(t, pmRoot, () => {
+          if (settingsObserved) {
+            completedSettingsReads++;
+            settingsObserved = false;
+          }
+          return changed;
+        });
+        const observedStat = t.mock.method(fs.promises, 'stat', new Proxy(fs.promises.stat, {
+          async apply(target, receiver, args) {
+            const result = await Reflect.apply(target, receiver, args);
+            if (String(args[0]) === settings) {
+              if (completedSettingsReads === precedingReads) changed = true;
+              settingsObserved = true;
+            }
+            return result;
+          },
+        }));
+        // SDK cache validation samples the settings stat even on a cache hit.
+        syncBuiltinESMExports();
+        try {
+          const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`, { method });
+          assert.equal(changed, true, 'both the preflight and the scoped settings reads ran');
+          assert.equal(response.status, 409);
+          assert.equal(response.headers.get('cache-control'), 'no-store, private');
+          if (method === 'GET') assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+          else assert.equal(await response.text(), '');
+        } finally {
+          observedStat.mock.restore();
+          syncBuiltinESMExports();
+        }
+      });
+    }
   }
 });
 

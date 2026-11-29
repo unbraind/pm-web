@@ -1,7 +1,7 @@
 import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
 import { readProjectAccess, type ProjectAccess } from './project-access.ts';
-import { getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader {
@@ -43,21 +43,13 @@ function grantIdentity(access: ProjectAccess): string {
   return JSON.stringify([access.id, access.ownerUserId, access.slug, access.permission]);
 }
 
-/**
- * Resolve storage inside the directory adapter.
- *
- * The identity includes the physical workspace and tracker, not only the logical
- * directory. Retargeting either symlink changes the identity and must refuse the read.
- *
- * @param access - Live project grant used to locate the workspace.
- * @returns The storage captured for this check and the comparable identity.
- */
-async function binding(access: ProjectAccess): Promise<{ storage: PinnedProjectStorage; identity: string }> {
-  const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
-  return {
-    storage,
-    identity: JSON.stringify(['storage', grantIdentity(access), storage.workspace, storage.tracker]),
-  };
+/** Report storage changes consistently wherever a scoped read detects them. */
+async function withStorageConflict<T>(operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); }
+  catch (error) {
+    if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
+    throw error;
+  }
 }
 
 /** Construct only capabilities supported by the pinned directory SDK, with extension activation disabled. */
@@ -92,29 +84,43 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
 export async function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}): Promise<T> {
   const access = await readProjectAccess(pool, principal, projectId);
   if (!access) throw new ProjectReadError(404);
-  const selected = await binding(access);
-  const key = JSON.stringify([principal.toLowerCase(), selected.identity]);
+  const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
+  const grant = grantIdentity(access);
+  const key = JSON.stringify([principal.toLowerCase(), grant, storage]);
   onAuthorized();
   /** A cached SDK object never substitutes for current account/share authorization or storage. */
   const authorize = async (): Promise<void> => {
     const current = await readProjectAccess(pool, principal, projectId);
     if (!current) throw new ProjectReadError(404);
-    if ((await binding(current)).identity !== selected.identity) throw new ProjectReadError(409);
+    if (grantIdentity(current) !== grant) throw new ProjectReadError(409);
+    await withStorageConflict(() => assertProjectStorage(storage, getProjectDir(current.ownerUserId, current.slug)));
     // Metadata resolution can wait on storage; make the final grant query after that wait.
     const admitted = await readProjectAccess(pool, principal, projectId);
     if (!admitted) throw new ProjectReadError(404);
-    if (grantIdentity(admitted) !== grantIdentity(access)) throw new ProjectReadError(409);
+    if (grantIdentity(admitted) !== grant) throw new ProjectReadError(409);
   };
-  return runOnPinnedStorage(selected.storage, async () => {
+  return runOnPinnedStorage(storage, async () => {
     await authorize();
-    try { await assertInitializedTracker(selected.storage.tracker); await observationalItemFolders(selected.storage); }
-    catch (error) { throw new ProjectReadUnavailableError(error); }
-    const cached = directoryReader(selected.storage, key);
+    try {
+      await withStorageConflict(async () => {
+        await assertPhysicalProjectStorage(storage);
+        await assertInitializedTracker(storage.tracker);
+        await observationalItemFolders(storage);
+      });
+    } catch (error) {
+      if (error instanceof ProjectReadError) throw error;
+      throw new ProjectReadUnavailableError(error);
+    }
+    const cached = directoryReader(storage, key);
     let active = true;
     /** Refuse escaped or detached capabilities after their owning callback settles. */
     const invoke = async <R>(operation: () => Promise<R>): Promise<R> => {
       if (!active) throw new ProjectReadError(409);
-      const result = await operation();
+      const result = await withStorageConflict(async () => {
+        await assertPhysicalProjectStorage(storage);
+        if (!active) throw new ProjectReadError(409);
+        return operation();
+      });
       if (!active) throw new ProjectReadError(409);
       return result;
     };

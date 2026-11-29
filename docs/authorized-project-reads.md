@@ -16,13 +16,17 @@ binding. It never caches grants or item values. Routes cannot supply a tracker
 root or dispatch arbitrary commands through the reader.
 
 The reader joins the same workspace queue as existing web mutations. The binding
-records the physical workspace and the physical tracker, not only the logical
-directory. Workspace and tracker symlink aliases share that physical tracker queue.
-The reader and every other queued SDK, CLI, JSON and TOON command stay on the
-storage captured when they joined the queue. Access is checked again after waiting
-and immediately before returning data. Revocation returns 404; a changed effective
-permission, slug, workspace symlink or tracker symlink returns 409 and requires a
-fresh request. A retarget while the read is queued or running does not follow the
+records the physical paths and the device and inode of the project parent,
+project entry, resolved workspace and resolved tracker. Workspace and tracker
+symlink aliases share that physical tracker queue. SDK and CLI commands keep
+their captured workspace and tracker as long as those directory identities
+still match. The authorized reader rechecks the logical binding and grant
+after waiting and before returning data, and verifies the resolved directories
+before each scoped SDK operation. Revocation returns 404. A change to the
+effective permission, slug or storage binding returns 409 and requires a fresh
+request, including when a directory is replaced at the same path. This also
+applies when a scoped SDK operation detects the change during its read.
+A retarget while the read is queued or running does not follow the
 new target and does not release data from the old target. The final authorization query is the read's admission
 point. It does not promise a transaction spanning account grants and item
 storage, or a global snapshot across independently written item histories.

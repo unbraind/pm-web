@@ -1,10 +1,10 @@
 import { readProjectAccess } from '../services/project-access.ts';
 import { invalidateProjectAccess } from '../services/access-invalidation.ts';
-import { logError } from "../observability.ts";
+import { logError, logEvent, opaqueHash } from "../observability.ts";
 import { Router } from "express";
 import { pool } from "../db.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
-import { initProject, projectExists, deleteProjectDir, getProjectDir, pinProjectStorage, runSerialized, ProjectStorageChangedError } from "../services/pm-runner.ts";
+import { initProject, deleteProjectDir, getProjectDir, assertProjectStorage, runSerialized, runOnPinnedStorage, ProjectStorageChangedError, type PinnedProjectStorage } from "../services/pm-runner.ts";
 import { routeParam, uuidParamGuard } from "./route-params.ts";
 import { isUniqueViolation, notFoundWhenEmpty } from "./route-helpers.ts";
 
@@ -83,17 +83,21 @@ router.post("/", async (req: AuthRequest, res) => {
     );
     const project = result.rows[0] as { id: string; name: string; slug: string; prefix: string };
 
-    // Initialize pm storage in the project directory
+    let createdStorage: PinnedProjectStorage | undefined;
     try {
-      await initProject(req.user!.userId, project.slug, project.prefix);
+      await initProject(req.user!.userId, project.slug, project.prefix, pin => { createdStorage = pin; });
     } catch (err) {
-      // Remove the row after storage cleanup. If cleanup fails, retain the row
-      // so an explicit project deletion can retry without orphaning its files.
-      try {
-        await removeOwnedProject(req.user!.userId, project.id);
-      } catch (cleanupError) {
-        logError("project_cleanup_error", cleanupError);
-        throw err;
+      let pending = true;
+      if (createdStorage && !(err instanceof ProjectStorageChangedError)) {
+        try {
+          pending = !await removeOwnedProject(req.user!.userId, project.id, createdStorage);
+        } catch (cleanupError) { logError("project_cleanup_error", cleanupError); }
+      }
+      if (pending) {
+        logError("create_project_error", err);
+        logEvent("project_cleanup_pending", { project_hash: opaqueHash("project", project.id) }, "error");
+        res.status(500).json({ error: "Failed to create project", cleanup_pending: true });
+        return;
       }
       throw err;
     }
@@ -147,13 +151,14 @@ router.patch("/:id", async (req: AuthRequest, res) => {
 });
 
 /** Remove owned storage under both a row transaction and its physical queue, including failed-init cleanup. */
-async function removeOwnedProject(userId: string, projectId: string): Promise<boolean> {
+async function removeOwnedProject(userId: string, projectId: string, createdStorage?: PinnedProjectStorage): Promise<boolean> {
   // The discovery query releases its connection before any tracker admission wait.
   const initial = await pool.query<{ slug: string }>('SELECT slug FROM pm_projects WHERE id = $1 AND user_id = $2', [projectId, userId]);
   if (!initial.rows[0]) return false;
   const { slug } = initial.rows[0];
   const directory = getProjectDir(userId, slug);
-  const removed = await runSerialized(directory, async admitted => {
+  /** Lock the row only after entering the queue selected by the original operation. */
+  const remove = async (admitted: PinnedProjectStorage): Promise<boolean> => {
     const client = await pool.connect();
     const transaction = { open: false };
     try {
@@ -161,8 +166,7 @@ async function removeOwnedProject(userId: string, projectId: string): Promise<bo
       const locked = await client.query<{ slug: string }>('SELECT slug FROM pm_projects WHERE id = $1 AND user_id = $2 FOR UPDATE', [projectId, userId]);
       if (!locked.rows[0]) { await client.query('ROLLBACK'); transaction.open = false; return false; }
       if (locked.rows[0].slug !== slug) throw new ProjectStorageChangedError();
-      const current = await pinProjectStorage(directory);
-      if (current.workspace !== admitted.workspace || current.tracker !== admitted.tracker) throw new ProjectStorageChangedError();
+      await assertProjectStorage(admitted, directory);
       await deleteProjectDir(admitted);
       await client.query('DELETE FROM pm_projects WHERE id = $1 AND user_id = $2', [projectId, userId]);
       await client.query('COMMIT'); transaction.open = false;
@@ -174,7 +178,8 @@ async function removeOwnedProject(userId: string, projectId: string): Promise<bo
       }
       throw error;
     } finally { client.release(transaction.open); }
-  });
+  };
+  const removed = createdStorage ? await runOnPinnedStorage(createdStorage, remove) : await runSerialized(directory, remove);
   if (removed) invalidateProjectAccess(projectId);
   return removed;
 }

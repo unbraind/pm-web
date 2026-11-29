@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { evictPmClient, getPmClient, pinProjectStorage, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../../src/services/pm-runner.ts';
+import { assertProjectStorage, configureLocalOllamaSearch, ProjectStorageChangedError, evictPmClient, getPmClient, pinProjectStorage, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../../src/services/pm-runner.ts';
 
 /** Exercise physical identity across SDK, CLI, historical reads and both output formats without Git. */
 export async function workspaceAliasProbe(root: string): Promise<void> {
@@ -22,6 +22,16 @@ export async function workspaceAliasProbe(root: string): Promise<void> {
     await client.init('alias', { defaults: true, agentGuidance: 'skip' });
     await symlink(pmRoot, path.join(trackerAlias, '.agents', 'pm'), process.platform === 'win32' ? 'junction' : 'dir');
     const { item } = await client.create({ type: 'Task', title: 'Physical identity' });
+    const pin = await pinProjectStorage(alias);
+    await assertProjectStorage(pin);
+    assert.ok(pin.entry.leafStamp);
+    const stale = { ...pin, entry: { ...pin.entry, leafStamp: { ...pin.entry.leafStamp, inode: '-1' } } };
+    await assert.rejects(configureLocalOllamaSearch(stale), ProjectStorageChangedError);
+    for (const directory of ['workspaceStamp', 'trackerStamp'] as const) {
+      const stamp = pin[directory];
+      assert.ok(stamp);
+      await assert.rejects(configureLocalOllamaSearch({ ...pin, [directory]: { ...stamp, inode: '-1' } }), ProjectStorageChangedError);
+    }
     for (const candidate of aliases.slice(0, -1)) assert.equal((await getPmClient(path.join(candidate, '.agents', 'pm'))), client);
     const trackerClient = (await getPmClient(path.join(trackerAlias, '.agents', 'pm')));
     assert.notEqual(trackerClient, client, 'shared tracker storage must retain distinct execution workspaces');
