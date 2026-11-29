@@ -27,6 +27,11 @@ export async function workspaceAliasProbe(root: string): Promise<void> {
     assert.ok(pin.entry.leafStamp);
     const stale = { ...pin, entry: { ...pin.entry, leafStamp: { ...pin.entry.leafStamp, inode: '-1' } } };
     await assert.rejects(configureLocalOllamaSearch(stale), ProjectStorageChangedError);
+    for (const directory of ['workspaceStamp', 'trackerStamp'] as const) {
+      const stamp = pin[directory];
+      assert.ok(stamp);
+      await assert.rejects(configureLocalOllamaSearch({ ...pin, [directory]: { ...stamp, inode: '-1' } }), ProjectStorageChangedError);
+    }
     for (const candidate of aliases.slice(0, -1)) assert.equal((await getPmClient(path.join(candidate, '.agents', 'pm'))), client);
     const trackerClient = (await getPmClient(path.join(trackerAlias, '.agents', 'pm')));
     assert.notEqual(trackerClient, client, 'shared tracker storage must retain distinct execution workspaces');

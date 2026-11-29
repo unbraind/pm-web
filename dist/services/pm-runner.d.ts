@@ -94,6 +94,10 @@ export interface PinnedProjectStorage {
     readonly workspace: string;
     /** Tracker directory after resolving a tracker symlink independently of the workspace alias. */
     readonly tracker: string;
+    /** Identity of the resolved workspace object, independent of the project entry. */
+    readonly workspaceStamp: StorageEntryStamp | null | undefined;
+    /** Identity of the resolved tracker object, independent of its path or any aliases. */
+    readonly trackerStamp: StorageEntryStamp | null | undefined;
     /** Physical parent and lstat identity of the project entry selected before queue admission. */
     readonly entry: CapturedProjectEntry;
 }
@@ -145,7 +149,7 @@ export declare function runOnPinnedStorage<T>(storage: PinnedProjectStorage, wor
  * @param userId - The owning user's id.
  * @param slug - The project slug.
  * @param prefix - The pm item-id prefix for the workspace.
- * @param onCreatedStorage - Receives the cleanup pin for a newly created directory before the CLI starts.
+ * @param onCreatedStorage - Receives verified cleanup authority for a directory created by this call.
  * @returns The storage used for initialization and both follow-ups.
  */
 export declare function initProject(userId: string, slug: string, prefix: string, onCreatedStorage?: (storage: PinnedProjectStorage) => void): Promise<PinnedProjectStorage>;
@@ -404,6 +408,8 @@ export declare function runPm(opts: PmRunOptions): Promise<PmRunResult>;
  *   invalid ref or a version/timestamp outside the available history range.
  */
 export declare function runGetItemAt(userId: string, slug: string, itemId: string, ref: string, onStoragePinned?: () => void): Promise<GetItemAtResult>;
+/** A command may keep using its original alias target only while the captured objects still exist there. */
+export declare function assertPhysicalProjectStorage(storage: PinnedProjectStorage): Promise<void>;
 /** Revalidate the captured physical parent, leaf stamps and tracker binding within the discovery deadline. */
 export declare function assertProjectStorage(storage: PinnedProjectStorage, directory?: string): Promise<void>;
 /**
@@ -411,6 +417,6 @@ export declare function assertProjectStorage(storage: PinnedProjectStorage, dire
  * Every mutation uses the captured physical parent plus leaf. A leaf symlink is unlinked without
  * recursing into its target. A captured missing entry needs no filesystem mutation.
  *
- * @param storage - Admission-time parent, leaf inode/device and physical SDK cache identities.
+ * @param storage - Admission-time path and directory identities for the parent, leaf, workspace and tracker.
  */
 export declare function deleteProjectDir(storage: PinnedProjectStorage): Promise<void>;

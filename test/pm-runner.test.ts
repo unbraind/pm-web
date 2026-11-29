@@ -1,6 +1,7 @@
 import { testTime } from "../scripts/test-time.ts";
 import { singleCommandSlot, singleSlotTests, waitForProbe } from './helpers/probe.ts';
 import { deferred } from './helpers/deferred.ts';
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -18,8 +19,11 @@ import {
   getPmClient,
   initProject,
   PmWebCompleteListReceiptError,
+  getProjectDir,
   readCompletePmItems,
+  runGetItemAt,
   runPm,
+  runSerialized,
   Semaphore,
   type PinnedProjectStorage,
   type PmWebCompleteListReceiptFinding,
@@ -650,4 +654,69 @@ if (process.argv[2] === "extension") {
 test('spawn and SDK ordering probes complete with a single command slot', async () => {
   const stdout = await singleSlotTests(import.meta.url, ['--test-name-pattern=^(spawn fallback stays|in-process dispatch waits)'], testTime(60_000));
   assert.match(stdout, /# pass 2\b/);
+});
+
+/** The fixture compares physical parent paths without following the project leaf. */
+test("project-entry inode fixture normalizes ancestor aliases and preserves leaf aliases", async t => {
+  const root = await fs.promises.mkdtemp(path.join(tmpdir(), "pm-web-inode-fixture-"));
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+  const parent = path.join(await fs.promises.realpath(root), "physical");
+  const alias = path.join(root, "parent-alias");
+  const target = path.join(root, "target");
+  const entry = path.join(parent, "entry");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await fs.promises.mkdir(parent);
+  await fs.promises.mkdir(target);
+  await fs.promises.symlink(parent, alias, linkType);
+  await fs.promises.symlink(target, entry, linkType);
+  const oldEntry = await fs.promises.lstat(entry, { bigint: true });
+  const oldTarget = await fs.promises.lstat(target, { bigint: true });
+  reportChangedInode(t, path.join(alias, "entry"), () => true);
+  const observed = await fs.promises.lstat(entry, { bigint: true });
+  assert.equal(observed.isSymbolicLink(), true);
+  assert.equal(observed.ino, oldEntry.ino + 1n);
+  assert.equal((await fs.promises.lstat(target, { bigint: true })).ino, oldTarget.ino);
+});
+
+/** All queued SDK and subprocess dispatches refuse a different object at the admitted path. */
+test("queued SDK and CLI commands refuse changed resolved directories in both output modes", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "pm-web-command-identity-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const priorRoot = process.env.PROJECTS_ROOT, priorBin = process.env.PM_CLI_BIN;
+  t.after(() => restoreEnvVars(priorRoot, priorBin));
+  process.env.PROJECTS_ROOT = root;
+  const workspace = getProjectDir("owner", "physical");
+  const alias = getProjectDir("owner", "alias");
+  const tracker = path.join(workspace, ".agents", "pm");
+  await mkdir(workspace, { recursive: true });
+  await symlink(workspace, alias, process.platform === "win32" ? "junction" : "dir");
+  const client = await getPmClient(tracker);
+  await client.init("pin", { defaults: true, agentGuidance: "skip" });
+  const { item } = await client.create({ type: "Task", title: "Synthetic queue identity" });
+  for (const [label, target] of [["workspace", workspace], ["tracker", tracker]] as const) {
+    await t.test(label, async t => {
+      let changed = false;
+      reportChangedInode(t, target, () => changed);
+      const admission = Array.from({ length: 6 }, () => deferred<void>());
+      const release = deferred<void>();
+      const hold = runSerialized(alias, () => release.promise);
+      const runs = [false, true].flatMap((jsonOutput, index) => [undefined, 30_000].map((timeoutMs, mode) => runPm({
+        userId: "owner", slug: "alias", args: ["get", item.id], jsonOutput, timeoutMs,
+        onStoragePinned: admission[index * 2 + mode]!.resolve,
+      })));
+      const historical = assert.rejects(runGetItemAt("owner", "alias", item.id, "1", admission[4]!.resolve), /Project storage changed/);
+      const complete = readCompletePmItems("owner", "alias", false, false, false, admission[5]!.resolve);
+      const checks = Promise.all([...runs, complete, historical]);
+      try {
+        await waitForProbe('queued command admissions', Promise.all(admission.map(gate => gate.promise)), checks);
+        changed = true;
+      } finally { release.resolve(); await Promise.allSettled([hold, checks]); }
+      await hold;
+      await historical;
+      for (const result of await Promise.all([...runs, complete])) {
+        if (result.ok) assert.fail("queued command returned data from changed storage");
+        assert.match(result.stderr, /Project storage changed/);
+      }
+    });
+  }
 });

@@ -236,23 +236,56 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
   }
 });
 
-/** Recreated directory metadata invalidates queued authority even when both path strings stay identical. */
-test('authorized reads refuse changed admission stamps before invoking the reader', async t => {
-  const { viewer, project, cwd } = await fixture(t);
-  let admitted = false;
+/** Queue one read behind its physical tracker, change its fixture, and verify the callback stayed blocked. */
+async function assertQueuedStorageRefusal(cwd: string, principal: string, projectId: string, changeStamp: () => void): Promise<void> {
   let called = false;
-  reportChangedInode(t, cwd, () => admitted);
   const release = deferred<void>(), selected = deferred<void>();
   const hold = runOnPinnedStorage(await pinProjectStorage(cwd), () => release.promise);
-  const result = readAuthorizedProject(viewer.id, project.id, async () => { called = true; }, selected.resolve);
+  const result = readAuthorizedProject(principal, projectId, async () => { called = true; }, selected.resolve);
   const refused = assert.rejects(result, error => error instanceof ProjectReadError && error.status === 409);
   try {
     await waitForProbe('authorized read admission', selected.promise, refused);
-    admitted = true;
+    changeStamp();
   } finally { release.resolve(); await Promise.allSettled([hold, refused]); }
   await hold;
   await refused;
   assert.equal(called, false);
+}
+
+/** Recreated directory metadata invalidates queued authority even when both path strings stay identical. */
+test('authorized reads refuse changed admission stamps before invoking the reader', async t => {
+  const { viewer, project, cwd } = await fixture(t);
+  let admitted = false;
+  reportChangedInode(t, cwd, () => admitted);
+  await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { admitted = true; });
+});
+
+/** An unchanged alias is valid, but neither of its resolved directories may change identity while queued. */
+test('authorized reads refuse changed identities behind unchanged directory aliases', async t => {
+  const { root, cwd, viewer, project, item } = await fixture(t);
+  const workspace = path.join(root, 'workspace-target');
+  const tracker = path.join(root, 'tracker-target');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await rename(cwd, workspace);
+  await symlink(workspace, cwd, linkType);
+  const trackerLink = path.join(workspace, '.agents', 'pm');
+  await rename(trackerLink, tracker);
+  await symlink(tracker, trackerLink, linkType);
+  assert.equal(await readAuthorizedProject(viewer.id, project.id, async reader => (await reader.get(item.id)).item.id), item.id);
+
+  for (const [label, directory] of [['workspace', workspace], ['tracker', tracker]] as const) {
+    await t.test(label, async t => {
+      let changed = false;
+      reportChangedInode(t, directory, () => changed);
+      await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { changed = true; });
+      changed = false;
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, async reader => {
+        const id = (await reader.get(item.id)).item.id;
+        changed = true;
+        return id;
+      }), error => error instanceof ProjectReadError && error.status === 409);
+    });
+  }
 });
 
 /** Verify the transport maps a pin conflict to the documented status with no item body. */

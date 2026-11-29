@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#326","github_author:unbraind"
 created_at: "2026-11-13T03:33:54Z"
-updated_at: "2026-11-29T18:46:54.103Z"
+updated_at: "2026-11-29T19:36:52.442Z"
 author: pm-github
-comments[9]{created_at,author,text}:
+comments[13]{created_at,author,text}:
   "2026-11-29T17:23:56.936Z",codex-agent,"Verified both reports on the package base by tracing initialization, rollback and read authorization. Initialization discards the admission pin, rollback obtains a fresh one, and read comparisons omit entry stamps. Testing will use disposable directories, synthetic metadata and the test database."
   "2026-11-29T17:25:33.818Z",codex-agent,"The baseline metadata-only read and initialization-return controls fail at the original behavior. The fix reuses the bounded deletion stamp validator, keeps initialization on one tracker queue, and passes the original pin into rollback. Standalone graph callers retain their existing physical-tracker behavior."
   "2026-11-29T17:37:21.432Z",codex-agent,All six initial focused checks passed after the change. The expanded route fixture also checks unchanged settings bytes in a real SDK tracker. A packed-JavaScript smoke check passed under Node and native Bun using the pinned dependency tree. The affected-file suite is running on the disposable PostgreSQL database; timeouts will be rerun at the existing limits.
@@ -18,6 +18,10 @@ comments[9]{created_at,author,text}:
   "2026-11-29T18:37:05.921Z",codex-agent,"On PR 376, Node 22 passed 1034/1034 and CodeQL passed at 3ceb509. The Node 26 release check was in progress (https://github.com/unbraind/pm-web/actions/runs/46295294954). The pending-cleanup response bypasses the pre-existing redacted creation-error log on this head. Restoring that diagnostic and checking it alongside the pending receipt."
   "2026-11-29T18:38:14.253Z",codex-agent,"Review thread PRRT_kwDOSZgR5c69Q8zN. With the final test in place and only the redacted create-error log absent, all three synthetic pending-cleanup cases emitted their pending event but zero creation diagnostics. The grouped test failed 0 versus 3. Restoring the logging call passes the check for three redacted errors and three pseudonymous pending events. No response status or storage path changed."
   "2026-11-29T18:46:50.149Z",codex-agent,"The logging follow-up passed 40/40 route, observability and direct-importer tests, plus all 7 linked regressions. Typecheck, test compilation, lint, duplication, docstrings and a clean build reproduced the required outputs. The first PR head passed all 1034 Node 22 tests and CodeQL. Review thread PRRT_kwDOSZgR5c69Q8zN is left for the orchestrator."
+  "2026-11-29T19:18:28.284Z",codex-agent,"Re-review round 1. Merged current main before editing. Verifying three findings in the existing PR files only: pin resolved directory objects, require an independent creation identity for compensation, and use the same parent canonicalization in the inode fixture. Unchanged aliases, normal cleanup and the existing suite remain required controls."
+  "2026-11-29T19:25:39.082Z",codex-agent,"Round 1 revert proof on the disposable database and non-Git trackers. PRRT_kwDOSZgR5c69RUYs: skipping the resolved workspace stamp alone failed its authorized-read and SDK/CLI matrix rows (4 failures including their parents, 2 passes); skipping the resolved tracker stamp alone failed the parallel tracker rows (4 failures, 2 passes). PRRT_kwDOSZgR5c69RUYt: dropping the independent creation-stamp comparison failed the pending-cleanup assertion (0 pass, 1 fail). PRRT_kwDOSZgR5c69RUYv: reverting fixture matching to the raw configured path failed the canonical-parent and leaf-link test (0 pass, 1 fail). All variants used synthetic metadata in a separate source copy and were restored independently."
+  "2026-11-29T19:25:40.888Z",codex-agent,"Verified all three review findings. Admission checks compare identities of resolved objects as well as entry paths. SDK and CLI commands preserve the original physical target across alias-only changes and refuse a changed object. Compensation requires the physical parent snapshot and an immediate post-mkdir leaf stamp matching admission. The fixture resolves only the parent, including missing descendants beneath a resolved ancestor. Existing symlink-loop cleanup remains supported. Out-of-scope candidates are the direct SDK handles in decision-inbox and idempotency-access and authorization across the POST search queue."
+  "2026-11-29T19:36:50.956Z",codex-agent,"Round 1 local gates passed. The four affected suites passed 84/84 and the 41-file direct-importer and integration run passed 317/317. Both linked test commands passed under a symlinked temp root (7/7 and 9/9). The isolated identity and privacy suite passed 21/21. Typecheck, build, test compilation, lint, duplication (0 clone pairs), docstrings (973 declarations) and a clean comparison of all 240 dist files passed. Releasing the claim for PR #376 and exact-head CI."
 files[8]{path,scope}:
   src/routes/projects.ts,project
   src/services/authorized-project-reads.ts,project
@@ -27,8 +31,9 @@ files[8]{path,scope}:
   test/helpers/workspace-alias-probe.ts,project
   test/pm-runner.test.ts,project
   test/projects-routes.test.ts,project
-tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "node scripts/with-test-db.ts node --test --test-concurrency=1 --test-name-pattern=\"keeps its admission pin|changed admission stamps|initialization selects its own\" test/authorized-project-reads.test.ts test/pm-runner.test.ts test/projects-routes.test.ts",project,codex-agent,"2026-11-29T17:32:21.672Z",local_mutation,fix/bind-init-follow-ups-to-admission-store
+  node scripts/with-test-db.ts node --test --test-reporter=tap --test-concurrency=1 --test-name-pattern='unchanged directory aliases|identity change between creation and admission|inode fixture normalizes|queued SDK and CLI commands refuse|deletion removes workspaces with tracker and ancestor symlink loops' test/authorized-project-reads.test.ts test/projects-routes.test.ts test/pm-runner.test.ts,project,codex-agent,"2026-11-29T19:26:06.047Z",local_mutation,fix/bind-init-follow-ups-to-admission-store
 docs[2]{path,scope}:
   docs/authorized-project-reads.md,project
   docs/project-storage-removal.md,project

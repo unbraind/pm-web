@@ -1,7 +1,7 @@
 import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.js';
 import { readProjectAccess } from './project-access.js';
-import { assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
 /** Safe access refusals contain no backend address or principal identity. */
 export class ProjectReadError extends Error {
     status;
@@ -97,16 +97,29 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
     return runOnPinnedStorage(storage, async () => {
         await authorize();
         try {
+            await assertPhysicalProjectStorage(storage);
             await assertInitializedTracker(storage.tracker);
             await observationalItemFolders(storage);
         }
         catch (error) {
+            if (error instanceof ProjectStorageChangedError)
+                throw new ProjectReadError(409);
             throw new ProjectReadUnavailableError(error);
         }
         const cached = directoryReader(storage, key);
         let active = true;
         /** Refuse escaped or detached capabilities after their owning callback settles. */
         const invoke = async (operation) => {
+            if (!active)
+                throw new ProjectReadError(409);
+            try {
+                await assertPhysicalProjectStorage(storage);
+            }
+            catch (error) {
+                if (error instanceof ProjectStorageChangedError)
+                    throw new ProjectReadError(409);
+                throw error;
+            }
             if (!active)
                 throw new ProjectReadError(409);
             const result = await operation();

@@ -1,7 +1,7 @@
 import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
 import { readProjectAccess, type ProjectAccess } from './project-access.ts';
-import { assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader {
@@ -101,12 +101,25 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
   };
   return runOnPinnedStorage(storage, async () => {
     await authorize();
-    try { await assertInitializedTracker(storage.tracker); await observationalItemFolders(storage); }
-    catch (error) { throw new ProjectReadUnavailableError(error); }
+    try {
+      await assertPhysicalProjectStorage(storage);
+      await assertInitializedTracker(storage.tracker);
+      await observationalItemFolders(storage);
+    }
+    catch (error) {
+      if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
+      throw new ProjectReadUnavailableError(error);
+    }
     const cached = directoryReader(storage, key);
     let active = true;
     /** Refuse escaped or detached capabilities after their owning callback settles. */
     const invoke = async <R>(operation: () => Promise<R>): Promise<R> => {
+      if (!active) throw new ProjectReadError(409);
+      try { await assertPhysicalProjectStorage(storage); }
+      catch (error) {
+        if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
+        throw error;
+      }
       if (!active) throw new ProjectReadError(409);
       const result = await operation();
       if (!active) throw new ProjectReadError(409);

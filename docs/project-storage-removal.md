@@ -1,14 +1,20 @@
 # Project storage removal
 
-Project deletion keeps the storage pin selected at admission: the physical workspace and tracker, the physical parent, and the leaf device/inode captured by `lstat`. Validation also checks that the logical parent still names that physical parent. Validation paths are read-only; removal never uses them. Discovery remains asynchronous and bounded. Missing entries, dangling links and symlink loops keep their lexical fallbacks.
+Project deletion keeps the physical workspace and tracker paths selected at admission. The pin records the device and inode of the physical parent, the leaf and both resolved directories. Validation also checks that the logical parent still names that physical parent. Validation paths are read-only; removal never uses them. Discovery remains asynchronous and bounded. Missing entries, dangling links and symlink loops keep their lexical fallbacks.
 
 Changed call sites:
 
-- `src/routes/projects.ts`: `removeOwnedProject`, shared by DELETE and failed-initialization cleanup, passes the DELETE admission pin or the original initialization pin through eviction and removal. Failed initialization may remove only a directory created by that request. If the binding changed or ownership cannot be established, the row is retained, the create response includes `cleanup_pending: true`, and the service logs `project_cleanup_pending` with a pseudonymous project identifier. Its row transaction and workspace queue remain held through commit or rollback.
+- `src/routes/projects.ts`: `removeOwnedProject`, shared by DELETE and failed-initialization cleanup, passes the DELETE admission pin or the original initialization pin through eviction and removal. Failed initialization uses a directory identity sampled immediately after creation, before storage admission. The admission identity must match that sample before the CLI starts and before cleanup authority can be issued. If the binding changed or ownership cannot be established, the row is retained, the create response includes `cleanup_pending: true`, and the service logs `project_cleanup_pending` with a pseudonymous project identifier. Its row transaction and workspace queue remain held through commit or rollback.
 - `src/services/pm-runner.ts`: `pinWorkspaceStorage` captures entry identity; `evictPmClient` accepts that pin; `assertProjectStorage` verifies it before eviction and again afterwards; `deleteProjectDir` removes only through the captured physical parent. A changed or unprovable identity that is visible at the check refuses before filesystem mutation and retains the row for retry. The check is not atomic with the removal: a writer that can modify the captured physical parent could replace the leaf between the final identity check and `rm`. Node has no inode-bound recursive removal, so closing that window needs an fd-relative mechanism that this package does not have; the guarantee covers ancestor retargeting and swaps that happen before the final check.
 - `scripts/capacity-fixture.ts`: fixture teardown and failed-setup cleanup evict the captured project and remove the captured temporary root. An eviction refusal still permits independent synthetic-row cleanup, while removal has its own identity check.
 
 Initialization runs the workspace command, Ollama settings update and graph inventory, install and activation on the same tracker queue. Each step checks the admission binding before using its physical paths. The settings write uses the captured tracker even when the tracker has its own alias.
+The init command may materialize a missing tracker at the captured path. Its
+directory stamp is established immediately after the command under the same
+workspace pin and is used for all follow-ups and rollback. The creation sample
+uses a separate filesystem call after `mkdir`. It detects changes between
+that sample and later checks, while `mkdir` itself supplies a path and cannot
+return an inode-bound receipt.
 
 Remaining destructive calls on project storage:
 

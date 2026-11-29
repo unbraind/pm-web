@@ -549,6 +549,38 @@ test('projects: failed initialization cleans its own directory and preserves pre
   assert.equal(fs.existsSync(getProjectDir(owner.id, 'fresh')), false);
 });
 
+/** Compensation must be tied to the creation stamp, even when subsequent discovery is internally consistent. */
+test('projects: initialization refuses a directory identity change between creation and admission', async t => {
+  const { server, owner } = await setupProjectsTest(t);
+  const directory = getProjectDir(owner.id, 'new-project');
+  const cliMarker = path.join(path.dirname(process.env.PM_CLI_BIN!), 'called');
+  await writeFile(process.env.PM_CLI_BIN!, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(cliMarker)}, 'unexpected initialization');
+process.exit(1);
+`);
+  let discoveryStarted = false;
+  const realpath = fs.promises.realpath;
+  await mkdir(path.dirname(directory), { recursive: true });
+  const physicalDirectory = path.join(await realpath(path.dirname(directory)), path.basename(directory));
+  t.mock.method(fs.promises, 'realpath', async (candidate: string) => {
+    if (path.resolve(candidate) === physicalDirectory) {
+      discoveryStarted = true;
+    }
+    return realpath(candidate);
+  });
+  reportChangedInode(t, directory, () => discoveryStarted);
+  const response = await authedFetch(server, owner, '/api/projects', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'New project', prefix: 'new' }),
+  });
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Failed to create project', cleanup_pending: true });
+  assert.equal(discoveryStarted, true);
+  assert.equal((await stat(directory)).isDirectory(), true);
+  assert.equal(fs.existsSync(cliMarker), false);
+  assert.equal((await pool.query('SELECT id FROM pm_projects WHERE user_id=$1 AND slug=$2', [owner.id, 'new-project'])).rowCount, 1);
+});
+
 /** Failed initialization must also keep its row when a real cleanup obstruction prevents rollback. */
 test('projects: initialization rollback retains its row when filesystem cleanup fails', async t => {
   const { server, owner } = await setupProjectsTest(t);
