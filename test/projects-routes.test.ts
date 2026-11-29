@@ -520,10 +520,13 @@ process.stdout.write(JSON.stringify({details:{extensions:[]}}));
       assert.deepEqual(commands, stage === 'graph' ? ['workspace', 'extension'] : ['workspace']);
     });
   }
-  const pending = logs.map(line => JSON.parse(line) as { event: string; project_hash?: string })
-    .filter(event => event.event === 'project_cleanup_pending');
+  const events = logs.map(line => JSON.parse(line) as { event: string; project_hash?: string; message?: string });
+  const pending = events.filter(event => event.event === 'project_cleanup_pending');
   assert.equal(pending.length, 3);
   assert.ok(pending.every(event => /^[a-f0-9]{64}$/.test(event.project_hash ?? '')));
+  const errors = events.filter(event => event.event === 'create_project_error');
+  assert.equal(errors.length, 3, 'every pending cleanup retains its original creation diagnostic');
+  assert.ok(errors.every(event => event.message === 'Server operation failed (private details redacted)'));
 });
 
 /** Rollback may retire a fresh directory and row only when this request created the storage. */

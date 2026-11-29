@@ -77,6 +77,7 @@ router.post("/", async (req, res) => {
                 }
             }
             if (pending) {
+                logError("create_project_error", err);
                 logEvent("project_cleanup_pending", { project_hash: opaqueHash("project", project.id) }, "error");
                 res.status(500).json({ error: "Failed to create project", cleanup_pending: true });
                 return;
