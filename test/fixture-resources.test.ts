@@ -47,3 +47,17 @@ test('teardown waits for concurrent acquisitions and refuses to return a dispose
   await assert.rejects(scope.acquire(() => assert.fail('create ran after close'), () => assert.fail()), /scope is closed/);
   assert.throws(() => scope.defer(() => {}), /scope is closed/);
 });
+
+test('teardown drains disposers registered by another cleanup before closing the server', async () => {
+  const scope = new FixtureResources();
+  const disposed: string[] = [];
+  scope.defer(() => { disposed.push('server'); });
+  scope.defer(async () => {
+    await Promise.resolve();
+    scope.defer(() => { disposed.push('first connection'); });
+    scope.defer(() => { disposed.push('second connection'); });
+  });
+  await scope.close();
+  assert.deepEqual(disposed, ['second connection', 'first connection', 'server']);
+  assert.throws(() => scope.defer(() => {}), /scope is closed/);
+});
