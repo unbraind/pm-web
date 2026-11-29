@@ -1,64 +1,63 @@
 import { posix } from 'node:path';
+import { parse, postprocess, preprocess } from 'micromark';
+import { gfm } from 'micromark-extension-gfm';
+// The GFM bundle does not expose the autolink extension's token types.
+import type {} from 'micromark-extension-gfm-autolink-literal';
+import { decodeString } from 'micromark-util-decode-string';
 
 /** Whether a repository object can be checked in this checkout. */
 export type RevisionPresence = 'present' | 'absent' | 'unresolved';
 
-/**
- * Drop CommonMark fenced code, including an unclosed fence through end of document.
- *
- * A closing fence must use the opener's character, be at least as long, and have
- * only spaces or tabs after the marker. Trailing text, a shorter run, or the other
- * fence character does not end the block.
- *
- * @param document - Markdown source; line endings are normalized before scanning.
- * @returns Prose with fenced examples removed.
- */
-export function stripFencedCode(document: string): string {
-  const lines = document.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  const prose: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? '';
-    const opener = /^( {0,3})(`{3,}|~{3,})([^]*)$/.exec(line);
-    if (!opener || (opener[2]?.startsWith('`') && opener[3]?.includes('`'))) {
-      prose.push(line);
-      continue;
-    }
-    const marker = opener[2]?.[0] ?? '`';
-    const length = opener[2]?.length ?? 3;
-    let close = lines.length;
-    for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
-      const candidate = /^( {0,3})([`~]+)[ \t]*$/.exec(lines[cursor] ?? '');
-      const run = candidate?.[2] ?? '';
-      if (run.length >= length && run[0] === marker && run.split('').every(character => character === marker)) {
-        close = cursor;
-        break;
-      }
-    }
-    index = close;
-  }
-  return prose.join('\n');
+const blobPrefix = 'https://github.com/unbraind/pm-web/blob/';
+
+/** Tokenize GitHub Flavored Markdown, including nested block and inline content. */
+function markdownEvents(document: string) {
+  const parser = parse({ extensions: [gfm()] });
+  return postprocess(parser.document().write(preprocess()(document, 'utf8', true)));
 }
 
-/** Read inline, reference and repository autolinks while excluding fenced code examples. */
+/** Remove fenced examples by their source lines, including unclosed fences and nested containers. */
+export function stripFencedCode(document: string): string {
+  const lines: Array<string | undefined> = document.split(/\r\n?|\n/);
+  for (const [phase, token] of markdownEvents(document)) {
+    if (phase === 'enter' && token.type === 'codeFenced') lines.fill(undefined, token.start.line - 1, token.end.line);
+  }
+  return lines.filter(line => line !== undefined).join('\n');
+}
+
+/**
+ * Audit a legacy compact reference followed immediately by its matching definition.
+ * A standalone parse can add the definition's destination. All rendered links
+ * still come from the original source, where a definition cannot interrupt a paragraph.
+ */
+function compactReferenceDestination(paragraph: string): string | undefined {
+  const use = /^!?\[[^[\]\r\n]*\]\[(?<label>[^\]\r\n]+)\][ \t]*(?:\r\n?|\n)(?= {0,3}\[\k<label>\]:)/i.exec(paragraph);
+  if (!use) return undefined;
+  for (const [phase, token, context] of markdownEvents(paragraph.slice(use[0].length))) {
+    if (phase === 'enter' && token.type === 'definitionDestinationString') {
+      return decodeString(context.sliceSerialize(token));
+    }
+    if (phase === 'exit' && (token.type === 'definition' || token.type === 'paragraph')) break;
+  }
+  return undefined;
+}
+
+/** Read link and image destinations, including unused reference definitions and prose blob URLs. */
 export function markdownDestinations(document: string): string[] {
-  const prose = stripFencedCode(document);
-  const destinations: string[] = [];
-  const consumed: Array<{ start: number; end: number }> = [];
-  const markdownPatterns = [
-    /\]\(\s*(?:<([^>]+)>|((?:[^\s()\\]|\\.|\([^()]*\))+))(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^)]*\)))?\s*\)/g,
-    /^ {0,3}\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?/gm,
-  ];
-  const matches = markdownPatterns.flatMap(pattern => [...prose.matchAll(pattern)]).sort((left, right) => left.index - right.index);
-  for (const match of matches) {
-    if (consumed.some(span => match.index >= span.start && match.index < span.end)) continue;
-    destinations.push(match[1] ?? match[2]!);
-    consumed.push({ start: match.index, end: match.index + match[0].length });
+  const destinations = new Set<string>();
+  for (const [phase, token, context] of markdownEvents(document)) {
+    if (phase !== 'enter') continue;
+    if (token.type === 'paragraph') {
+      const destination = compactReferenceDestination(document.slice(token.start.offset, token.end.offset));
+      if (destination !== undefined) destinations.add(destination);
+    } else if (token.type === 'resourceDestinationString' || token.type === 'definitionDestinationString') {
+      destinations.add(decodeString(context.sliceSerialize(token)));
+    } else if (token.type === 'autolinkProtocol' || token.type === 'literalAutolinkHttp') {
+      const url = context.sliceSerialize(token);
+      if (url.startsWith(blobPrefix)) destinations.add(url);
+    }
   }
-  // Bare URLs may have balanced parentheses, but never reparse a consumed destination or its title.
-  for (const match of prose.matchAll(/https:\/\/github\.com\/unbraind\/pm-web\/blob\/(?:[^\s()#<>]|\([^()\s]*\))*/g)) {
-    if (!consumed.some(span => match.index >= span.start && match.index < span.end)) destinations.push(match[0]);
-  }
-  return [...new Set(destinations)];
+  return [...destinations];
 }
 
 /**
@@ -108,10 +107,7 @@ export function packedFileInventory(stdout: string): string[] {
 
 /** Decode a link path, or report it missing when percent-encoding is malformed. */
 function destinationPath(destination: string): string | undefined {
-  // CommonMark removes backslash escapes from the destination before it is a URL, so an escaped `#` or `?`
-  // still starts the fragment or query. Percent-encoded delimiters stay part of the path.
-  const unescaped = destination.replace(/\\([ !"#$%&'()*+,\-./:;<=>?@[\]^_`{|}~])/g, '$1');
-  let raw = unescaped.split(/[?#]/, 1)[0] ?? '';
+  let raw = destination.split(/[?#]/, 1)[0] ?? '';
   try { raw = decodeURIComponent(raw); }
   catch { return undefined; }
   return raw;
@@ -135,8 +131,7 @@ export function missingPackedDocumentLinks(files: readonly string[], readDocumen
 
 /** Resolve one blob URL's decoded revision/path boundary using locally resolvable revisions. */
 function githubBlobTarget(destination: string, resolves: (revision: string) => boolean): { revision: string; file: string } | 'invalid' | undefined {
-  const prefix = 'https://github.com/unbraind/pm-web/blob/';
-  const suffix = destinationPath(destination.slice(prefix.length));
+  const suffix = destinationPath(destination.slice(blobPrefix.length));
   if (suffix === undefined || suffix.includes('\\') || suffix.includes('\0')) return 'invalid';
   const segments = suffix.split('/');
   if (segments.length < 2 || !segments[0] || !segments.at(-1)) return 'invalid';
@@ -164,7 +159,7 @@ export function missingRevisionLinks(document: string, lookup: (revision: string
   const missing: string[] = [];
   const unresolved: string[] = [];
   for (const destination of markdownDestinations(document)) {
-    if (!destination.startsWith('https://github.com/unbraind/pm-web/blob/')) continue;
+    if (!destination.startsWith(blobPrefix)) continue;
     const target = githubBlobTarget(destination, revision => lookup(revision, '') !== 'unresolved');
     if (target === 'invalid') { missing.push(destination); continue; }
     if (!target) { unresolved.push(destination); continue; }

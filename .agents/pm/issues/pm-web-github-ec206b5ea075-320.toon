@@ -6,10 +6,48 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#320","github_author:unbraind"
 created_at: "2026-11-12T04:05:37Z"
-updated_at: "2026-11-12T11:38:57.116Z"
+updated_at: "2026-11-29T16:39:26.041Z"
 author: pm-github
-comments[1]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-11-12T11:38:57.115Z",codex-agent,"The Greptile env-PATH deferral is resolved in PR #305 round 6, matching the owner correction here. The nested test environment now prepends the actual Node executable directory to the explicit PATH without inheriting other PM variables. A real non-system Node fixture reproduces failure when only PATH forwarding is reverted, completes promptly with the fix, and passes with Node 22. Public CI evidence: https://github.com/unbraind/pm-web/actions/runs/43181118299/job/131057054329 . The Markdown follow-ups remain open and unchanged; this entry records only the resolved PATH portion."
+  "2026-11-29T15:08:10.262Z",codex-agent,"Reproduced on 6e5d8ca with the public script: inline and indented code returned false destinations, a two-level parenthesized relative path was omitted and its bare blob equivalent truncated, and a next-line definition title was counted as a blob URL. Both the inventory and revision audits share this reader. The workspace PATH fix and its non-system Node test are already present from #305."
+  "2026-11-29T15:19:50.772Z",codex-agent,"The focused Node probes rejected shallow-parser alternatives that truncated six-deep destinations. The selected CommonMark tokenizer and GitHub bare-URL extension preserve the full path in inline links, images, definitions, angle autolinks and prose. The packed npm/Bun scenarios share missingPackedDocumentLinks. This repository audit has no JSON or TOON command. Source inspection found no separate package implementation of the same reader."
+  "2026-11-29T15:21:16.797Z",codex-agent,"Behavioral revert proof in a disposable copy: restored only the origin/main markdownDestinations function, keeping the new tests, decoder, fence handling and dependency pins. All four new cases failed: code produced a spurious packed path, the nested path was absent, a continuation title added a false destination, and URL escapes did not round-trip. The identical four tests pass with the fixed function. The earlier baseline also truncated a bare blob URL. Node ran with one test worker and no skipped cases."
+  "2026-11-29T15:24:04.235Z",codex-agent,"Installed one npm pack artifact separately with npm and Bun. Its inventory contains 513 files, including 12 Markdown documents. Each native runtime verified all 12 installed documents byte-for-byte against source and found zero missing relative targets. SHA-256: 04c6da2015030f0899b8bb80928e6becf79a01f1fbd8f387a63c5a73b5bf0519. Typecheck, test compilation and lint pass. An 18-file related suite including the four identity/privacy files passed 110/110 against a disposable test database."
+  "2026-11-29T15:25:44.002Z",codex-agent,"The two linked commands pass with 14/14 tests each under Node and native Bun, zero skips. Bun's five-second default timed out inside the existing Git inventory test on the first invocation. The recorded native Bun command gives that test 120 seconds. CI's pinned managed extension passes strict tracker health. The PR quick matrix owns coverage; full npm/Bun release profiles belong to CI Deep."
+  "2026-11-29T16:30:15.546Z",codex-agent,"Round 2 reproduced three failing regressions against 7ed311d. GitHub's public Markdown renderer emits the target for quote-wrapped links both on the same line and next line of a compact reference, a table link between lone backticks, and a second footnote paragraph. Rules: the original parse controls rendered destinations, and code boundaries follow GitHub Flavored Markdown containers. The CodeRabbit table finding PRRT_kwDOSZgR5c69P9Kh is valid and shares the GFM fix. Both blocking findings came from the orchestrator without GitHub thread IDs. Merged origin/main at 15efb74 without PR-specific changes to its harness files."
+  "2026-11-29T16:33:10.855Z",codex-agent,"Behavioral reverts in a disposable copy: restoring only the blank-line rewrite with full GFM enabled failed the compact-reference regression and passed both container regressions. Restoring only the old autolink-only extension with source-preserving extraction retained failed both table and footnote regressions and passed the compact-reference regression. The combined fixed version passes all three. Two existing title fixtures now have the blank line that makes their titles actual definitions; the original assertions stay intact. New same-line and next-line controls assert rendered links are included even when legacy compact destinations are also audited."
+  "2026-11-29T16:39:05.274Z",codex-agent,"Node and native Bun each passed all 17 published-document tests, including the actual pack inventory and revision lookup, with no skips. The first Node run hit the shared host's PM command timeout; the same linked command passed with a local 480-second outer allowance. All three new cases also passed through the focused linked command. Typecheck, test compilation, lint and strict tracker health with the CI-pinned extension passed. The PR checks are at https://github.com/unbraind/pm-web/pull/375/checks."
+files[4]{path,scope}:
+  package-lock.json,project
+  package.json,project
+  scripts/published-document-links.ts,project
+  test/published-document-links.test.ts,project
+tests[3]:
+  - command: node --test --test-concurrency=2 test/published-document-links.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-29T15:20:45.751Z"
+      source_kind: local_mutation
+      source_ref: fix/link-audit-markdown-edge-cases
+  - command: bun test --timeout 120000 test/published-document-links.test.ts
+    scope: project
+    timeout_seconds: 240
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-29T15:22:53.301Z"
+      source_kind: local_mutation
+      source_ref: fix/link-audit-markdown-edge-cases
+  - command: node --test --test-concurrency=1 --test-name-pattern='^compact reference|^GFM ' test/published-document-links.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-11-29T16:33:37.744Z"
+      source_kind: local_mutation
+      source_ref: fix/link-audit-markdown-edge-cases
+docs[1]{path,scope}:
+  docs/ci-tiers.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-11-12T04:05:37Z"
