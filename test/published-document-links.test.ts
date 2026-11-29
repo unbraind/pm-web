@@ -239,3 +239,66 @@ test('blob links require a file path and never hide missing targets as unresolve
       ref !== revision ? 'unresolved' : file === '' || file === 'README.md' ? 'present' : 'absent'), { missing: [], unresolved: [] });
   }
 });
+
+test('code spans and code blocks never contribute packed or revision destinations', () => {
+  const blob = 'https://github.com/unbraind/pm-web/blob/main/';
+  const example = `[example](example.md) ${blob}example.md`;
+  const document = [
+    `Before \`\`a \` ${example}\`\` and [visible](visible.md)`,
+    '',
+    `A multiline \`${example}`,
+    `continues here\` beside ${blob}visible.md`,
+    '',
+    `    ${example}`, `\t${example}`,
+    '',
+    '> ~~~~markdown', `> ${example}`, '> ~~~~',
+    '',
+    'An unmatched ` still allows [after](after.md)',
+  ].join('\n');
+  assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => document), ['README.md: visible.md', 'README.md: after.md']);
+  assert.deepEqual(missingRevisionLinks(document, () => 'absent'), { missing: [`${blob}visible.md`], unresolved: [] });
+});
+
+test('balanced nested parentheses reach the packed inventory and the full revision lookup', () => {
+  const file = 'docs/a(b(c(d(e(f(g)h)i)j)k)l)m.md';
+  const url = `https://github.com/unbraind/pm-web/blob/main/${file}`;
+  for (const document of [`[file](${file})`, `![image](${file})`, `[ref]: ${file}`]) {
+    assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => document), [`README.md: ${file}`]);
+    assert.deepEqual(missingPackedDocumentLinks(['README.md', file], name => name === 'README.md' ? document : ''), []);
+  }
+  for (const document of [`[file](${url})`, `![image](${url})`, `[ref]: ${url}`, `<${url}>`, `See (${url}).`]) {
+    const lookedUp: string[] = [];
+    const report = missingRevisionLinks(document, (revision, path) => {
+      if (revision !== 'main') return 'unresolved';
+      if (path) lookedUp.push(path);
+      return 'present';
+    });
+    assert.deepEqual(lookedUp, [file], document);
+    assert.deepEqual(report, { missing: [], unresolved: [] });
+  }
+});
+
+test('a next-line reference title consumes its contents and leaves following prose visible', () => {
+  const blob = 'https://github.com/unbraind/pm-web/blob/main/';
+  for (const [open, close] of [['"', '"'], ["'", "'"], ['(', ')']]) {
+    const document = [
+      '[ref]: docs/target.md',
+      `  ${open}first line`,
+      `  ${blob}title.md ${open === '(' ? 'plain title' : '[example](title.md)'}${close}`,
+      '',
+      `[real](after.md) and ${blob}after.md`,
+    ].join('\r\n');
+    assert.deepEqual(missingPackedDocumentLinks(['README.md'], () => document),
+      ['README.md: docs/target.md', 'README.md: after.md']);
+    assert.deepEqual(missingRevisionLinks(document, () => 'absent'), { missing: [`${blob}after.md`], unresolved: [] });
+  }
+});
+
+test('Markdown URL escapes and character references are decoded exactly once for packed paths', () => {
+  const files = ['docs/readme.md', 'docs/a&b(c).md', String.raw`docs/a\(b).md`];
+  const document = String.raw`[escaped](a&amp;b\(c\).md) and [literal](a\\(b).md)`;
+  assert.deepEqual(missingPackedDocumentLinks(files, file => file === files[0] ? document : ''), []);
+  assert.deepEqual(missingPackedDocumentLinks([files[0]!], () => document), [
+    'docs/readme.md: a&b(c).md', String.raw`docs/readme.md: a\(b).md`,
+  ]);
+});

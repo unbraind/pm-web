@@ -40,6 +40,12 @@ No separate Markdown linter, `privacy` script or `identity:check` script exists;
 the suites above enforce these contracts. Inspection of lint, duplication and
 docstring scripts showed source-code scopes, whereas packaging and document-link
 checks read README, CHANGELOG, nested published Markdown and tracker receipts.
+
+The published-document audit reads Markdown link and image destinations, reference
+definitions (including unused ones), and repository blob URLs in prose. Code
+spans, fenced or indented code blocks, and link titles can contain examples
+without creating audit targets. Both the npm and Bun packed-consumer checks
+resolve relative destinations against the tarball inventory.
 The publish verifier also examines every tracked file for a shell shebang, so
 even docs-only CI retains both release verification commands.
 The cheap path consequently retains packing and packed acceptance; it does not
