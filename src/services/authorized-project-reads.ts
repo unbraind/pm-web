@@ -43,9 +43,9 @@ function grantIdentity(access: ProjectAccess): string {
   return JSON.stringify([access.id, access.ownerUserId, access.slug, access.permission]);
 }
 
-/** Translate a changed filesystem binding into the public read conflict. */
-async function assertReadStorage(storage: PinnedProjectStorage, access: ProjectAccess): Promise<void> {
-  try { await assertProjectStorage(storage, getProjectDir(access.ownerUserId, access.slug)); }
+/** Report storage changes consistently wherever a scoped read detects them. */
+async function withStorageConflict<T>(operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); }
   catch (error) {
     if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
     throw error;
@@ -93,7 +93,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
     const current = await readProjectAccess(pool, principal, projectId);
     if (!current) throw new ProjectReadError(404);
     if (grantIdentity(current) !== grant) throw new ProjectReadError(409);
-    await assertReadStorage(storage, current);
+    await withStorageConflict(() => assertProjectStorage(storage, getProjectDir(current.ownerUserId, current.slug)));
     // Metadata resolution can wait on storage; make the final grant query after that wait.
     const admitted = await readProjectAccess(pool, principal, projectId);
     if (!admitted) throw new ProjectReadError(404);
@@ -102,12 +102,13 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
   return runOnPinnedStorage(storage, async () => {
     await authorize();
     try {
-      await assertPhysicalProjectStorage(storage);
-      await assertInitializedTracker(storage.tracker);
-      await observationalItemFolders(storage);
-    }
-    catch (error) {
-      if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
+      await withStorageConflict(async () => {
+        await assertPhysicalProjectStorage(storage);
+        await assertInitializedTracker(storage.tracker);
+        await observationalItemFolders(storage);
+      });
+    } catch (error) {
+      if (error instanceof ProjectReadError) throw error;
       throw new ProjectReadUnavailableError(error);
     }
     const cached = directoryReader(storage, key);
@@ -115,13 +116,11 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
     /** Refuse escaped or detached capabilities after their owning callback settles. */
     const invoke = async <R>(operation: () => Promise<R>): Promise<R> => {
       if (!active) throw new ProjectReadError(409);
-      try { await assertPhysicalProjectStorage(storage); }
-      catch (error) {
-        if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
-        throw error;
-      }
-      if (!active) throw new ProjectReadError(409);
-      const result = await operation();
+      const result = await withStorageConflict(async () => {
+        await assertPhysicalProjectStorage(storage);
+        if (!active) throw new ProjectReadError(409);
+        return operation();
+      });
       if (!active) throw new ProjectReadError(409);
       return result;
     };

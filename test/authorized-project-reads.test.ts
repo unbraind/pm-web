@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import fs, { existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -296,6 +297,52 @@ test('GET reports changed admission stamps as HTTP 409', async t => {
   const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/get/${item.id}`);
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+});
+
+/** Simulate a changed tracker only after the scoped complete read reaches settings metadata. */
+test('complete reads report tracker changes during the scoped operation as HTTP 409', async t => {
+  const { viewer, project, pmRoot, server } = await fixture(t);
+  const settings = path.join(fs.realpathSync(pmRoot), 'settings.json');
+  // The board also reads contracts before calling complete().
+  for (const [endpoint, precedingReads] of [['search?q=needle', 1], ['board', 2], ['export', 1], ['calendar.ics', 1]] as const) {
+    for (const method of ['GET', 'HEAD']) {
+      await t.test(`${method} ${endpoint}`, async t => {
+        let settingsObserved = false;
+        let completedSettingsReads = 0;
+        let changed = false;
+        reportChangedInode(t, pmRoot, () => {
+          if (settingsObserved) {
+            completedSettingsReads++;
+            settingsObserved = false;
+          }
+          return changed;
+        });
+        const observedStat = t.mock.method(fs.promises, 'stat', new Proxy(fs.promises.stat, {
+          async apply(target, receiver, args) {
+            const result = await Reflect.apply(target, receiver, args);
+            if (String(args[0]) === settings) {
+              if (completedSettingsReads === precedingReads) changed = true;
+              settingsObserved = true;
+            }
+            return result;
+          },
+        }));
+        // SDK cache validation samples the settings stat even on a cache hit.
+        syncBuiltinESMExports();
+        try {
+          const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`, { method });
+          assert.equal(changed, true, 'both the preflight and the scoped settings reads ran');
+          assert.equal(response.status, 409);
+          assert.equal(response.headers.get('cache-control'), 'no-store, private');
+          if (method === 'GET') assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+          else assert.equal(await response.text(), '');
+        } finally {
+          observedStat.mock.restore();
+          syncBuiltinESMExports();
+        }
+      });
+    }
+  }
 });
 
 /** Initial authorization does not permit storage reads after a separately committed queued revocation. */

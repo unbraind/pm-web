@@ -24,7 +24,8 @@ still match. The authorized reader rechecks the logical binding and grant
 after waiting and before returning data, and verifies the resolved directories
 before each scoped SDK operation. Revocation returns 404. A change to the
 effective permission, slug or storage binding returns 409 and requires a fresh
-request, including when a directory is replaced at the same path.
+request, including when a directory is replaced at the same path. This also
+applies when a scoped SDK operation detects the change during its read.
 A retarget while the read is queued or running does not follow the
 new target and does not release data from the old target. The final authorization query is the read's admission
 point. It does not promise a transaction spanning account grants and item
