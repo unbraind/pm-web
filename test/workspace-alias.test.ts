@@ -10,7 +10,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { PmClient } from '@unbrained/pm-cli/sdk';
 import { STORAGE_DISCOVERY_TIMEOUT_MS, StorageDiscoveryTimeoutError, evictPmClient, getPmClient, pinProjectStorage, runOnPinnedStorage, runSerialized } from '../src/services/pm-runner.ts';
-import { workspaceAliasProbe } from './helpers/workspace-alias-probe.ts';
+import { singleCommandSlot, singleSlotTests, waitForProbe } from './helpers/probe.ts';
+import { storageSwitchProbe, workspaceAliasProbe } from './helpers/workspace-alias-probe.ts';
 
 test('every workspace alias shares dispatch serialization and client identity', async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'workspace-alias-')));
@@ -33,9 +34,8 @@ test('dangling tracker aliases share a lexical target queue before and after ini
       process.platform === 'win32' ? 'junction' : 'dir');
   }
   for (const alias of aliases) assert.equal((await pinProjectStorage(alias)).tracker, target);
-  let release!: () => void;
-  const held = runOnPinnedStorage(await pinProjectStorage(aliases[0]!), () => new Promise<void>(resolve => { release = resolve; }));
-  await new Promise<void>(resolve => { setImmediate(resolve); });
+  const gate = deferred<void>();
+  const held = runOnPinnedStorage(await pinProjectStorage(aliases[0]!), () => gate.promise);
   let entered = false;
   const admitted = deferred<void>();
   const queued = runSerialized(aliases[1]!, async storage => {
@@ -44,13 +44,13 @@ test('dangling tracker aliases share a lexical target queue before and after ini
     assert.equal(result.items.length, 0);
   }, admitted.resolve);
   try {
-    await admitted.promise;
+    await waitForProbe('dangling tracker alias admission', admitted.promise, queued);
     assert.equal(entered, false, 'a dangling alias must not select its own independent queue');
     await mkdir(store, { recursive: true });
     await new PmClient({ cwd: store, pmRoot: target, noExtensions: true }).init('dangling', { defaults: true, agentGuidance: 'skip' });
     for (const alias of aliases) assert.equal((await pinProjectStorage(alias)).tracker, target);
     assert.equal(entered, false, 'creating the target must not change an admitted queue');
-  } finally { release(); await held; await queued; }
+  } finally { gate.resolve(); await held; await queued; }
 });
 
 /** A dangling ancestor link resolves missing descendants against its target rather than its alias. */
@@ -217,7 +217,7 @@ test('physical aliases preserve invocation order while independent tracker work 
     releaseMetadata.resolve();
     await firstEntered.promise;
     assert.equal((await client.get(item.id)).item.title, 'First');
-    if (Number.parseInt(process.env.PM_WEB_PM_CONCURRENCY ?? '8', 10) === 1) releaseFirst.resolve();
+    if (singleCommandSlot()) releaseFirst.resolve();
     else {
       await independentEntered.promise;
       assert.equal(events.includes('second'), false, 'the shared tracker remains serialized while independent work completes');
@@ -300,9 +300,44 @@ test('stalled discovery refuses with a typed reason and releases unrelated admis
 
 /** A real single-slot subprocess must complete ordering checks without waiting for impossible overlap. */
 test('physical alias ordering completes with a single command slot', async () => {
-  const result = await promisify(execFile)(process.execPath, ['--test', '--test-concurrency=1', '--test-timeout=5000',
-    '--test-name-pattern=^physical aliases preserve', fileURLToPath(import.meta.url)], {
-    env: { PATH: [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter), PM_WEB_PM_CONCURRENCY: '1', PM_AUTHOR: 'single-slot-test' }, timeout: 10_000,
+  const stdout = await singleSlotTests(import.meta.url, ['--test-timeout=5000', '--test-name-pattern=^physical aliases preserve'], 10_000);
+  assert.match(stdout, /# pass 1\b/);
+});
+
+/** Interrupt the real assertion with the queue held, then prove another operation can use that same tracker. */
+const interruptionTest = 'interrupted alias and storage-switch probes release their tracker and command slot';
+test(interruptionTest, async t => {
+  if (!singleCommandSlot()) {
+    const stdout = await singleSlotTests(import.meta.url, [`--test-name-pattern=^${interruptionTest}$`], 120_000);
+    assert.match(stdout, /# pass 7\b/);
+    return;
+  }
+  const stages = ['physical alias', 'SDK TOON', 'SDK JSON', 'CLI TOON', 'CLI JSON', 'historical read'];
+  for (const [index, stage] of stages.entries()) await t.test(stage, async t => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), 'interrupted-probe-')));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const equal: typeof assert.equal = assert.equal;
+    let switchCount = 0;
+    const fault = t.mock.method(assert, 'equal', (...args: Parameters<typeof equal>) => {
+      const message = String(args[2]);
+      const interrupt = index === 0 ? message === 'no dispatch path may overtake a physical alias'
+        : message.endsWith('followed the retargeted workspace') && ++switchCount === index;
+      if (interrupt) assert.fail(`interrupted ${stage} probe`);
+      equal(...args);
+    });
+    try {
+      const probe = index === 0 ? workspaceAliasProbe(root) : storageSwitchProbe(root);
+      await assert.rejects(waitForProbe(`${stage} assertion`, probe, undefined, 30_000), { message: `interrupted ${stage} probe` });
+    } finally { fault.mock.restore(); }
+    const workspace = index === 0 ? path.join(root, 'owner', 'physical') : path.join(root, 'storage-a');
+    await waitForProbe(`same-tracker follower after ${stage}`, runSerialized(workspace, async () => undefined));
   });
-  assert.match(result.stdout, /pass 1/);
+});
+
+/** Diagnose both a missed hook and a stalled observation without losing an operation's own failure. */
+test('probe waits identify the missed checkpoint and preserve early failures', async () => {
+  const signal = deferred<void>();
+  await assert.rejects(waitForProbe('eviction leaf', signal.promise, Promise.resolve()), /Operation finished before eviction leaf/);
+  await assert.rejects(waitForProbe('command slot', signal.promise, undefined, 10), /Timed out waiting for command slot/);
+  await assert.rejects(waitForProbe('admission', signal.promise, Promise.reject(new Error('setup interrupted'))), /setup interrupted/);
 });

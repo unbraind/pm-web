@@ -1,4 +1,5 @@
 import { testTime } from "../scripts/test-time.ts";
+import { singleCommandSlot, singleSlotTests, waitForProbe } from './helpers/probe.ts';
 import { deferred } from './helpers/deferred.ts';
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -60,8 +61,9 @@ test("semaphore hands a released slot directly to the oldest waiter", async () =
   releaseThird();
 });
 
-test("spawn fallback stays non-blocking, serializes a workspace, and overlaps independent workspaces", { timeout: testTime(20_000) }, async () => {
+test("spawn fallback stays non-blocking, serializes a workspace, and overlaps independent workspaces", { timeout: testTime(20_000) }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "pm-web-runner-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const fakePm = path.join(root, "fake-pm.cjs");
   const previousRoot = process.env["PROJECTS_ROOT"];
   const previousBin = process.env["PM_CLI_BIN"];
@@ -84,7 +86,8 @@ test("spawn fallback stays non-blocking, serializes a workspace, and overlaps in
       starts.get(label)?.resolve(socket);
     });
   });
-  await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   await writeFile(fakePm, `#!/usr/bin/env node
@@ -118,11 +121,11 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     const submit = (slug: string, label: string) => runPm({ userId: "user", slug, args: ["calendar", "0", label], onStoragePinned: () => { if (label === "second") secondAdmitted = true; } })
       .then(result => { entries.push(`end ${label}`); assert.equal(result.ok, true, result.stderr); return result; });
     pending.push(submit("same", "first"), submit("same", "second"), submit("other", "independent"));
-    const failed = Promise.all(pending).then(() => new Promise<never>(() => {}));
+    const commands = Promise.all(pending);
     /** Surface failed child starts immediately instead of leaving a socket acknowledgement pending. */
-    const started = (label: string) => Promise.race([starts.get(label)!.promise, failed]);
-    await secondMetadata.promise;
-    await secondTracker.promise;
+    const started = (label: string) => waitForProbe(`command slot for ${label} child`, starts.get(label)!.promise, commands);
+    await waitForProbe('second workspace metadata', secondMetadata.promise, commands);
+    await waitForProbe('second tracker metadata', secondTracker.promise, commands);
     await responsive.promise;
     assert.ok(eventLoopTicks >= 8, `expected the event loop to remain responsive, observed ${eventLoopTicks} ticks`);
     // Drain callbacks after the second lookup finished while the first is held.
@@ -130,13 +133,20 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     assert.equal(secondAdmitted, false, "second must not join the physical queue before the earlier invocation");
     assert.equal(entries.includes("start second"), false, entries.join(", "));
     firstMetadata.resolve();
-    const independent = await started("independent");
-    (await started("first")).write("release");
-    (await started("second")).write("release");
-    independent.write("release");
-    await Promise.all(pending);
+    const first = await started("first");
+    if (singleCommandSlot()) {
+      first.write("release");
+      await Promise.all(["second", "independent"].map(async label => (await started(label)).write("release")));
+    } else {
+      const independent = await started("independent");
+      first.write("release");
+      (await started("second")).write("release");
+      independent.write("release");
+    }
+    await commands;
     assert.ok(entries.indexOf("end first") < entries.indexOf("start second"), entries.join(", "));
-    assert.ok(entries.indexOf("start independent") < entries.indexOf("end first"), entries.join(", "));
+    const overlapped = entries.indexOf("start independent") < entries.indexOf("end first");
+    assert.equal(overlapped, !singleCommandSlot(), entries.join(", "));
     const timedOut = await runPm({ userId: "user", slug: "other", args: ["calendar", "0", "timeout"], timeoutMs: 30 });
     assert.equal(timedOut.ok, false);
     assert.match(timedOut.stderr, /timed out after 30ms/);
@@ -146,10 +156,8 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     cleaning = true;
     for (const socket of sockets) socket.destroy();
     await Promise.allSettled(pending);
-    await new Promise<void>(resolve => { server.close(() => resolve()); });
     Reflect.set(fs.promises, "realpath", originalRealpath);
     restoreEnvVars(previousRoot, previousBin);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -220,19 +228,17 @@ const timer = setInterval(() => {
       .then((r) => { order.push("spawn:busy"); return r; });
     const queuedInProcess = createIn("busy", "queued behind the spawn")
       .then((r) => { order.push("in-process:busy"); return r; });
-    // A different workspace must NOT be blocked by the busy one.
     const independent = createIn("idle", "independent workspace")
-      .then(async (r) => {
-        order.push("in-process:idle");
-        await writeFile(releasePath, "release");
-        return r;
-      });
+      .then(r => { order.push("in-process:idle"); return r; });
+    const commands = [slowSpawn, queuedInProcess, independent] as const;
+    try {
+      if (!singleCommandSlot()) await waitForProbe('independent SDK command slot', independent);
+    } finally {
+      await writeFile(releasePath, "release");
+      await Promise.allSettled(commands);
+    }
 
-    const [spawnResult, queuedResult, independentResult] = await Promise.all([
-      slowSpawn,
-      queuedInProcess,
-      independent,
-    ]);
+    const [spawnResult, queuedResult, independentResult] = await Promise.all(commands);
 
     assert.equal(spawnResult.ok, true, spawnResult.stderr);
     assert.equal(queuedResult.ok, true, queuedResult.stderr);
@@ -242,9 +248,9 @@ const timer = setInterval(() => {
       order.indexOf("spawn:busy") < order.indexOf("in-process:busy"),
       `an in-process action must wait behind the spawn holding its workspace, observed ${order.join(" -> ")}`,
     );
-    assert.ok(
-      order.indexOf("in-process:idle") < order.indexOf("spawn:busy"),
-      `an independent workspace must not be blocked, observed ${order.join(" -> ")}`,
+    assert.equal(
+      order.indexOf("in-process:idle") < order.indexOf("spawn:busy"), !singleCommandSlot(),
+      `independent SDK work must respect available command slots, observed ${order.join(" -> ")}`,
     );
   } finally {
     restoreEnvVars(previousRoot, previousBin);
@@ -630,4 +636,10 @@ if (process.argv[2] === "extension") {
     restoreEnvVars(previousRoot, previousBin);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+/** Exercise both spawned and SDK work when each child must return the sole slot to its successor. */
+test('spawn and SDK ordering probes complete with a single command slot', async () => {
+  const stdout = await singleSlotTests(import.meta.url, ['--test-name-pattern=^(spawn fallback stays|in-process dispatch waits)'], testTime(60_000));
+  assert.match(stdout, /# pass 2\b/);
 });
