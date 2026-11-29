@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
 import { readAcrossStorageSwitch } from './helpers/workspace-alias-probe.ts';
@@ -233,6 +234,35 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
     try { await held; await queued; }
     finally { Reflect.set(fs.promises, 'realpath', original); }
   }
+});
+
+/** Recreated directory metadata invalidates queued authority even when both path strings stay identical. */
+test('authorized reads refuse changed admission stamps before invoking the reader', async t => {
+  const { viewer, project, cwd } = await fixture(t);
+  let admitted = false;
+  let called = false;
+  reportChangedInode(t, cwd, () => admitted);
+  const release = deferred<void>(), selected = deferred<void>();
+  const hold = runOnPinnedStorage(await pinProjectStorage(cwd), () => release.promise);
+  const result = readAuthorizedProject(viewer.id, project.id, async () => { called = true; }, selected.resolve);
+  const refused = assert.rejects(result, error => error instanceof ProjectReadError && error.status === 409);
+  try {
+    await waitForProbe('authorized read admission', selected.promise, refused);
+    admitted = true;
+  } finally { release.resolve(); await Promise.allSettled([hold, refused]); }
+  await hold;
+  await refused;
+  assert.equal(called, false);
+});
+
+/** Verify the transport maps a pin conflict to the documented status with no item body. */
+test('GET reports changed admission stamps as HTTP 409', async t => {
+  const { viewer, project, cwd, server, item } = await fixture(t);
+  let observations = 0;
+  reportChangedInode(t, cwd, () => ++observations > 1);
+  const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/get/${item.id}`);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
 });
 
 /** Initial authorization does not permit storage reads after a separately committed queued revocation. */

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -21,6 +21,7 @@ import {
   readCompletePmItems,
   runPm,
   Semaphore,
+  type PinnedProjectStorage,
   type PmWebCompleteListReceiptFinding,
 } from "../src/services/pm-runner.ts";
 
@@ -628,7 +629,14 @@ if (process.argv[2] === "extension") {
     await chmod(wrapper, 0o755);
     process.env["PROJECTS_ROOT"] = root;
     process.env["PM_CLI_BIN"] = wrapper;
-    await initProject("owner", "nested", "child");
+    const physicalOwner = path.join(root, "physical-owner");
+    await mkdir(physicalOwner);
+    await symlink(physicalOwner, path.join(root, "owner"), process.platform === "win32" ? "junction" : "dir");
+    let cleanupPin: PinnedProjectStorage | undefined;
+    const storage = await initProject("owner", "nested", "child", pin => { cleanupPin = pin; });
+    assert.equal(storage?.entry.leaf, "nested", "initialization returns its admission pin");
+    assert.equal(storage, cleanupPin, "the returned storage is also the rollback authority");
+    assert.equal(storage.entry.parent, await realpath(physicalOwner));
     const childSettings = JSON.parse(await readFile(path.join(root, "owner", "nested", ".agents", "pm", "settings.json"), "utf8")) as { id_prefix: string };
     assert.equal(childSettings.id_prefix, "child-");
     assert.equal(await readFile(ancestorSettings, "utf8"), before, "ancestor settings stay byte-identical");

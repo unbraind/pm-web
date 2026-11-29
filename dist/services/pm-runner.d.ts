@@ -145,8 +145,10 @@ export declare function runOnPinnedStorage<T>(storage: PinnedProjectStorage, wor
  * @param userId - The owning user's id.
  * @param slug - The project slug.
  * @param prefix - The pm item-id prefix for the workspace.
+ * @param onCreatedStorage - Receives the cleanup pin for a newly created directory before the CLI starts.
+ * @returns The storage used for initialization and both follow-ups.
  */
-export declare function initProject(userId: string, slug: string, prefix: string): Promise<void>;
+export declare function initProject(userId: string, slug: string, prefix: string, onCreatedStorage?: (storage: PinnedProjectStorage) => void): Promise<PinnedProjectStorage>;
 /**
  * Write local Ollama search settings into a project's `settings.json`.
  *
@@ -154,9 +156,9 @@ export declare function initProject(userId: string, slug: string, prefix: string
  * an SDK read snapshot; the SDK preserves opaque keys, serializes concurrent
  * writes and appends verified workspace history under its workspace lock.
  *
- * @param projectDir - The project workspace directory.
+ * @param projectDir - The admitted storage or a workspace to pin for a standalone settings update.
  */
-export declare function configureLocalOllamaSearch(projectDir: string): Promise<void>;
+export declare function configureLocalOllamaSearch(projectDir: string | PinnedProjectStorage): Promise<void>;
 /**
  * Report whether a project workspace is already initialized on disk.
  *
@@ -297,9 +299,8 @@ export declare function setGraphProvisionInventoryHookForTest(hook: (() => Promi
  * the verified `npm:pm-graph` constant.
  *
  * Explicit editor provisioning and graph sync call this; GET routes must never do so.
- * Graph sync calls this before `pm pm-graph export`,
- * and {@link initProject} calls it on project creation, so the user-facing
- * graph behaviour is unchanged.
+ * Graph sync calls this before `pm pm-graph export`. Project initialization
+ * uses the same provisioning routine inside its existing queue reservation.
  */
 export declare function ensureGraphExtension(userId: string, slug: string): Promise<EnsureGraphExtensionResult>;
 /**
@@ -403,6 +404,8 @@ export declare function runPm(opts: PmRunOptions): Promise<PmRunResult>;
  *   invalid ref or a version/timestamp outside the available history range.
  */
 export declare function runGetItemAt(userId: string, slug: string, itemId: string, ref: string, onStoragePinned?: () => void): Promise<GetItemAtResult>;
+/** Revalidate the captured physical parent, leaf stamps and tracker binding within the discovery deadline. */
+export declare function assertProjectStorage(storage: PinnedProjectStorage, directory?: string): Promise<void>;
 /**
  * Remove only the admitted project entry after eviction succeeds and its identity is revalidated.
  * Every mutation uses the captured physical parent plus leaf. A leaf symlink is unlinked without

@@ -342,7 +342,7 @@ interface CapturedProjectEntry {
 /** Refuse a changed or unprovable storage binding before touching project data. */
 export class ProjectStorageChangedError extends Error {
   /** Report only a fixed refusal, without retaining paths or provider diagnostics. */
-  constructor() { super('Project storage changed while its deletion waited; nothing was removed.'); }
+  constructor() { super('Project storage changed during the operation.'); }
 }
 
 /** Capture without following the leaf; missing entries stay distinct from unreadable identities. */
@@ -455,7 +455,7 @@ async function admitStorage<T>(resolveStorage: () => Promise<PinnedProjectStorag
 }
 
 /** Bound discovery and ignore late metadata so timed-out work can never enter an execution queue. */
-async function boundedStorageDiscovery(resolveStorage: () => Promise<PinnedProjectStorage>): Promise<PinnedProjectStorage> {
+async function boundedStorageDiscovery<T>(resolveStorage: () => Promise<T>): Promise<T> {
   let timer!: ReturnType<typeof setTimeout>;
   const expired = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => reject(new StorageDiscoveryTimeoutError()), STORAGE_DISCOVERY_TIMEOUT_MS);
@@ -496,17 +496,36 @@ async function runQueuedStorage<T>(storage: PinnedProjectStorage, work: (storage
  * @param userId - The owning user's id.
  * @param slug - The project slug.
  * @param prefix - The pm item-id prefix for the workspace.
+ * @param onCreatedStorage - Receives the cleanup pin for a newly created directory before the CLI starts.
+ * @returns The storage used for initialization and both follow-ups.
  */
-export async function initProject(userId: string, slug: string, prefix: string): Promise<void> {
-  const dir = getProjectDir(userId, slug);
-  await fs.promises.mkdir(dir, { recursive: true });
-  const result = await runSerialized(dir, storage => runPinnedProcess(storage, [
-    "workspace", "init", "--workspace", storage.workspace, "--prefix", prefix,
-    "--defaults", "--agent-guidance", "skip",
-  ], { timeoutMs: 15_000 }));
-  if (!result.ok) throw new Error(result.stderr || "pm init failed");
-  await configureLocalOllamaSearch(dir);
-  await ensureGraphExtension(userId, slug);
+export async function initProject(userId: string, slug: string, prefix: string, onCreatedStorage?: (storage: PinnedProjectStorage) => void): Promise<PinnedProjectStorage> {
+  const dir = path.resolve(getProjectDir(userId, slug));
+  const logicalParent = path.dirname(dir);
+  await fs.promises.mkdir(logicalParent, { recursive: true });
+  const parent = await boundedStorageDiscovery(() => physicalWorkspacePath(logicalParent));
+  const target = path.join(parent, path.basename(dir));
+  const created = await fs.promises.mkdir(target, { recursive: true });
+  return admitStorage(async () => {
+    const pin = await pinWorkspaceStorage(target, path.join('.agents', 'pm'));
+    if (pin.entry.parent !== parent) throw new ProjectStorageChangedError();
+    return { ...pin, entry: { ...pin.entry, logicalParent } };
+  }, async storage => {
+    await assertProjectStorage(storage);
+    if (created === target && storage.entry.leafStamp?.directory) onCreatedStorage?.(storage);
+    const result = await runPinnedProcess(storage, [
+      "workspace", "init", "--workspace", storage.workspace, "--prefix", prefix,
+      "--defaults", "--agent-guidance", "skip",
+    ], { timeoutMs: 15_000 });
+    if (!result.ok) throw new Error(result.stderr || "pm init failed");
+    await configureLocalOllamaSearch(storage);
+    await provisionGraphExtension(async (args, timeoutMs) => {
+      await assertProjectStorage(storage);
+      return runPinnedProcess(storage, args, { timeoutMs });
+    });
+    await assertProjectStorage(storage);
+    return storage;
+  });
 }
 
 /**
@@ -516,10 +535,12 @@ export async function initProject(userId: string, slug: string, prefix: string):
  * an SDK read snapshot; the SDK preserves opaque keys, serializes concurrent
  * writes and appends verified workspace history under its workspace lock.
  *
- * @param projectDir - The project workspace directory.
+ * @param projectDir - The admitted storage or a workspace to pin for a standalone settings update.
  */
-export async function configureLocalOllamaSearch(projectDir: string): Promise<void> {
-  const pmRoot = path.join(projectDir, ".agents", "pm");
+export async function configureLocalOllamaSearch(projectDir: string | PinnedProjectStorage): Promise<void> {
+  const storage = typeof projectDir === 'string' ? await pinProjectStorage(projectDir) : projectDir;
+  await assertProjectStorage(storage);
+  const pmRoot = storage.tracker;
   if (!await pathExists(getSettingsPath(pmRoot))) return;
   const { settings, warnings } = await readSettingsWithMetadata(pmRoot);
   if (warnings.some(warning => /^settings_read_(invalid_json|invalid_schema|merge_failed)(?::|$)/.test(warning))) {
@@ -531,6 +552,7 @@ export async function configureLocalOllamaSearch(projectDir: string): Promise<vo
   settings.providers.ollama.model = OLLAMA_EMBEDDING_MODEL;
   settings.vector_store.lancedb.path = ".agents/pm/search/lancedb/";
 
+  await assertProjectStorage(storage);
   await writeSettings(pmRoot, settings, "web.configure-local-ollama-search");
 }
 
@@ -659,14 +681,14 @@ export interface ExtensionStatesResult {
  * the extensions routes' catalog join.
  */
 export async function readProjectExtensionStates(projectDir: string): Promise<ExtensionStatesResult> {
-  return readPinnedProjectExtensionStates(await pinProjectStorage(projectDir));
+  return runSerialized(projectDir, storage => readExtensionInventory((args, timeoutMs) => runPinnedProcess(storage, args, { timeoutMs })));
 }
 
-/** Read inventory against the same admitted storage used by the provisioning transaction. */
-async function readPinnedProjectExtensionStates(storage: PinnedProjectStorage): Promise<ExtensionStatesResult> {
-  const result = await runOnPinnedStorage(storage, pin =>
-    runPinnedProcess(pin, ["extension", "--json"], { timeoutMs: 15_000 }),
-  );
+type ExtensionCommand = (args: string[], timeoutMs?: number) => Promise<ProcessResult>;
+
+/** Read inventory through the caller's admitted command runner. */
+async function readExtensionInventory(run: ExtensionCommand): Promise<ExtensionStatesResult> {
+  const result = await run(["extension", "--json"], 15_000);
   const states = new Map<string, ExtensionState>();
   if (!result.ok || !result.stdout) {
     return { ok: false, states, error: result.stderr || "pm extension --json failed" };
@@ -700,14 +722,6 @@ async function readPinnedProjectExtensionStates(storage: PinnedProjectStorage): 
  */
 export const INSTALL_COMMAND_TIMEOUT_MS = 180_000;
 
-async function runExtensionCommand(
-  storage: PinnedProjectStorage,
-  args: string[],
-  timeoutMs?: number,
-): Promise<PmRunResult> {
-  return runOnPinnedStorage(storage, pin => runPinnedProcess(pin, args, { timeoutMs }));
-}
-
 let graphProvisionInventoryHook: (() => Promise<void>) | undefined;
 
 /** @internal Pause after real inventory so regressions can retarget a tracker before installation. */
@@ -729,16 +743,16 @@ const pendingGraphProvisions = new Map<string, Promise<EnsureGraphExtensionResul
  * the verified `npm:pm-graph` constant.
  *
  * Explicit editor provisioning and graph sync call this; GET routes must never do so.
- * Graph sync calls this before `pm pm-graph export`,
- * and {@link initProject} calls it on project creation, so the user-facing
- * graph behaviour is unchanged.
+ * Graph sync calls this before `pm pm-graph export`. Project initialization
+ * uses the same provisioning routine inside its existing queue reservation.
  */
 export async function ensureGraphExtension(userId: string, slug: string): Promise<EnsureGraphExtensionResult> {
   const storage = await pinProjectStorage(getProjectDir(userId, slug));
   const identity = storage.tracker;
   const pending = pendingGraphProvisions.get(identity);
   if (pending) return pending;
-  const provision = provisionGraphExtension(storage);
+  const provision = runOnPinnedStorage(storage, pin =>
+    provisionGraphExtension((args, timeoutMs) => runPinnedProcess(pin, args, { timeoutMs })));
   pendingGraphProvisions.set(identity, provision);
   try {
     return await provision;
@@ -748,7 +762,7 @@ export async function ensureGraphExtension(userId: string, slug: string): Promis
 }
 
 /** Perform one explicit provisioning transaction; concurrent callers share its result. */
-async function provisionGraphExtension(storage: PinnedProjectStorage): Promise<EnsureGraphExtensionResult> {
+async function provisionGraphExtension(run: ExtensionCommand): Promise<EnsureGraphExtensionResult> {
   // Resolve the verified npm install spec from the catalog — never a raw path.
   const npmSpec = resolveNpmSpec("pm-graph");
   if (!npmSpec) {
@@ -760,7 +774,7 @@ async function provisionGraphExtension(storage: PinnedProjectStorage): Promise<E
     };
   }
 
-  const inventory = await readPinnedProjectExtensionStates(storage);
+  const inventory = await readExtensionInventory(run);
   if (!inventory.ok) {
     return { ok: false, installed: false, active: false, error: inventory.error };
   }
@@ -770,8 +784,7 @@ async function provisionGraphExtension(storage: PinnedProjectStorage): Promise<E
   const active = Boolean(graphState?.active && graphState?.enabled);
 
   if (!installed) {
-    const install = await runExtensionCommand(
-      storage,
+    const install = await run(
       ["install", npmSpec, "--project"],
       INSTALL_COMMAND_TIMEOUT_MS,
     );
@@ -786,7 +799,7 @@ async function provisionGraphExtension(storage: PinnedProjectStorage): Promise<E
   }
 
   if (!active) {
-    const activate = await runExtensionCommand(storage, ["extension", "activate", "pm-graph", "--project"]);
+    const activate = await run(["extension", "activate", "pm-graph", "--project"]);
     if (!activate.ok) {
       return {
         ok: false,
@@ -969,7 +982,7 @@ export async function evictPmClient(pmRoot: string | PinnedProjectStorage): Prom
   if (typeof pmRoot === 'string') {
     pmClientCache.delete((await pmClientIdentity(pmRoot)).key);
   } else {
-    await boundedStorageDiscovery(async () => { await assertPinnedProjectEntry(pmRoot); return pmRoot; });
+    await assertProjectStorage(pmRoot);
     pmClientCache.delete(JSON.stringify([pmRoot.tracker, pmRoot.workspace]));
   }
 }
@@ -1427,9 +1440,15 @@ export async function runGetItemAt(
   return runSerialized(getProjectDir(userId, slug), storage => getItemAt(itemId, ref, { pmRoot: storage.tracker, cwd: storage.workspace }), onStoragePinned);
 }
 
+/** Revalidate the captured physical parent, leaf stamps and tracker binding within the discovery deadline. */
+export function assertProjectStorage(storage: PinnedProjectStorage, directory?: string): Promise<void> {
+  return boundedStorageDiscovery(() => assertPinnedProjectEntry(storage, directory));
+}
+
 /** Verify the admitted object and its logical binding; validation reads never become mutation paths. */
-async function assertPinnedProjectEntry(storage: PinnedProjectStorage): Promise<void> {
+async function assertPinnedProjectEntry(storage: PinnedProjectStorage, directory?: string): Promise<void> {
   const { entry } = storage;
+  if (directory !== undefined && path.resolve(directory) !== path.join(entry.logicalParent, entry.leaf)) throw new ProjectStorageChangedError();
   const parentStamp = await storageEntryStamp(entry.parent);
   const leafStamp = await storageEntryStamp(path.join(entry.parent, entry.leaf));
   const workspace = await physicalWorkspacePath(path.join(entry.parent, entry.leaf));
@@ -1449,7 +1468,7 @@ async function assertPinnedProjectEntry(storage: PinnedProjectStorage): Promise<
  */
 export async function deleteProjectDir(storage: PinnedProjectStorage): Promise<void> {
   await evictPmClient(storage);
-  await boundedStorageDiscovery(async () => { await assertPinnedProjectEntry(storage); return storage; });
+  await assertProjectStorage(storage);
   const entry = storage.entry;
   if (entry.leafStamp === null && (entry.parentStamp === null || entry.parentStamp?.directory)) return;
   const target = path.join(entry.parent, entry.leaf);

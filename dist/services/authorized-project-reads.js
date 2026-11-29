@@ -1,7 +1,7 @@
 import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.js';
 import { readProjectAccess } from './project-access.js';
-import { getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
+import { assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
 /** Safe access refusals contain no backend address or principal identity. */
 export class ProjectReadError extends Error {
     status;
@@ -30,21 +30,16 @@ const MAX_READERS = 256;
 function grantIdentity(access) {
     return JSON.stringify([access.id, access.ownerUserId, access.slug, access.permission]);
 }
-/**
- * Resolve storage inside the directory adapter.
- *
- * The identity includes the physical workspace and tracker, not only the logical
- * directory. Retargeting either symlink changes the identity and must refuse the read.
- *
- * @param access - Live project grant used to locate the workspace.
- * @returns The storage captured for this check and the comparable identity.
- */
-async function binding(access) {
-    const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
-    return {
-        storage,
-        identity: JSON.stringify(['storage', grantIdentity(access), storage.workspace, storage.tracker]),
-    };
+/** Translate a changed filesystem binding into the public read conflict. */
+async function assertReadStorage(storage, access) {
+    try {
+        await assertProjectStorage(storage, getProjectDir(access.ownerUserId, access.slug));
+    }
+    catch (error) {
+        if (error instanceof ProjectStorageChangedError)
+            throw new ProjectReadError(409);
+        throw error;
+    }
 }
 /** Construct only capabilities supported by the pinned directory SDK, with extension activation disabled. */
 function directoryReader(storage, key) {
@@ -80,33 +75,35 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
     const access = await readProjectAccess(pool, principal, projectId);
     if (!access)
         throw new ProjectReadError(404);
-    const selected = await binding(access);
-    const key = JSON.stringify([principal.toLowerCase(), selected.identity]);
+    const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
+    const grant = grantIdentity(access);
+    const key = JSON.stringify([principal.toLowerCase(), grant, storage]);
     onAuthorized();
     /** A cached SDK object never substitutes for current account/share authorization or storage. */
     const authorize = async () => {
         const current = await readProjectAccess(pool, principal, projectId);
         if (!current)
             throw new ProjectReadError(404);
-        if ((await binding(current)).identity !== selected.identity)
+        if (grantIdentity(current) !== grant)
             throw new ProjectReadError(409);
+        await assertReadStorage(storage, current);
         // Metadata resolution can wait on storage; make the final grant query after that wait.
         const admitted = await readProjectAccess(pool, principal, projectId);
         if (!admitted)
             throw new ProjectReadError(404);
-        if (grantIdentity(admitted) !== grantIdentity(access))
+        if (grantIdentity(admitted) !== grant)
             throw new ProjectReadError(409);
     };
-    return runOnPinnedStorage(selected.storage, async () => {
+    return runOnPinnedStorage(storage, async () => {
         await authorize();
         try {
-            await assertInitializedTracker(selected.storage.tracker);
-            await observationalItemFolders(selected.storage);
+            await assertInitializedTracker(storage.tracker);
+            await observationalItemFolders(storage);
         }
         catch (error) {
             throw new ProjectReadUnavailableError(error);
         }
-        const cached = directoryReader(selected.storage, key);
+        const cached = directoryReader(storage, key);
         let active = true;
         /** Refuse escaped or detached capabilities after their owning callback settles. */
         const invoke = async (operation) => {

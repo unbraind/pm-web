@@ -1,0 +1,42 @@
+id: pm-web-github-ec206b5ea075-326
+title: "Bind project initialization follow-ups, failed-init cleanup and reads to the admission storage pin"
+description: "GH issue #326: https://github.com/unbraind/pm-web/issues/326 · author @unbraind · created 2026-11-13T03:33:54Z · updated 2026-11-13T03:33:54Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-web#326","github_author:unbraind"
+created_at: "2026-11-13T03:33:54Z"
+updated_at: "2026-11-29T18:24:27.277Z"
+author: pm-github
+comments[6]{created_at,author,text}:
+  "2026-11-29T17:23:56.936Z",codex-agent,"Verified both reports on the package base by tracing initialization, rollback and read authorization. Initialization discards the admission pin, rollback obtains a fresh one, and read comparisons omit entry stamps. Testing will use disposable directories, synthetic metadata and the test database."
+  "2026-11-29T17:25:33.818Z",codex-agent,"The baseline metadata-only read and initialization-return controls fail at the original behavior. The fix reuses the bounded deletion stamp validator, keeps initialization on one tracker queue, and passes the original pin into rollback. Standalone graph callers retain their existing physical-tracker behavior."
+  "2026-11-29T17:37:21.432Z",codex-agent,All six initial focused checks passed after the change. The expanded route fixture also checks unchanged settings bytes in a real SDK tracker. A packed-JavaScript smoke check passed under Node and native Bun using the pinned dependency tree. The affected-file suite is running on the disposable PostgreSQL database; timeouts will be rerun at the existing limits.
+  "2026-11-29T17:51:15.589Z",codex-agent,"Typecheck, build, lint and docstrings passed. The compiled npm tarball accepted a stable alias and refused stale fixture metadata under Node and native Bun. Strict tracker health passed with the repository-pinned pm-github extension and required merge drivers. The two-worker affected-test run is in progress; timing failures will be retried without changing the deadlines."
+  "2026-11-29T18:16:37.483Z",codex-agent,"Behavioral revert proof, one change at a time in a disposable source copy with unchanged tests. Re-resolving the settings directory failed the settings-byte case (2 pass, 2 fail including its parent). Removing the pre-command graph check failed the command-log case (2 pass, 2 fail). Re-admitting rollback by name failed pending cleanup and storage retention (2 pass, 2 fail). Restoring path-only read comparison failed both the queued callback and HTTP 409 tests (0 pass, 2 fail). Returning no initialization pin failed the normal real CLI case (0 pass, 1 fail). Removing the creation-ownership check failed preservation of the pre-existing directory (0 pass, 1 fail). Each variant was restored independently. Fixtures changed reported inode metadata without redirecting requests to another project."
+  "2026-11-29T18:24:22.775Z",codex-agent,"Final local evidence: the 40-file database and privacy gate reported 301 tests, 287 passing, 5 failing and 9 cancelled. All 14 affected cases passed in serial reruns at the original thresholds, including graph provisioning, the 2000-item bound and replay. The three edited test files passed together, 63/63 on the restored source. Pinned pm test --run --progress passed 1/1 linked command (7/7 cases); normal lifecycle controls passed 10/10. Typecheck, server and test builds, lint, docstrings (970 declarations), duplication (0 pairs), strict tracker health and validation passed. A clean build reproduced all 240 dist files. JSON/TOON use the shared runner and both npm and native Bun packed scenarios exercise the stale-pin settings guard."
+files[8]{path,scope}:
+  src/routes/projects.ts,project
+  src/services/authorized-project-reads.ts,project
+  src/services/pm-runner.ts,project
+  test/authorized-project-reads.test.ts,project
+  test/helpers/project-entry-stamp.ts,project
+  test/helpers/workspace-alias-probe.ts,project
+  test/pm-runner.test.ts,project
+  test/projects-routes.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "node scripts/with-test-db.ts node --test --test-concurrency=1 --test-name-pattern=\"keeps its admission pin|changed admission stamps|initialization selects its own\" test/authorized-project-reads.test.ts test/pm-runner.test.ts test/projects-routes.test.ts",project,codex-agent,"2026-11-29T17:32:21.672Z",local_mutation,fix/bind-init-follow-ups-to-admission-store
+docs[2]{path,scope}:
+  docs/authorized-project-reads.md,project
+  docs/project-storage-removal.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-11-13T03:33:54Z"
+github_link_only: false
+github_number: 326
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-11-13T03:33:54Z"
+github_url: "https://github.com/unbraind/pm-web/issues/326"
+body: "## Problem\n\npm-web#305 binds project **deletion** to the storage pin captured at admission: the physical parent, the leaf device and inode, and re-verification before eviction and removal. Two other project-storage paths still act through the logical project path:\n\n1. **Initialization follow-ups and failed-init cleanup** (review thread PRRT_kwDOSZgR5c628Rhm, Major). `initProject` runs `workspace init` on the pinned storage, but `configureLocalOllamaSearch(dir)` and `ensureGraphExtension(userId, slug)` then resolve the logical path again. If the alias is retargeted in between, one initialization writes to two storage targets. If initialization throws, `removeOwnedProject` re-pins the logical path and can remove whatever it resolves to at cleanup time, instead of the storage that initialization created.\n2. **Authorized reads** (PRRT_kwDOSZgR5c628Rhi, Minor). The post-queue read binding compares the grant, workspace path and tracker path, but not the captured entry stamps. A directory renamed and recreated at the same path while a read waits in the queue passes the recheck, and the read then uses the replacement.\n\nBoth behave like `main`, which pins nothing on these paths. #305 improves deletion, and this issue extends the same guarantee to every project-storage access.\n\n## Expected\n\n- `initProject` returns its pin. The settings write (Ollama search), the graph extension install and failed-init cleanup all receive that pin and act through its physical parent and leaf. A mismatch refuses and records the cleanup as pending, and never removes a different target.\n- The read binding includes the captured entry stamps, so the post-queue recheck refuses a replaced directory with a 409.\n- One helper validates a pin before any project-storage access, so read, write and remove cannot drift.\n\n## Acceptance\n\n- Retargeting the alias between `workspace init` and the follow-ups refuses, and the alias target's settings and tracker are unchanged, byte for byte.\n- An init failure after a retarget leaves the other project's storage untouched.\n- A read whose directory is renamed and recreated while queued answers 409.\n- Normal init, read and delete behave as today, on the disposable test database only."
