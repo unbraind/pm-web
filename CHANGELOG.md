@@ -2,12 +2,23 @@
 
 ## 2026.11.29 - 2026-11-29
 
+### Fixed
+
+- Bind project initialization follow-ups, failed-init cleanup and reads to the admission storage pin ([pm-web-github-ec206b5ea075-326](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-326.toon))
+- Follow-up to \#305: Markdown edge cases in the published document link audit ([pm-web-github-ec206b5ea075-320](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-320.toon))
+- Test harness hangs instead of failing under a single command slot, symlinked tmpdir or mid-acquisition teardown ([pm-web-github-ec206b5ea075-323](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-323.toon))
+- Gated sync refuses duplicate GH278 provenance across two delivered PM records ([pm-web-kiqa](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-kiqa.toon))
+
 ### Dependencies
 
-- Bump @types/node
+- Bump @types/node from 26.6.6 to 26.6.11 in the dependencies group ([#377](https://github.com/unbraind/pm-web/pull/377))
 - Bump unbraind/pm-ops/.github/workflows/daily-release.yml from 2026.11.22 to 2026.11.24 ([#371](https://github.com/unbraind/pm-web/pull/371))
 
 ## 2026.11.26 - 2026-11-26
+
+### Closed
+
+- Closed: Release timeout asks for workflow approval after automatic approval succeeded ([pm-web-github-ec206b5ea075-298](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-298.toon))
 
 ### Dependencies
 
