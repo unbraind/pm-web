@@ -4,9 +4,9 @@ description: "GH issue #260: https://github.com/unbraind/pm-web/issues/260 · au
 type: Issue
 status: open
 priority: 2
-tags[3]: "gh:unbraind/pm-web#260","gh:unbraind/pm-web#305","github_author:unbraind"
+tags[2]: "gh:unbraind/pm-web#260","github_author:unbraind"
 created_at: "2026-10-25T16:20:56Z"
-updated_at: "2026-11-22T23:52:07.740Z"
+updated_at: "2026-11-30T09:51:02.291Z"
 author: pm-github
 comments[97]{created_at,author,text}:
   "2026-11-06T16:46:19.458Z",codex-astra,"Main 1a8ce23 still binds item reads to owner/slug and caches PmClient by tracker path. Full issue and main history inspected. The pinned SDK 2026.11.2 PmClientOptions exports only pmRoot, cwd, author and noExtensions; no native-backend binding. Open upstream backend contracts remain tracked by pm-cli #1399, #1587 and #1588. Implement the authorized observational item-read boundary with live grant checks, scoped client identity, certified complete reads and safe refusals. Preserve existing filesystem and no-git behavior; split native provider, mutations and durable events into acceptance-driven Features. Refs #260; no native database support claim."
