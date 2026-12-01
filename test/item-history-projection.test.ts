@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { access, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import fs, { access, appendFile, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { pool } from '../src/db.ts';
 import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
@@ -128,6 +129,44 @@ test('history refuses damaged entries anywhere in a retained stream even outside
       assert.equal(await readFile(file, 'utf8'), raw);
     }
     await writeFile(file, before);
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
+  } finally { await h.cleanup(); }
+});
+
+test('a changing history extent cannot certify an otherwise valid page', async t => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    const url = `/api/projects/${h.project}/pm/history/${h.itemId}?limit=1`;
+    let appended = false;
+    const wrapped = t.mock.method(fs, 'open', new Proxy(fs.open, {
+      async apply(target, receiver, args) {
+        const handle = await Reflect.apply(target, receiver, args) as Awaited<ReturnType<typeof fs.open>>;
+        if (args[0] === file) {
+          handle.read = new Proxy(handle.read, {
+            async apply(read, receiver, args) {
+              const chunk = await Reflect.apply(read, receiver, args);
+              if (!appended) {
+                appended = true;
+                await appendFile(file, '\n');
+              }
+              return chunk;
+            },
+          });
+        }
+        return handle;
+      },
+    }));
+    syncBuiltinESMExports();
+    try {
+      const response = await authedRequest(h.app, 'GET', url, h.owner);
+      assert.equal(appended, true, 'append after reading from the pinned descriptor');
+      assert.equal(response.status, 503);
+      assert.equal(JSON.parse(response.text).code, 'history_unavailable');
+    } finally {
+      wrapped.mock.restore();
+      syncBuiltinESMExports();
+    }
     assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
   } finally { await h.cleanup(); }
 });

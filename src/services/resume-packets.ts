@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { MutationEvent } from '@unbrained/pm-cli/sdk';
-import { bindDirectoryHistory, type ProjectHistoryReader } from './project-history.ts';
+import { bindDirectoryHistory, HISTORY_READ_BYTES, HistoryReadLimitError, RESUME_EVENT_LIMIT, type ProjectHistoryReader } from './project-history.ts';
 import { AgentContextError, type AgentContextPacket, type ResumeChange, type ResumePacket } from '../agent-context.ts';
 
 /** Prefix metadata contains no source text; authenticated encryption also conceals item selections. */
@@ -37,16 +37,18 @@ function open(token: string): Cursor {
 }
 // The SDK's per-item history is authoritative, including backdated and deleted-item entries.
 /** Read each selected physical stream once and refuse an incomplete or oversized baseline. */
-async function streams(read: ProjectHistoryReader['entries'], items: string[], step: (name: string) => Promise<void>, authorize: () => Promise<AgentContextPacket>): Promise<Map<string, MutationEvent[]>> {
+async function streams(read: ProjectHistoryReader['readEntries'], items: string[], step: (name: string) => Promise<void>, authorize: () => Promise<AgentContextPacket>): Promise<Map<string, MutationEvent[]>> {
   const result = new Map<string, MutationEvent[]>();
-  let count = 0;
+  let events = RESUME_EVENT_LIMIT;
+  let bytes = HISTORY_READ_BYTES;
   for (const item of items) {
     await step('before-authoritative-read');
     await authorize();
-    const entries = await read(item);
+    const { entries, bytes: consumed } = await read(item, { events, bytes });
     await step('after-authoritative-read');
-    count += entries.length;
-    if (count > 10000) throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to keep retained history within 10000 events, then retry.', 503);
+    events -= entries.length;
+    bytes -= consumed;
+    if (events < 0 || bytes < 0) throw new HistoryReadLimitError();
     result.set(item, entries.map((entry, i) => ({ item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op, patch_count: entry.patch.length, entry })));
   }
   return result;
@@ -84,7 +86,12 @@ export async function buildResumePacket(reader: string | ProjectHistoryReader, b
   const identity = digest([binding, items, scope.question, history.historyScope]);
   const previous = options.cursor === undefined ? undefined : open(options.cursor);
   if (previous && (previous.binding !== identity || previous.streams.length !== items.length || previous.streams.some((row, i) => row.item !== items[i]))) return reorient();
-  const source = await streams(item => history.entries(item), items, step, authorize);
+  const source = await streams((item, remaining) => history.readEntries(item, remaining), items, step, authorize).catch((error: unknown) => {
+    if (error instanceof HistoryReadLimitError) {
+      throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to keep retained history within 10000 events and 16 MiB, then retry.', 503);
+    }
+    throw error;
+  });
   const frontier = items.map((item, i) => {
     const rows = source.get(item)!;
     if (!rows.length && !previous) return reorient();
@@ -111,9 +118,10 @@ export async function buildResumePacket(reader: string | ProjectHistoryReader, b
   }
   if (packet.budget.bytes > budget || (pending.length > 0 && packet.changes.length === 0)) throw new AgentContextError('budget_too_small', 'Increase the packet budget to fit the cursor, receipts and at least one whole change; no cursor advanced.', 409);
   await step('before-final-authorization');
+  await history.assertCurrent?.();
   const current = await authorize();
   if (current.revision !== scope.revision || current.id !== scope.id) return reorient();
-  // A standalone root can change during consent lookup. The HTTP facade performs its own final admission.
-  await history.assertCurrent?.();
+  // String-root callers also fence replacements made during consent without another await.
+  history.assertIdentity?.();
   return packet;
 }

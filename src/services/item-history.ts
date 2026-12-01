@@ -124,26 +124,25 @@ function staleCursor(): never {
  * with bounded strings and no patches. A head probe only sizes the suffix:
  * the suffix itself must prove complete coverage of the requested interval.
  */
-export async function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timeline' | 'historyScope'>, itemId: string, projectId: string, query: { limit?: unknown; cursor?: unknown }): Promise<ItemHistoryPage> {
+export async function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timelineWindow' | 'historyScope'>, itemId: string, projectId: string, query: { limit?: unknown; cursor?: unknown }): Promise<ItemHistoryPage> {
   const limit = itemHistoryLimit(query.limit);
   const scope = digest(typeof source === 'function' ? [projectId, itemId] : [projectId, itemId, source.historyScope]);
   const cursor = decodeCursor(query.cursor, scope);
-  // One snapshot serves the head and suffix on the bound SDK path. Keep the existing
-  // command-consumer API and its independently changing suffix validation.
-  const snapshot = typeof source === 'function' ? undefined : await source.timeline(itemId);
-  const latest = (size: number): Promise<ItemHistoryRow[]> | ItemHistoryRow[] => {
-    if (typeof source === 'function') return readRows(source, itemId, size);
-    const entries = snapshot!;
-    const start = Math.max(0, entries.length - size);
-    return normalizeItemHistory({ history: entries.slice(start).map((entry, offset) => ({ ...entry, index: start + offset + 1 })) });
-  };
-  let readLimit = limit;
-  if (cursor) {
-    const head = (await latest(1)).at(-1);
-    if (!head || head.index < cursor.before) return staleCursor();
-    readLimit = head.index - cursor.before + 1 + limit;
+  let rows: ItemHistoryRow[];
+  if (typeof source === 'function') {
+    // Older command hosts expose only a suffix, so size it from their head probe.
+    let readLimit = limit;
+    if (cursor) {
+      const head = (await readRows(source, itemId, 1)).at(-1);
+      if (!head || head.index < cursor.before) return staleCursor();
+      readLimit = head.index - cursor.before + 1 + limit;
+    }
+    rows = await readRows(source, itemId, readLimit);
+  } else {
+    const snapshot = await source.timelineWindow(itemId, limit, cursor?.before);
+    if (cursor && snapshot.total < cursor.before) return staleCursor();
+    rows = normalizeItemHistory({ history: snapshot.entries.map(({ index, entry }) => ({ ...entry, index })) });
   }
-  let rows = await latest(readLimit);
   if (cursor) {
     const boundary = rows.find(row => row.index === cursor.before);
     if (!boundary || digest(boundary) !== cursor.anchor) return staleCursor();

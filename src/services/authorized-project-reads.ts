@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { directoryHistoryEntries, directoryTimeline, isWorkspaceTimeline, type ProjectHistoryReader } from './project-history.ts';
+import { directoryHistoryEntries, directoryTimeline, directoryTimelineWindow, isWorkspaceTimeline, readDirectoryHistory, type HistoryReadBudget, type ProjectHistoryReader, type TimelineWindow } from './project-history.ts';
 import { assertInitializedTracker, listMutationEvents, type HistoryEntry, type MutationEventPage, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
 import { readPacketProjectAccess, readProjectAccess, type ProjectAccess } from './project-access.ts';
@@ -7,7 +7,9 @@ import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChang
 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader extends ProjectHistoryReader {
+  entries(item: string): Promise<HistoryEntry[]>;
   timeline(id: string): Promise<HistoryEntry[]>;
+  timelineWindow(id: string, limit: number, before?: number): Promise<TimelineWindow>;
   mutationPage(item: string, since?: string): Promise<MutationEventPage>;
   get(id: string): Promise<GetResult>;
   complete(includeBody?: boolean): Promise<PmCompleteListResult>;
@@ -66,7 +68,9 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
     reader = Object.freeze({
       historyScope: createHash('sha256').update(key).digest('hex'),
       entries: (item: string) => directoryHistoryEntries(storage.tracker, item),
+      readEntries: (item: string, budget: HistoryReadBudget) => readDirectoryHistory(storage.tracker, item, budget),
       timeline: (id: string) => directoryTimeline(storage.tracker, id),
+      timelineWindow: (id: string, limit: number, before?: number) => directoryTimelineWindow(storage.tracker, id, limit, before),
       mutationPage: (item: string, since?: string) => listMutationEvents({ pmRoot: storage.tracker, item, since, limit: 1000, full: true }),
       get: (id: string) => client.get(id),
       complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
@@ -79,19 +83,19 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
   return reader;
 }
 
-type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'mutationPage'>;
+type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'readEntries' | 'mutationPage'>;
 
 /** Read exact selected streams without enumerating schema folders or activating extension code. */
 export function readAuthorizedHistory<T>(principal: string, projectId: string, read: (reader: SelectedHistory) => Promise<T>, packet?: { id: string; revision: string }): Promise<T> {
   return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
-    historyScope: reader.historyScope, entries: reader.entries, mutationPage: reader.mutationPage,
+    historyScope: reader.historyScope, entries: reader.entries, readEntries: reader.readEntries, mutationPage: reader.mutationPage,
   })), () => {}, false, packet);
 }
 
 /** Require an item-folder inventory only when resolving an item timeline. */
-export function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timeline'>) => Promise<T>): Promise<T> {
+export function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timelineWindow'>) => Promise<T>): Promise<T> {
   return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
-    historyScope: reader.historyScope, timeline: reader.timeline,
+    historyScope: reader.historyScope, timelineWindow: (_id: string, limit: number, before?: number) => reader.timelineWindow(item, limit, before),
   })), () => {}, !isWorkspaceTimeline(item));
 }
 
@@ -157,7 +161,9 @@ async function withAuthorizedReader<T>(principal: string, projectId: string, rea
     const scoped: ProjectItemReader = Object.freeze({
       historyScope: cached.historyScope,
       entries: (item: string) => invoke(() => cached.entries(item)),
+      readEntries: (item: string, budget: HistoryReadBudget) => invoke(() => cached.readEntries(item, budget)),
       timeline: (id: string) => invoke(() => cached.timeline(id)),
+      timelineWindow: (id: string, limit: number, before?: number) => invoke(() => cached.timelineWindow(id, limit, before)),
       mutationPage: (item: string, since?: string) => invoke(() => cached.mutationPage(item, since)),
       get: (id: string) => invoke(() => cached.get(id)),
       complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),

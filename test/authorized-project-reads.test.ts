@@ -163,8 +163,8 @@ test('reader capabilities expire when their owning callback settles', async t =>
     if (outcome === 'success') assert.equal(await pending, captured);
     else await assert.rejects(pending);
     await change('revoke', project.id, viewer.id);
-    const { get, complete, at, contracts, entries, timeline, mutationPage } = captured;
-    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts(), () => entries(item.id), () => timeline(item.id), () => mutationPage(item.id)]) {
+    const { get, complete, at, contracts, entries, readEntries, timeline, timelineWindow, mutationPage } = captured;
+    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts(), () => entries(item.id), () => readEntries(item.id, { events: 1, bytes: 8192 }), () => timeline(item.id), () => timelineWindow(item.id, 1), () => mutationPage(item.id)]) {
       await assert.rejects(operation(), error => error instanceof ProjectReadError && error.status === 409);
     }
   }
@@ -608,12 +608,9 @@ test('post-commit announcements require the initiating grant after the SDK recei
   const sse = requireFixture('../dist/services/sse.js') as typeof BuiltSse;
   const server = await startEphemeralServer(built.createApp());
   t.after(() => server.close());
-  const broadcasts: string[] = [];
+  const broadcasts: (string | undefined)[] = [];
   sse.configureProjectEventPublisher(async (destination, event) => {
-    if (destination === project.id && event.type === 'item-updated') {
-      assert.ok(event.id, 'a successful control carries a durable SDK event identity');
-      broadcasts.push(event.id);
-    }
+    if (destination === project.id && event.type === 'item-updated') broadcasts.push(event.id);
   });
   const originalTrace = Object.getOwnPropertyDescriptor(globalThis, trace);
   t.after(() => {
@@ -621,6 +618,10 @@ test('post-commit announcements require the initiating grant after the SDK recei
     if (originalTrace) Object.defineProperty(globalThis, trace, originalTrace);
     else Reflect.deleteProperty(globalThis, trace);
   });
+
+  // The actual publisher swallows rejected callbacks. Prove the observer counts even an id-less event.
+  sse.broadcastProjectEvent(project.id, { type: 'item-updated', data: {} });
+  assert.deepEqual(broadcasts, [undefined], 'an id-less publication must be visible to the test');
 
   for (const [action, expected] of [['keep', 1], ['downgrade', 0], ['revoke', 0]] as const) {
     await seedUserShare(project.id, viewer.id, 'edit');
@@ -648,6 +649,7 @@ test('post-commit announcements require the initiating grant after the SDK recei
     await receiptCheck;
     assert.equal((await client.get(item.id)).item.title, title, action);
     assert.equal(broadcasts.length, expected, action);
+    for (const id of broadcasts) assert.ok(id, 'a successful control carries a durable SDK event identity');
   }
 });
 

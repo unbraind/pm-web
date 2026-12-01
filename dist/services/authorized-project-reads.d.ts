@@ -1,9 +1,11 @@
-import { type ProjectHistoryReader } from './project-history.ts';
+import { type ProjectHistoryReader, type TimelineWindow } from './project-history.ts';
 import { type HistoryEntry, type MutationEventPage, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { type ProjectAccess } from './project-access.ts';
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader extends ProjectHistoryReader {
+    entries(item: string): Promise<HistoryEntry[]>;
     timeline(id: string): Promise<HistoryEntry[]>;
+    timelineWindow(id: string, limit: number, before?: number): Promise<TimelineWindow>;
     mutationPage(item: string, since?: string): Promise<MutationEventPage>;
     get(id: string): Promise<GetResult>;
     complete(includeBody?: boolean): Promise<PmCompleteListResult>;
@@ -22,14 +24,14 @@ export declare class ProjectReadUnavailableError extends Error {
     /** Retain an allowlisted category without retaining provider messages, paths or recovery arguments. */
     constructor(error: unknown);
 }
-type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'mutationPage'>;
+type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'readEntries' | 'mutationPage'>;
 /** Read exact selected streams without enumerating schema folders or activating extension code. */
 export declare function readAuthorizedHistory<T>(principal: string, projectId: string, read: (reader: SelectedHistory) => Promise<T>, packet?: {
     id: string;
     revision: string;
 }): Promise<T>;
 /** Require an item-folder inventory only when resolving an item timeline. */
-export declare function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timeline'>) => Promise<T>): Promise<T>;
+export declare function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timelineWindow'>) => Promise<T>): Promise<T>;
 /** Run item lookups only after proving the complete observational folder inventory. */
 export declare function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized?: () => void): Promise<T>;
 export {};

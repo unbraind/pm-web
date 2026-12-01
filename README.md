@@ -347,8 +347,9 @@ Older pages use the same snapshot for the boundary and the returned interval.
 Appends preserve a valid boundary. A changed or removed boundary returns 409.
 A different principal, effective permission or directory binding requires a
 fresh page. Cursors issued before storage binding was added also require a fresh
-page. Deep pages can require reading the complete item stream. The reader works
-in a plain tracker without Git.
+page. The directory reader validates one fixed stream extent up to 16 MiB,
+retaining only the requested rows and cursor anchor. A stream beyond that budget
+returns `history_unavailable`. The reader works in a plain tracker without Git.
 
 History refusals include `error`, `code` and `remedy`: invalid limits/cursors
 return 400, missing history returns 404, a stale cursor returns 409, unsupported

@@ -32,10 +32,13 @@ new target and does not release data from the old target. The final authorizatio
 point. It does not promise a transaction spanning account grants and item
 storage, or a global snapshot across independently written item histories.
 
-The pinned SDK materializes each selected history stream before the panel slices a
-page or resume applies its event ceiling. Peak memory therefore depends on stream
-size. [Provider follow-up #380](https://github.com/unbraind/pm-web/issues/380)
-tracks bounded reads that preserve physical positions and snapshot consistency.
+Directory-backed panels scan one fixed SDK history file extent, validate every row,
+and retain at most the requested page plus its cursor anchor. A panel scan reads at
+most 16 MiB. Resume reads at most 16 MiB and 10,000 events across the selected
+streams. Oversized or changing streams return an unavailable receipt without a
+partial page or an advanced cursor. Validation time within the ceiling depends on
+stream size. A provider with an authoritative paginated read contract can avoid
+that scan. [Provider follow-up #380](https://github.com/unbraind/pm-web/issues/380)
 
 The history panel reads an authoritative SDK stream with physical indices. Offline
 resume reads only the streams selected by the consented packet. Both readers

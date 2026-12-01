@@ -24,7 +24,9 @@ including its cursor and receipts, to 2–16 KiB (default 12 KiB); the host rend
 adds its own output receipt and formatting. Use `--output-budget unbounded` to
 preserve the complete packet and cursor. Never accept an output the host reports
 as compacted or omitted. There are at most 50 complete change references per
-packet, 20 selected items per question and 10,000 history events per scan.
+packet and 20 selected items per question. Directory-backed reads allow up to
+10,000 physical events and 16 MiB of serialized history across the selected
+streams per request. A larger selection returns `unavailable` without a new cursor.
 
 `phase: admitted` explicitly acknowledges the existing source prefix; it is not an
 empty delta. `phase: delta` reports `missed`, `returned`, `deferred` and `complete`.
@@ -42,7 +44,8 @@ can safely resume the same cursor without a shared mutable lease. Applications
 that perform side effects must bind their own idempotency keys to both the event
 key and target revision; content alone is not a safe idempotency key.
 
-The server reads each selected authoritative SDK history once. It hashes the
+The server scans each selected SDK history stream within the remaining event and
+byte budgets. It hashes the
 entries in physical version order to validate the admitted prefix. This follows
 pm-context's `since` prefix/ordinal semantics, including backdated appends;
 its unscoped disk checkpoint store is deliberately not used. Deleted, rewritten,

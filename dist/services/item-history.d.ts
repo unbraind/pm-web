@@ -40,7 +40,7 @@ export declare function itemHistoryLimit(value: unknown): number;
  * with bounded strings and no patches. A head probe only sizes the suffix:
  * the suffix itself must prove complete coverage of the requested interval.
  */
-export declare function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timeline' | 'historyScope'>, itemId: string, projectId: string, query: {
+export declare function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timelineWindow' | 'historyScope'>, itemId: string, projectId: string, query: {
     limit?: unknown;
     cursor?: unknown;
 }): Promise<ItemHistoryPage>;
