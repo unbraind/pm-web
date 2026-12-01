@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, rename, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { PmClient } from '@unbrained/pm-cli/sdk';
+import { getHistoryPath, PmClient } from '@unbrained/pm-cli/sdk';
 import { directoryHistoryEntries, directoryTimeline } from '../dist/services/project-history.js';
 import { buildResumePacket } from '../dist/services/resume-packets.js';
 import { readItemHistoryPage } from '../dist/services/item-history.js';
@@ -32,13 +32,44 @@ test('installed history reader preserves physical versions and refuses cursors f
     await assert.rejects(readItemHistoryPage(replacement, 'selected', binding.project, { cursor: page.next_cursor }), { code: 'invalid_history_cursor' });
     await assert.rejects(buildResumePacket(replacement, binding, { cursor: delta.cursor }, authorize), { code: 'reorientation_required' });
     const direct = await buildResumePacket(pmRoot, binding, {}, authorize);
+    assert.equal(direct.receipt.baselineEvents, 2);
+    const settings = path.join(pmRoot, 'settings.json');
+    await rename(settings, settings + '.retained');
+    await assert.rejects(buildResumePacket(pmRoot, binding, {}, authorize), { code: 'tracker_not_initialized' });
+    await assert.rejects(reader.entries(item.id), { code: 'tracker_not_initialized' });
+    for (const id of [item.id, '_workspace']) {
+      await assert.rejects(reader.timeline(id), { code: 'tracker_not_initialized' });
+    }
+    await rename(settings + '.retained', settings);
+    const stream = getHistoryPath(pmRoot, item.id);
+    const raw = await readFile(stream, 'utf8');
+    const damaged = JSON.stringify({ ts: '2026-01-01T00:00:00Z', op: 'update', author: 'history-fixture', patch: [{ op: 'invented', path: '/title' }] });
+    await writeFile(stream, raw + damaged + '\n');
+    await assert.rejects(buildResumePacket(pmRoot, binding, {}, authorize), /Invalid history entry/);
+    await writeFile(stream, raw);
+    let atFinalConsent = false;
+    const replaceDuringConsent = async () => {
+      if (atFinalConsent) {
+        const original = pmRoot + '-at-consent';
+        await rename(pmRoot, original);
+        await cp(original, pmRoot, { recursive: true });
+      }
+      return scope;
+    };
+    await assert.rejects(buildResumePacket(pmRoot, binding, {}, replaceDuringConsent, async step => {
+      if (step === 'before-final-authorization') atFinalConsent = true;
+    }), { code: 'reorientation_required' });
+    const rebound = await buildResumePacket(pmRoot, binding, {}, authorize);
     const moved = pmRoot + '-previous';
-    await assert.rejects(buildResumePacket(pmRoot, binding, { cursor: direct.cursor }, authorize, async step => {
+    await assert.rejects(buildResumePacket(pmRoot, binding, { cursor: rebound.cursor }, authorize, async step => {
       if (step === 'before-final-authorization') {
         await rename(pmRoot, moved);
         await cp(moved, pmRoot, { recursive: true });
       }
     }), { code: 'reorientation_required' });
-    await assert.rejects(buildResumePacket(pmRoot, binding, { cursor: direct.cursor }, authorize), { code: 'reorientation_required' });
+    await assert.rejects(buildResumePacket(pmRoot, binding, { cursor: rebound.cursor }, authorize), { code: 'reorientation_required' });
+    await assert.rejects(buildResumePacket(pmRoot, binding, {}, authorize, async step => {
+      if (step === 'before-final-authorization') await rename(pmRoot, pmRoot + '-removed');
+    }), { code: 'reorientation_required' });
   } finally { await rm(cwd, { force: true, recursive: true }); }
 });

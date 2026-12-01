@@ -124,11 +124,11 @@ export async function buildResumePacket(reader, binding, options, authorize, ste
     if (packet.budget.bytes > budget || (pending.length > 0 && packet.changes.length === 0))
         throw new AgentContextError('budget_too_small', 'Increase the packet budget to fit the cursor, receipts and at least one whole change; no cursor advanced.', 409);
     await step('before-final-authorization');
-    await history.assertCurrent?.();
     const current = await authorize();
     if (current.revision !== scope.revision || current.id !== scope.id)
         return reorient();
-    // Authorization above is the read's linearization point; no asynchronous work follows it.
+    // A standalone root can change during consent lookup. The HTTP facade performs its own final admission.
+    await history.assertCurrent?.();
     return packet;
 }
 //# sourceMappingURL=resume-packets.js.map

@@ -5,12 +5,12 @@ import test, { type TestContext } from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import fs, { existsSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
+import fs, { existsSync, readFileSync } from 'node:fs';
+import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
+import { PmClient, readSettingsWithMetadata, writeWorkspaceJsonWithHistory } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
 import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
@@ -20,6 +20,11 @@ import { waitForProbe } from './helpers/probe.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
+import type * as CapacityTraceModule from '../scripts/capacity-trace.ts';
+import { startEphemeralServer } from './helpers/ephemeral-server.ts';
+import type * as BuiltApp from '../dist/app.js';
+import type * as BuiltDb from '../dist/db.js';
+import type * as BuiltSse from '../dist/services/sse.js';
 
 /** Own one isolated real tracker, grant set and HTTP server through test teardown. */
 async function fixture(t: Pick<TestContext, 'after'>, checkpoint: (stage: string, value?: string) => void = () => undefined) {
@@ -528,7 +533,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
 
 /** An enabled schema extension cannot silently hide its items behind a no-extensions certificate. */
 test('observational reads refuse extension-defined item folders without activating extension code', async t => {
-  const { cwd, pmRoot, client, server, viewer, project } = await fixture(t);
+  const { cwd, pmRoot, client, server, viewer, outsider, project } = await fixture(t);
   const directory = path.join(pmRoot, 'extensions', 'custom-type');
   const marker = path.join(directory, 'activated');
   await mkdir(directory, { recursive: true });
@@ -551,6 +556,21 @@ test('observational reads refuse extension-defined item folders without activati
     assert.equal(head.status, 503, endpoint);
     assert.equal(existsSync(marker), false, 'the viewer must not activate code to discover its schema');
   }
+  await writeWorkspaceJsonWithHistory({
+    pmRoot, filePath: path.join(pmRoot, 'workspace-proof.json'), raw: JSON.stringify({ proof: true }),
+    op: 'workspace-proof', author: 'history-fixture', lockTtlSeconds: 30, lockWaitMs: 2000, recordCreation: true,
+  });
+  const workspace = `/api/projects/${project.id}/pm/history/_workspace?limit=1`;
+  for (const method of ['GET', 'HEAD']) {
+    const response = await authedFetch(server, viewer, workspace, { method });
+    assert.equal(response.status, 200, method);
+    assert.match(response.headers.get('cache-control') ?? '', /no-store/);
+    if (method === 'GET') assert.deepEqual((await response.json()).history.map((row: { action: string }) => row.action), ['workspace-proof']);
+    const denied = await authedFetch(server, outsider, workspace, { method });
+    assert.equal(denied.status, 404, method);
+  }
+  assert.equal((await authedFetch(server, viewer, `/api/projects/${project.id}/pm/history/${hidden.item.id}`)).status, 503);
+  assert.equal(existsSync(marker), false, 'exact workspace history must not activate schema code');
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });
@@ -561,6 +581,75 @@ test('observational reads refuse extension-defined item folders without activati
   assert.ok(rows.columns.some(column => column.items.some(item => item.id === persisted.item.id)));
 });
 
+
+test('post-commit announcements require the initiating grant after the SDK receipt lookup', async t => {
+  const { client, item, project, viewer } = await fixture(t);
+  const requireFixture = createRequire(import.meta.url);
+  // Admission's source-only copied fixtures never execute this compiled-server test.
+  const { instrumentCapacityModule } = requireFixture('../scripts/capacity-trace.ts') as typeof CapacityTraceModule;
+  const route = new URL('../dist/routes/pm.js', import.meta.url).href;
+  const trace = Symbol.for('pm-web.capacity.trace');
+  const hooks = registerHooks({
+    load(url, context, next) {
+      const loaded = next(url, context);
+      if (url !== route) return loaded;
+      const source = instrumentCapacityModule(url, readFileSync(new URL(url), 'utf8'));
+      const probe = 'globalThis[Symbol.for("pm-web.capacity.trace")]("route-classified"';
+      assert.equal(source.split(probe).length, 2, 'run the real SDK receipt lookup before yielding to the test');
+      return { ...loaded, source: source.replace(probe, 'await ' + probe) };
+    },
+  });
+  const built = (() => {
+    try { return requireFixture('../dist/app.js') as typeof BuiltApp; }
+    finally { hooks.deregister(); }
+  })();
+  const { pool: builtPool } = requireFixture('../dist/db.js') as typeof BuiltDb;
+  t.after(() => builtPool.end());
+  const sse = requireFixture('../dist/services/sse.js') as typeof BuiltSse;
+  const server = await startEphemeralServer(built.createApp());
+  t.after(() => server.close());
+  const broadcasts: string[] = [];
+  sse.configureProjectEventPublisher(async (destination, event) => {
+    if (destination === project.id && event.type === 'item-updated') {
+      assert.ok(event.id, 'a successful control carries a durable SDK event identity');
+      broadcasts.push(event.id);
+    }
+  });
+  const originalTrace = Object.getOwnPropertyDescriptor(globalThis, trace);
+  t.after(() => {
+    sse.configureProjectEventPublisher(null);
+    if (originalTrace) Object.defineProperty(globalThis, trace, originalTrace);
+    else Reflect.deleteProperty(globalThis, trace);
+  });
+
+  for (const [action, expected] of [['keep', 1], ['downgrade', 0], ['revoke', 0]] as const) {
+    await seedUserShare(project.id, viewer.id, 'edit');
+    broadcasts.length = 0;
+    let receiptCheck: Promise<void> | undefined;
+    const title = `Committed before ${action}`;
+    const changeGrantAfterLookup = async () => {
+      assert.equal((await client.get(item.id)).item.title, title, 'the edit has already committed');
+      if (action === 'downgrade') await seedUserShare(project.id, viewer.id, 'view');
+      if (action === 'revoke') {
+        const revoked = await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [project.id, viewer.id]);
+        assert.equal(revoked.rowCount, 1, 'revoke the grant held by the writer');
+      }
+    };
+    Reflect.set(globalThis, trace, (_stage: string, id: string) => {
+      if (id !== item.id) return;
+      receiptCheck ??= changeGrantAfterLookup();
+      return receiptCheck;
+    });
+    const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/update/${item.id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 200, action);
+    assert.ok(receiptCheck, `the route must look up a receipt: ${action}`);
+    await receiptCheck;
+    assert.equal((await client.get(item.id)).item.title, title, action);
+    assert.equal(broadcasts.length, expected, action);
+  }
+});
 
 /** The last SQL grant check must follow storage awaits so a paused lookup cannot release stale authority. */
 test('revocation during the final asynchronous storage check refuses the read result', async t => {

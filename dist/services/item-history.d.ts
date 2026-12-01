@@ -27,6 +27,8 @@ export declare class ItemHistoryError extends Error {
     /** Keep tracker internals out of HTTP error messages. */
     constructor(status: number, code: string, message: string, remedy: string);
 }
+/** Preserve the history error envelope across the command and bound SDK entry points. */
+export declare function historyReadRefusal(status: 400 | 404 | 503): ItemHistoryError;
 /** Normalize both real compact and full output; legacy output without order is chronological. */
 export declare function normalizeItemHistory(value: unknown): ItemHistoryRow[];
 /** Require the documented page size before any host read. */

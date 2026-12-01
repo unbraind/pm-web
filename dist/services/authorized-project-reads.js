@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { directoryHistoryEntries, directoryTimeline } from './project-history.js';
+import { directoryHistoryEntries, directoryTimeline, isWorkspaceTimeline } from './project-history.js';
 import { assertInitializedTracker, listMutationEvents, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.js';
 import { readPacketProjectAccess, readProjectAccess } from './project-access.js';
@@ -72,6 +72,12 @@ export function readAuthorizedHistory(principal, projectId, read, packet) {
     return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
         historyScope: reader.historyScope, entries: reader.entries, mutationPage: reader.mutationPage,
     })), () => { }, false, packet);
+}
+/** Require an item-folder inventory only when resolving an item timeline. */
+export function readAuthorizedTimeline(principal, projectId, item, read) {
+    return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
+        historyScope: reader.historyScope, timeline: reader.timeline,
+    })), () => { }, !isWorkspaceTimeline(item));
 }
 /** Run item lookups only after proving the complete observational folder inventory. */
 export function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }) {

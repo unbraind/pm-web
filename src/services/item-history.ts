@@ -37,6 +37,13 @@ export class ItemHistoryError extends Error {
   }
 }
 
+/** Preserve the history error envelope across the command and bound SDK entry points. */
+export function historyReadRefusal(status: 400 | 404 | 503): ItemHistoryError {
+  if (status === 400) return new ItemHistoryError(400, 'invalid_history_item', 'Invalid item id or historical reference', 'Choose a valid item ID or _workspace and retry.');
+  if (status === 404) return new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
+  return new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
+}
+
 /** Reject unsupported upstream shapes instead of presenting an empty timeline. */
 function invalidProjection(): never {
   throw new ItemHistoryError(502, 'history_projection_invalid', 'The history response could not be read.', 'Check the pm host version and retry after restoring a supported history projection.');
@@ -97,8 +104,7 @@ async function readRows(run: (args: string[]) => Promise<PmRunResult>, itemId: s
   // relying on the --full mode default staying oldest_first across hosts.
   const result = await run(['history', itemId, '--full', '--diff', '--limit', String(limit), '--order', 'oldest_first']);
   if (!result.ok) {
-    if (result.exitCode === EXIT_CODE.NOT_FOUND) throw new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
-    throw new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
+    throw historyReadRefusal(result.exitCode === EXIT_CODE.USAGE ? 400 : result.exitCode === EXIT_CODE.NOT_FOUND ? 404 : 503);
   }
   if (!result.parsed || typeof result.parsed !== 'object') return invalidProjection();
   const data = result.parsed as Record<string, unknown>;

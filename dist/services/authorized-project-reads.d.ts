@@ -28,6 +28,8 @@ export declare function readAuthorizedHistory<T>(principal: string, projectId: s
     id: string;
     revision: string;
 }): Promise<T>;
+/** Require an item-folder inventory only when resolving an item timeline. */
+export declare function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timeline'>) => Promise<T>): Promise<T>;
 /** Run item lookups only after proving the complete observational folder inventory. */
 export declare function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized?: () => void): Promise<T>;
 export {};

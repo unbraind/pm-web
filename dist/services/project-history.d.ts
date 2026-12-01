@@ -5,6 +5,8 @@ export interface ProjectHistoryReader {
     entries(item: string): Promise<HistoryEntry[]>;
     assertCurrent?(): Promise<void>;
 }
+/** Exact workspace history has a reserved stream and requires no item lookup. */
+export declare function isWorkspaceTimeline(id: string): boolean;
 /** Read one exact, publisher-selected stream, including history retained after deleting the item. */
 export declare function directoryHistoryEntries(pmRoot: string, item: string): Promise<HistoryEntry[]>;
 /**
@@ -16,5 +18,5 @@ export declare function bindDirectoryHistory(root: string): Promise<{
     assertCurrent: () => Promise<void>;
     entries(item: string): Promise<HistoryEntry[]>;
 }>;
-/** Resolve supported browser aliases with the SDK and read its history without provisioning missing streams. */
+/** Resolve supported browser aliases only when the history subject is an item. */
 export declare function directoryTimeline(pmRoot: string, id: string): Promise<HistoryEntry[]>;

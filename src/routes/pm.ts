@@ -22,9 +22,9 @@ import { boardColumns, filterItemsByQuery } from "../board.ts";
 import { buildIcsCalendar, type CalendarItem } from "../ical.ts";
 import { verifyProjectAccess } from "./projects.ts";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity, type SSEEvent } from "../services/sse.ts";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedHistory, readAuthorizedProject, type ProjectItemReader } from '../services/authorized-project-reads.ts';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedHistory, readAuthorizedProject, readAuthorizedTimeline, type ProjectItemReader } from '../services/authorized-project-reads.ts';
 import type { ProjectAccess } from '../services/project-access.ts';
-import { ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
+import { historyReadRefusal, ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
@@ -1300,26 +1300,22 @@ router.post("/append/:itemId", async (req: AuthRequest, res) => {
 // GET /api/projects/:projectId/pm/history/:itemId
 router.get("/history/:itemId", async (req: AuthRequest, res) => {
   const projectId = routeParam(req, 'projectId');
+  const itemId = routeParam(req, 'itemId');
   res.setHeader('Cache-Control', 'no-store, private');
   try {
-    res.json(await readAuthorizedProject(req.user!.userId, projectId, reader =>
-      readItemHistoryPage(reader, routeParam(req, 'itemId'), projectId, req.query)));
+    res.json(await readAuthorizedTimeline(req.user!.userId, projectId, itemId, reader =>
+      readItemHistoryPage(reader, itemId, projectId, req.query)));
   } catch (error) {
     const mapped = projectReadFailure(error);
-    if (mapped) {
-      if (mapped.status === 404 && !(error instanceof ProjectReadError)) {
-        res.status(404).json({ error: 'The item history was not found.', code: 'history_not_found', remedy: 'Refresh the item list and select an existing item.' });
-      } else {
-        res.status(mapped.status).json(mapped.body);
-      }
+    if (error instanceof ProjectReadError && mapped) {
+      res.status(mapped.status).json(mapped.body);
       return;
     }
-    if (error instanceof ItemHistoryError) {
-      res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
-      return;
-    }
-    logProjectReadUnavailable(res, error);
-    res.status(503).json({ error: 'Item history is temporarily unavailable.', code: 'history_unavailable', remedy: 'Retry after checking tracker availability and history integrity.' });
+    const sdkStatus = mapped?.status;
+    const refusal = error instanceof ItemHistoryError ? error :
+      historyReadRefusal(sdkStatus === 400 || sdkStatus === 404 ? sdkStatus : 503);
+    if (refusal.status === 503) logProjectReadUnavailable(res, error);
+    res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
   }
 });
 

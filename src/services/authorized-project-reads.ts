@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { directoryHistoryEntries, directoryTimeline, type ProjectHistoryReader } from './project-history.ts';
+import { directoryHistoryEntries, directoryTimeline, isWorkspaceTimeline, type ProjectHistoryReader } from './project-history.ts';
 import { assertInitializedTracker, listMutationEvents, type HistoryEntry, type MutationEventPage, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
 import { readPacketProjectAccess, readProjectAccess, type ProjectAccess } from './project-access.ts';
@@ -86,6 +86,13 @@ export function readAuthorizedHistory<T>(principal: string, projectId: string, r
   return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
     historyScope: reader.historyScope, entries: reader.entries, mutationPage: reader.mutationPage,
   })), () => {}, false, packet);
+}
+
+/** Require an item-folder inventory only when resolving an item timeline. */
+export function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timeline'>) => Promise<T>): Promise<T> {
+  return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
+    historyScope: reader.historyScope, timeline: reader.timeline,
+  })), () => {}, !isWorkspaceTimeline(item));
 }
 
 /** Run item lookups only after proving the complete observational folder inventory. */

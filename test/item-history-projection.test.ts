@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { access, mkdir, readFile, rename, symlink } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pool } from '../src/db.ts';
 import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
@@ -86,9 +86,14 @@ test('bounded route pages cover older entries without duplicates while new write
     assert.equal((await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${other.item.id}?cursor=${first.next_cursor}`, h.owner)).status, 400);
     const missing = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/demo-missing`, h.owner);
     assert.equal(missing.status, 404); assert.equal(JSON.parse(missing.text).code, 'history_not_found');
-    const invalid = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/task:typo`, h.owner);
-    assert.equal(invalid.status, 400);
-    assert.deepEqual(JSON.parse(invalid.text), { error: 'Invalid item id or historical reference' });
+    for (const id of ['task:typo', 'task%2Ftypo', 'task%5Ctypo', 'task%00typo']) {
+      const invalid = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${id}`, h.owner);
+      assert.equal(invalid.status, 400, id);
+      assert.deepEqual(JSON.parse(invalid.text), {
+        error: 'Invalid item id or historical reference', code: 'invalid_history_item',
+        remedy: 'Choose a valid item ID or _workspace and retry.',
+      });
+    }
   } finally { await h.cleanup(); }
 });
 
@@ -101,6 +106,29 @@ test('a missing item stream returns an unavailable receipt without initializing 
     assert.equal(page.status, 503);
     assert.equal(JSON.parse(page.text).code, 'history_unavailable');
     await assert.rejects(access(file), { code: 'ENOENT' });
+  } finally { await h.cleanup(); }
+});
+
+test('history refuses damaged entries anywhere in a retained stream even outside the requested page', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    const before = await readFile(file, 'utf8');
+    const [first, ...rest] = before.trimEnd().split('\n');
+    const entry = JSON.parse(first) as Record<string, unknown>;
+    const { patch: _patch, ...withoutPatch } = entry;
+    const url = `/api/projects/${h.project}/pm/history/${h.itemId}?limit=1`;
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
+    for (const damaged of [withoutPatch, { ...entry, patch: {} }, { ...entry, patch: [null] }, { ...entry, patch: [{ op: 'update' }] }, { ...entry, author: 1 }, null]) {
+      const raw = [JSON.stringify(damaged), ...rest].join('\n') + '\n';
+      await writeFile(file, raw);
+      const response = await authedRequest(h.app, 'GET', url, h.owner);
+      assert.equal(response.status, 503, JSON.stringify(damaged));
+      assert.equal(JSON.parse(response.text).code, 'history_unavailable');
+      assert.equal(await readFile(file, 'utf8'), raw);
+    }
+    await writeFile(file, before);
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
   } finally { await h.cleanup(); }
 });
 
@@ -146,6 +174,9 @@ test('normalizer validates refusals and retains older full and compact data, inc
     assert.deepEqual(normalizeItemHistory({ history: [] }), []);
     assert.equal(itemHistoryLimit(undefined), 50); assert.equal(itemHistoryLimit('100'), 100);
     for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid), ItemHistoryError);
+    await assert.rejects(readItemHistoryPage(run, 'task:typo', h.project, {}), {
+      status: 400, code: 'invalid_history_item', remedy: 'Choose a valid item ID or _workspace and retry.',
+    });
     const limited = await readItemHistoryPage(run, h.itemId, h.project, { limit: '2' });
     assert.ok(limited.next_cursor);
     const cursor = JSON.parse(Buffer.from(limited.next_cursor, 'base64url').toString()) as { anchor: string; before: number };

@@ -38,7 +38,9 @@ size. [Provider follow-up #380](https://github.com/unbraind/pm-web/issues/380)
 tracks bounded reads that preserve physical positions and snapshot consistency.
 
 The history panel reads an authoritative SDK stream with physical indices. Offline
-resume reads only the streams selected by the consented packet. Both cursor types
+resume reads only the streams selected by the consented packet. Both readers
+refuse structurally damaged streams before returning any rows. Invalid history
+subjects return HTTP 400 with `invalid_history_item` and a recovery remedy. Both cursor types
 require a fresh baseline or page if the effective grant or storage identity changes.
 The active-project background watcher still follows directory-based SDK events.
 
@@ -47,9 +49,10 @@ Extension activation is disabled for item and contract reads; point-in-time
 reads use the SDK replay kernel. Complete views retain the SDK's complete-list
 certificate and pm-web's supplemental output-budget refusal. Scan folders come
 from the SDK's live schema registry. If an enabled extension contributes item
-types whose folders cannot be established without activating code, covered
-reads return 503 rather than certify a partial corpus. File-backed custom
-types remain readable without activation. Storage resolution uses asynchronous
+types whose folders cannot be established without activating code, reads that
+resolve item folders return 503. Exact workspace history, offline resume, and
+post-commit mutation receipt reads can use their selected streams without
+enumerating these folders. File-backed custom types remain readable without activation. Storage resolution uses asynchronous
 filesystem operations before queue admission. Missing or corrupt
 trackers fail closed with a safe unavailable response; reads never initialize
 a replacement tracker or expose provider exception text. Failure logs retain

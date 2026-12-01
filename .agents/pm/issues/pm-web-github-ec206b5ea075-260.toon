@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#260","github_author:unbraind"
 created_at: "2026-10-25T16:20:56Z"
-updated_at: "2026-12-01T06:08:35.395Z"
+updated_at: "2026-12-01T08:01:45.911Z"
 author: pm-github
-comments[106]{created_at,author,text}:
+comments[111]{created_at,author,text}:
   "2026-11-06T16:46:19.458Z",codex-astra,"Main 1a8ce23 still binds item reads to owner/slug and caches PmClient by tracker path. Full issue and main history inspected. The pinned SDK 2026.11.2 PmClientOptions exports only pmRoot, cwd, author and noExtensions; no native-backend binding. Open upstream backend contracts remain tracked by pm-cli #1399, #1587 and #1588. Implement the authorized observational item-read boundary with live grant checks, scoped client identity, certified complete reads and safe refusals. Preserve existing filesystem and no-git behavior; split native provider, mutations and durable events into acceptance-driven Features. Refs #260; no native database support claim."
   "2026-11-06T16:50:45.530Z",codex-astra,"Failing-first proof on main 1a8ce23: authorized-project-reads.test.ts fails all six route cases (7 tests including parent). A real SDK marker extension activates on viewer get/search/board/export/calendar reads; historical reads lack no-store. Real PostgreSQL grants and a no-git SDK tracker are used. The production slice replaces these six routes with a narrow observational SDK reader, cache identity scoped to project/principal/effective grant/storage binding, and live checks before queued work and immediately before releasing data."
   "2026-11-06T16:57:23.143Z",codex-astra,"Follow-up Features with explicit acceptance criteria: pm-web-native-provider (native binding, remaining reads and graph ProjectionSource), pm-web-native-mutations (SDK writes, settings, decisions and durable idempotency), pm-web-native-events (native history, durable scoped events and resume cursors). The current slice covers get, at, search, board, export and calendar. Existing graph, paginated list, history panels and resume contracts remain separate. Documentation states the native-provider gap and authorization linearization boundary without claiming a cross-store snapshot."
@@ -115,6 +115,11 @@ comments[106]{created_at,author,text}:
   "2026-12-01T05:56:37.651Z",codex-agent,"Additional HTTP regression reproduced unequal 404 bodies for a viewer of a revoked packet and an account without a project grant on the first PR head. Both paths must reuse the existing packet-consent refusal. Replaced ad hoc mapping with the existing consent and resume reorientation handlers. The earlier 3/3 retry selected exactly: revocation during the final asynchronous storage check; admission fixture supports hidden checkout ancestors; quiet setup survives baseline source replacement. The executed selector and test files are attached."
   "2026-12-01T06:00:44.006Z",codex-agent,"Additional revert control: the named history paging case with a malformed item id returned 503 on the first PR head instead of the SDK usage status 400. History now calls projectReadFailure and shares the safe unavailable-read logger, preserving its history-specific missing-stream and item receipts."
   "2026-12-01T06:08:22.002Z",codex-agent,"Both independently reproduced response-contract regressions passed after correction: 44/44 and 29/29 across the 12 relevant named files, including identity and privacy. Typecheck, lint, production and test builds passed. Docstrings: 982 declarations, duplication: zero pairs in 381 sources. The final package archive has 516 files and SHA-256 8651739e02f48ac491717f6be872952b1468949d5d02e41994f226c488c68b95. PR https://github.com/unbraind/pm-web/pull/383. First-head CI and CodeQL were green (https://github.com/unbraind/pm-web/actions/runs/46585557624 and https://github.com/unbraind/pm-web/actions/runs/46585557672). Exact-head results for the follow-up commit appear under the PR checks."
+  "2026-12-01T07:37:32.020Z",codex-agent,"Re-review audit started on 0b880e8; main is already an ancestor and all four tracker items were open at handoff. Checking operation-specific prerequisites, initialized explicit roots, structural history integrity, commit-to-announcement authority, and typed history refusals using the existing changed-file scope."
+  "2026-12-01T07:42:34.257Z",codex-agent,"Re-review retains the existing file links for the PM router and scoped reader, history, resume, three regression files, and authorized-project-reads documentation. Workspace history now skips item-specific preflight, exact-root readers require the pinned SDK initialization contract, full decoded snapshots are validated before slicing or cursor admission, and legacy command and SDK history errors share typed refusals. The new HTTP realtime test gates the genuine SDK page before publication and changes a live PostgreSQL grant."
+  "2026-12-01T07:46:28.450Z",codex-agent,"Six isolated revert proofs on adopted regressions: restoring blanket inventory made the real schema-extension workspace GET return 503 instead of 200; removing initialization checks admitted a retained stream with missing settings; skipping full decoded-stream validation returned 200 for a malformed older row under limit=1; restoring the base emitItemEvent broadcast once after a committed update's receipt was read and its editor downgraded (expected zero); restoring the general SDK usage body removed invalid_history_item and its remedy; moving the explicit-root check back before final consent accepted a replacement made during that callback. The realtime test also verifies no announcement on full grant revocation and one durable receipt with the grant intact. No SDK or DB was mocked."
+  "2026-12-01T07:46:39.682Z",codex-agent,"CodeRabbit PRRT_kwDOSZgR5c6964tr addressed by the late-replacement test. Its outside-diff inventory documentation finding is also corrected. The five orchestrator review findings came from a read-only verdict, with no GitHub thread IDs. Background native replay/subscriptions remain #381, and bounded authoritative history I/O still requires the provider capability in #380."
+  "2026-12-01T08:01:33.222Z",codex-agent,"Local re-review gates: 111/115 on the named 15-file invocation, then 42/42 in the corrected authorized-project file and 6/6 in the focused re-review group. The four initial failures were the superseded workspace-event fixture, one unchanged storage-discovery timeout, and two source-only copied fixtures that could not load the new top-level trace helper. Loading it only in the realtime test restored both copied cases. The new workspace and realtime fixtures use live PostgreSQL; the panel projection harness uses real SDK history and substitutes account/project SQL. Build, typecheck, lint, identity, replay privacy, 983 docstrings and zero clone pairs passed. All four final npm/Bun archive checks passed at host versions 2026.10.4 and 2026.11.19 against SDK 2026.11.19 (516 files, SHA-256 54db62e1e78a9d78638513768b972395eff1a861d97418d60070e74f09d1b731)."
 files[82]:
   - path: .github/workflows/ci.yml
     scope: project
@@ -281,7 +286,7 @@ files[82]:
     scope: project
   - path: test/workspace-alias.test.ts
     scope: project
-tests[30]:
+tests[34]:
   - command: node scripts/with-test-db.ts node --test --test-concurrency=1 test/authorized-project-reads.test.ts test/board.test.ts test/pm-collaboration.test.ts test/pm-command-access.test.ts test/pm-schema-history-routes.test.ts test/item-history-at.test.ts test/pm-runner.test.ts
     scope: project
     provenance:
@@ -506,6 +511,34 @@ tests[30]:
     provenance:
       author: codex-agent
       created_at: "2026-12-01T06:00:59.810Z"
+      source_kind: local_mutation
+      source_ref: feat/native-backend-project-reads
+  - command: node scripts/with-test-db.ts node --test --test-concurrency=1 test/authorized-project-reads.test.ts test/capacity-setup.test.ts test/capacity-trace.test.ts test/item-history-projection.test.ts test/item-history-versions.test.ts test/project-delete-pool.test.ts test/project-history-consumer.test.ts test/project-read-failure.test.ts test/resume-packets.test.ts test/pm-schema-history-routes.test.ts test/realtime-delivery.test.ts test/observable-realtime.test.ts test/identity-audit.test.ts test/replay-privacy.test.ts test/published-document-links.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T07:42:44.937Z"
+      source_kind: local_mutation
+      source_ref: feat/native-backend-project-reads
+  - command: "node scripts/with-test-db.ts node --test --test-concurrency=1 --test-name-pattern=\"extension-defined item folders|post-commit announcements|bounded route pages|history refuses damaged|normalizer validates refusals|installed history reader\" test/authorized-project-reads.test.ts test/item-history-projection.test.ts test/project-history-consumer.test.ts"
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T07:47:48.237Z"
+      source_kind: local_mutation
+      source_ref: feat/native-backend-project-reads
+  - command: node scripts/with-test-db.ts node --test --test-concurrency=1 test/authorized-project-reads.test.ts
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T07:57:26.604Z"
+      source_kind: local_mutation
+      source_ref: feat/native-backend-project-reads
+  - command: "node scripts/with-test-db.ts node --test --test-concurrency=1 --test-name-pattern=\"post-commit announcements\" test/authorized-project-reads.test.ts"
+    scope: project
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-01T08:01:22.336Z"
       source_kind: local_mutation
       source_ref: feat/native-backend-project-reads
 docs[4]:
