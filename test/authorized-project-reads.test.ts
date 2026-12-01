@@ -79,7 +79,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
   const settings = await readFile(path.join(pmRoot, 'settings.json'));
   const history = await readFile(path.join(pmRoot, 'history', `${item.id}.jsonl`));
   assert.equal(existsSync(path.join(cwd, '.git')), false);
-  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
+  for (const endpoint of [`history/${item.id}`, `get/${item.id}`, `at/${item.id}/1`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
     await t.test(endpoint, async () => {
       await rm(marker, { force: true });
       const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
@@ -124,6 +124,14 @@ test('read bindings isolate principals and grants while observing independent SD
     assert.equal((await reader.at(item.id, '1')).document.metadata.title, item.title);
     assert.equal((await reader.complete(true)).items[0].body, 'full body needle');
   });
+  assert.notEqual(first.historyScope, editor.historyScope);
+  await readAuthorizedProject(viewer.id, project.id, async reader => {
+    assert.equal(reader.historyScope, editor.historyScope);
+    const entries = await reader.entries(item.id);
+    assert.deepEqual(await reader.timeline(item.id), entries);
+    const facts = await reader.mutationPage(item.id);
+    assert.deepEqual(facts.events.map(event => event.entry), entries);
+  });
   assert.equal((await client.get(item.id)).item.title, 'Changed by independent writer');
   await change('revoke', project.id, viewer.id);
   let readCalled = false;
@@ -150,8 +158,8 @@ test('reader capabilities expire when their owning callback settles', async t =>
     if (outcome === 'success') assert.equal(await pending, captured);
     else await assert.rejects(pending);
     await change('revoke', project.id, viewer.id);
-    const { get, complete, at, contracts } = captured;
-    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts()]) {
+    const { get, complete, at, contracts, entries, timeline, mutationPage } = captured;
+    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts(), () => entries(item.id), () => timeline(item.id), () => mutationPage(item.id)]) {
       await assert.rejects(operation(), error => error instanceof ProjectReadError && error.status === 409);
     }
   }

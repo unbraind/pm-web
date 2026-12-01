@@ -1,3 +1,5 @@
+/** Bounded browser history summaries over the host's explicit full projection. */
+import type { ProjectItemReader } from './authorized-project-reads.ts';
 import { type PmRunResult } from './pm-runner.ts';
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
@@ -36,7 +38,7 @@ export declare function itemHistoryLimit(value: unknown): number;
  * with bounded strings and no patches. A head probe only sizes the suffix:
  * the suffix itself must prove complete coverage of the requested interval.
  */
-export declare function readItemHistoryPage(run: (args: string[]) => Promise<PmRunResult>, itemId: string, projectId: string, query: {
+export declare function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timeline' | 'historyScope'>, itemId: string, projectId: string, query: {
     limit?: unknown;
     cursor?: unknown;
 }): Promise<ItemHistoryPage>;

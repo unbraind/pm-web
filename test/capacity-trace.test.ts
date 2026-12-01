@@ -87,6 +87,12 @@ test("stage attribution requires every CLI observer and permits measured absence
   assert.equal(stageSummary(uncommitted, [], incomplete).cli.timestamp_to_history_append.samples, 1);
 });
 
+test("capacity trace classifies receipts from the shipped authorized history reader", async () => {
+  const route = new URL("../dist/routes/pm.js", import.meta.url);
+  const traced = instrumentCapacityModule(route.href, await readFile(route, "utf8"));
+  assert.match(traced, /"route-classified", event\.item_id, \{ start: capacityReadStarted \}/);
+});
+
 test("trace source drift and malformed opt-in fail closed while unselected modules stay unchanged", () => {
   assert.throws(() => instrumentCapacityModule("file:///dist/services/sse.js", "changed implementation"), /anchor changed/);
   assert.equal(instrumentCapacityModule("file:///unselected.js", "original"), "original");

@@ -1,4 +1,3 @@
-/** Bounded browser history summaries over the host's explicit full projection. */
 import { createHash } from 'node:crypto';
 import { EXIT_CODE } from './pm-runner.js';
 /** Expected read refusals carry safe messages and a concrete recovery action. */
@@ -101,18 +100,28 @@ function staleCursor() {
  * with bounded strings and no patches. A head probe only sizes the suffix:
  * the suffix itself must prove complete coverage of the requested interval.
  */
-export async function readItemHistoryPage(run, itemId, projectId, query) {
+export async function readItemHistoryPage(source, itemId, projectId, query) {
     const limit = itemHistoryLimit(query.limit);
-    const scope = digest([projectId, itemId]);
+    const scope = digest(typeof source === 'function' ? [projectId, itemId] : [projectId, itemId, source.historyScope]);
     const cursor = decodeCursor(query.cursor, scope);
+    // One snapshot serves the head and suffix on the bound SDK path. Keep the existing
+    // command-consumer API and its independently changing suffix validation.
+    const snapshot = typeof source === 'function' ? undefined : await source.timeline(itemId);
+    const latest = (size) => {
+        if (typeof source === 'function')
+            return readRows(source, itemId, size);
+        const entries = snapshot;
+        const start = Math.max(0, entries.length - size);
+        return normalizeItemHistory({ history: entries.slice(start).map((entry, offset) => ({ ...entry, index: start + offset + 1 })) });
+    };
     let readLimit = limit;
     if (cursor) {
-        const head = (await readRows(run, itemId, 1)).at(-1);
+        const head = (await latest(1)).at(-1);
         if (!head || head.index < cursor.before)
             return staleCursor();
         readLimit = head.index - cursor.before + 1 + limit;
     }
-    let rows = await readRows(run, itemId, readLimit);
+    let rows = await latest(readLimit);
     if (cursor) {
         const boundary = rows.find(row => row.index === cursor.before);
         if (!boundary || digest(boundary) !== cursor.anchor)

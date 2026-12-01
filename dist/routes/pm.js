@@ -18,8 +18,7 @@ import { boardColumns, filterItemsByQuery } from "../board.js";
 import { buildIcsCalendar } from "../ical.js";
 import { verifyProjectAccess } from "./projects.js";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity } from "../services/sse.js";
-import { singleFlightMutationPage } from "../services/history-read-gate.js";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject } from '../services/authorized-project-reads.js';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedHistory, readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { ItemHistoryError, readItemHistoryPage } from '../services/item-history.js';
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
@@ -519,24 +518,26 @@ async function emitItemEvent(req, project, type, result, itemId = routeParam(req
     const projectId = routeParam(req, "projectId");
     signalMutationRead(projectId);
     try {
-        const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), ".agents", "pm");
-        let since = result.mutationSince;
-        for (;;) {
-            const page = await singleFlightMutationPage({ pmRoot, item: itemId, since, limit: 1000, full: true });
-            for (const event of page.events) {
-                if (!result.mutationEpisodeId || event.entry?.agent_episode?.id !== result.mutationEpisodeId)
-                    continue;
-                broadcastProjectEvent(projectId, {
-                    id: mutationEventIdentity(event), type,
-                    data: { itemId, userId: req.user.userId, author, surface: "pm-web" },
-                });
+        const receipts = await readAuthorizedHistory(req.user.userId, projectId, async (reader) => {
+            const ids = [];
+            let since = result.mutationSince;
+            for (;;) {
+                const page = await reader.mutationPage(itemId, since);
+                for (const event of page.events) {
+                    if (result.mutationEpisodeId && event.entry?.agent_episode?.id === result.mutationEpisodeId)
+                        ids.push(mutationEventIdentity(event));
+                }
+                if (!page.has_more)
+                    return ids;
+                if (!page.next_cursor || page.next_cursor === since)
+                    throw new Error("Mutation announcement pagination made no progress");
+                since = page.next_cursor;
             }
-            if (!page.has_more)
-                break;
-            if (!page.next_cursor || page.next_cursor === since)
-                throw new Error("Mutation announcement pagination made no progress");
-            since = page.next_cursor;
-        }
+        });
+        for (const id of receipts)
+            broadcastProjectEvent(projectId, {
+                id, type, data: { itemId, userId: req.user.userId, author, surface: "pm-web" },
+            });
     }
     catch (error) {
         // The durable follower retries committed facts; a read failure must neither
@@ -1183,13 +1184,20 @@ router.post("/append/:itemId", async (req, res) => {
 });
 // GET /api/projects/:projectId/pm/history/:itemId
 router.get("/history/:itemId", async (req, res) => {
-    const project = await requireProject(req, res);
-    if (!project)
-        return;
+    const projectId = routeParam(req, 'projectId');
+    res.setHeader('Cache-Control', 'no-store, private');
     try {
-        res.json(await readItemHistoryPage(args => projectPm(project, args, true), routeParam(req, 'itemId'), routeParam(req, 'projectId'), req.query));
+        res.json(await readAuthorizedProject(req.user.userId, projectId, reader => readItemHistoryPage(reader, routeParam(req, 'itemId'), projectId, req.query)));
     }
     catch (error) {
+        if (error instanceof ProjectReadError) {
+            res.status(error.status).json({ error: error.message });
+            return;
+        }
+        if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.NOT_FOUND) {
+            res.status(404).json({ error: 'The item history was not found.', code: 'history_not_found', remedy: 'Refresh the item list and select an existing item.' });
+            return;
+        }
         if (error instanceof ItemHistoryError) {
             res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
             return;

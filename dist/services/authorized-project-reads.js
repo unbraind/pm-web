@@ -1,6 +1,8 @@
-import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { createHash } from 'node:crypto';
+import { directoryHistoryEntries, directoryTimeline } from './project-history.js';
+import { assertInitializedTracker, listMutationEvents, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.js';
-import { readProjectAccess } from './project-access.js';
+import { readPacketProjectAccess, readProjectAccess } from './project-access.js';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
 /** Safe access refusals contain no backend address or principal identity. */
 export class ProjectReadError extends Error {
@@ -50,6 +52,10 @@ function directoryReader(storage, key) {
         const options = { pmRoot: storage.tracker, cwd: storage.workspace, noExtensions: true };
         const client = new PmClient(options);
         reader = Object.freeze({
+            historyScope: createHash('sha256').update(key).digest('hex'),
+            entries: (item) => directoryHistoryEntries(storage.tracker, item),
+            timeline: (id) => directoryTimeline(storage.tracker, id),
+            mutationPage: (item, since) => listMutationEvents({ pmRoot: storage.tracker, item, since, limit: 1000, full: true }),
             get: (id) => client.get(id),
             complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
             at: (id, ref) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
@@ -61,6 +67,16 @@ function directoryReader(storage, key) {
         readers.delete(readers.keys().next().value);
     return reader;
 }
+/** Read exact selected streams without enumerating schema folders or activating extension code. */
+export function readAuthorizedHistory(principal, projectId, read, packet) {
+    return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
+        historyScope: reader.historyScope, entries: reader.entries, mutationPage: reader.mutationPage,
+    })), () => { }, false, packet);
+}
+/** Run item lookups only after proving the complete observational folder inventory. */
+export function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }) {
+    return withAuthorizedReader(principal, projectId, read, onAuthorized, true);
+}
 /**
  * Bind a live authorized project to observational SDK capabilities, then reauthorize before releasing data.
  * The workspace queue is the physical tracker captured with the binding. Recheck after waiting so a revoked,
@@ -71,8 +87,9 @@ function directoryReader(storage, key) {
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }) {
-    const access = await readProjectAccess(pool, principal, projectId);
+async function withAuthorizedReader(principal, projectId, read, onAuthorized, needsItemFolders, packet) {
+    const currentGrant = () => packet ? readPacketProjectAccess(pool, principal, projectId, packet) : readProjectAccess(pool, principal, projectId);
+    const access = await currentGrant();
     if (!access)
         throw new ProjectReadError(404);
     const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
@@ -81,14 +98,14 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
     onAuthorized();
     /** A cached SDK object never substitutes for current account/share authorization or storage. */
     const authorize = async () => {
-        const current = await readProjectAccess(pool, principal, projectId);
+        const current = await currentGrant();
         if (!current)
             throw new ProjectReadError(404);
         if (grantIdentity(current) !== grant)
             throw new ProjectReadError(409);
         await withStorageConflict(() => assertProjectStorage(storage, getProjectDir(current.ownerUserId, current.slug)));
         // Metadata resolution can wait on storage; make the final grant query after that wait.
-        const admitted = await readProjectAccess(pool, principal, projectId);
+        const admitted = await currentGrant();
         if (!admitted)
             throw new ProjectReadError(404);
         if (grantIdentity(admitted) !== grant)
@@ -100,7 +117,8 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             await withStorageConflict(async () => {
                 await assertPhysicalProjectStorage(storage);
                 await assertInitializedTracker(storage.tracker);
-                await observationalItemFolders(storage);
+                if (needsItemFolders)
+                    await observationalItemFolders(storage);
             });
         }
         catch (error) {
@@ -125,6 +143,10 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             return result;
         };
         const scoped = Object.freeze({
+            historyScope: cached.historyScope,
+            entries: (item) => invoke(() => cached.entries(item)),
+            timeline: (id) => invoke(() => cached.timeline(id)),
+            mutationPage: (item, since) => invoke(() => cached.mutationPage(item, since)),
             get: (id) => invoke(() => cached.get(id)),
             complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
             at: (id, ref) => invoke(() => cached.at(id, ref)),

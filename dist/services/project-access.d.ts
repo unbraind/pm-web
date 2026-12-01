@@ -14,3 +14,8 @@ export interface ProjectAccess {
 export declare function readProjectAccesses(db: Pool | PoolClient, users: string[], projectId: string, proposal?: PermissionProposal): Promise<Map<string, ProjectAccess>>;
 /** Resolve one live request through the same authoritative effective-grant query as previews. */
 export declare function readProjectAccess(db: Pool | PoolClient, userId: string, projectId: string, proposal?: PermissionProposal): Promise<ProjectAccess | null>;
+/** Check grant, packet audience and revision in the same SQL snapshot before releasing selected history. */
+export declare function readPacketProjectAccess(db: Pool, userId: string, projectId: string, packet: {
+    id: string;
+    revision: string;
+}): Promise<ProjectAccess | null>;

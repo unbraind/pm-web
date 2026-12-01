@@ -1,10 +1,14 @@
-import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
+import { createHash } from 'node:crypto';
+import { directoryHistoryEntries, directoryTimeline, type ProjectHistoryReader } from './project-history.ts';
+import { assertInitializedTracker, listMutationEvents, type HistoryEntry, type MutationEventPage, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
-import { readProjectAccess, type ProjectAccess } from './project-access.ts';
+import { readPacketProjectAccess, readProjectAccess, type ProjectAccess } from './project-access.ts';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
-export interface ProjectItemReader {
+export interface ProjectItemReader extends ProjectHistoryReader {
+  timeline(id: string): Promise<HistoryEntry[]>;
+  mutationPage(item: string, since?: string): Promise<MutationEventPage>;
   get(id: string): Promise<GetResult>;
   complete(includeBody?: boolean): Promise<PmCompleteListResult>;
   at(id: string, ref: string): Promise<GetItemAtResult>;
@@ -60,6 +64,10 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
     const options = { pmRoot: storage.tracker, cwd: storage.workspace, noExtensions: true };
     const client = new PmClient(options);
     reader = Object.freeze({
+      historyScope: createHash('sha256').update(key).digest('hex'),
+      entries: (item: string) => directoryHistoryEntries(storage.tracker, item),
+      timeline: (id: string) => directoryTimeline(storage.tracker, id),
+      mutationPage: (item: string, since?: string) => listMutationEvents({ pmRoot: storage.tracker, item, since, limit: 1000, full: true }),
       get: (id: string) => client.get(id),
       complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
       at: (id: string, ref: string) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
@@ -69,6 +77,20 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
   readers.set(key, reader);
   if (readers.size > MAX_READERS) readers.delete(readers.keys().next().value!);
   return reader;
+}
+
+type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'mutationPage'>;
+
+/** Read exact selected streams without enumerating schema folders or activating extension code. */
+export function readAuthorizedHistory<T>(principal: string, projectId: string, read: (reader: SelectedHistory) => Promise<T>, packet?: { id: string; revision: string }): Promise<T> {
+  return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
+    historyScope: reader.historyScope, entries: reader.entries, mutationPage: reader.mutationPage,
+  })), () => {}, false, packet);
+}
+
+/** Run item lookups only after proving the complete observational folder inventory. */
+export function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}): Promise<T> {
+  return withAuthorizedReader(principal, projectId, read, onAuthorized, true);
 }
 
 /**
@@ -81,8 +103,9 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}): Promise<T> {
-  const access = await readProjectAccess(pool, principal, projectId);
+async function withAuthorizedReader<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void, needsItemFolders: boolean, packet?: { id: string; revision: string }): Promise<T> {
+  const currentGrant = () => packet ? readPacketProjectAccess(pool, principal, projectId, packet) : readProjectAccess(pool, principal, projectId);
+  const access = await currentGrant();
   if (!access) throw new ProjectReadError(404);
   const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
   const grant = grantIdentity(access);
@@ -90,12 +113,12 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
   onAuthorized();
   /** A cached SDK object never substitutes for current account/share authorization or storage. */
   const authorize = async (): Promise<void> => {
-    const current = await readProjectAccess(pool, principal, projectId);
+    const current = await currentGrant();
     if (!current) throw new ProjectReadError(404);
     if (grantIdentity(current) !== grant) throw new ProjectReadError(409);
     await withStorageConflict(() => assertProjectStorage(storage, getProjectDir(current.ownerUserId, current.slug)));
     // Metadata resolution can wait on storage; make the final grant query after that wait.
-    const admitted = await readProjectAccess(pool, principal, projectId);
+    const admitted = await currentGrant();
     if (!admitted) throw new ProjectReadError(404);
     if (grantIdentity(admitted) !== grant) throw new ProjectReadError(409);
   };
@@ -105,7 +128,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       await withStorageConflict(async () => {
         await assertPhysicalProjectStorage(storage);
         await assertInitializedTracker(storage.tracker);
-        await observationalItemFolders(storage);
+        if (needsItemFolders) await observationalItemFolders(storage);
       });
     } catch (error) {
       if (error instanceof ProjectReadError) throw error;
@@ -125,6 +148,10 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       return result;
     };
     const scoped: ProjectItemReader = Object.freeze({
+      historyScope: cached.historyScope,
+      entries: (item: string) => invoke(() => cached.entries(item)),
+      timeline: (id: string) => invoke(() => cached.timeline(id)),
+      mutationPage: (item: string, since?: string) => invoke(() => cached.mutationPage(item, since)),
       get: (id: string) => invoke(() => cached.get(id)),
       complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
       at: (id: string, ref: string) => invoke(() => cached.at(id, ref)),

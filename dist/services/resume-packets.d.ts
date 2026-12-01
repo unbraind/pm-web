@@ -1,3 +1,4 @@
+import { type ProjectHistoryReader } from './project-history.ts';
 import { type AgentContextPacket, type ResumePacket } from '../agent-context.ts';
 /** Identity verified by the route, including the exact consented question revision. */
 export interface ResumeBinding {
@@ -17,4 +18,4 @@ export interface ResumeOptions {
  * Only returned rows advance the encrypted frontier. Replaying an old cursor returns stable event keys,
  * while advancing the accepted cursor delivers each immutable event once, including backdated appends.
  */
-export declare function buildResumePacket(pmRoot: string, binding: ResumeBinding, options: ResumeOptions, authorize: () => Promise<AgentContextPacket>, step?: (name: string) => Promise<void>): Promise<ResumePacket>;
+export declare function buildResumePacket(reader: string | ProjectHistoryReader, binding: ResumeBinding, options: ResumeOptions, authorize: () => Promise<AgentContextPacket>, step?: (name: string) => Promise<void>): Promise<ResumePacket>;

@@ -198,6 +198,14 @@ try {
     writeFileSync(probeFile, `${aliasProbe}\nawait workspaceAliasProbe(process.argv[2]);\n`);
     run(scenario.manager === 'bun' ? bunCommand : process.execPath, [probeFile, join(scenarioRoot, 'alias-tracker')], scenarioRoot, scenarioEnvironment);
 
+    const historyTest = 'project-history-consumer.test';
+    const historyProbe = readFileSync(join(repoRoot, 'test', historyTest + '.ts'), 'utf8')
+      .replaceAll('../dist/', '@unbrained/pm-web/dist/');
+    const installedTest = join(scenarioRoot, historyTest + '.mts');
+    writeFileSync(installedTest, historyProbe);
+    run(scenario.manager === 'bun' ? bunCommand : process.execPath,
+      scenario.manager === 'bun' ? ['test', '--timeout', String(commandTimeoutMs), installedTest] : ['--test', installedTest], scenarioRoot, scenarioEnvironment);
+
     const actualVersion = runPm(scenario, scenarioRoot, scenarioEnvironment, ["--version"]).stdout.trim();
     if (actualVersion !== scenario.hostVersion) {
       throw new Error(`${scenario.name} resolved pm ${actualVersion}, expected ${scenario.hostVersion}`);

@@ -42,8 +42,8 @@ can safely resume the same cursor without a shared mutable lease. Applications
 that perform side effects must bind their own idempotency keys to both the event
 key and target revision; content alone is not a safe idempotency key.
 
-SDK cursors page the selected source events. Exact SDK authoritative history
-prefixes, hashed in physical version order, validate admission. This follows
+The server reads each selected authoritative SDK history once. It hashes the
+entries in physical version order to validate the admitted prefix. This follows
 pm-context's `since` prefix/ordinal semantics, including backdated appends;
 its unscoped disk checkpoint store is deliberately not used. Deleted, rewritten,
 compacted, mismatched or damaged cursor prefixes return
@@ -55,8 +55,11 @@ raise the budget and retry. `invalid_input`, `not_found`, `view_only` and
 `unavailable` carry typed remedies. No refusal contains a storage diagnostic.
 
 The cursor is encrypted, contains metadata only, and binds the project,
-principal, packet revision, question and selected items. A shared deployment
-`JWT_SECRET` supports replicas/restarts; rotating it requires reorientation.
+principal, effective grant, physical project and tracker identity, packet revision,
+question and selected items. Replacing the tracker, even with an identical copy,
+requires a fresh baseline. Cursors issued before storage binding was added also
+return `reorientation_required` on their next HTTP resume. A shared deployment
+`JWT_SECRET` supports restarts and replicas that observe the same storage identity; rotating it requires reorientation.
 Development without that secret uses a process key, so restarting also requires
 reorientation. The cursor grants no access: project membership and exact packet
 consent are checked before source reads and again immediately before return.

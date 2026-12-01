@@ -1,7 +1,8 @@
 # Authorized project item reads
 
-The item get, historical item, GET search, board, export and calendar feed routes
-use one observational SDK boundary. This is the directory-provider slice of
+Item get, point-in-time item, history panel, offline resume, GET search, board,
+export and calendar feeds share an authorized SDK binding. Post-commit realtime
+announcements use it to identify matching mutation receipts before broadcasting. This is the directory-provider slice of
 [roadmap #260](https://github.com/unbraind/pm-web/issues/260). Native database
 item storage is not implemented by this slice.
 
@@ -31,6 +32,11 @@ new target and does not release data from the old target. The final authorizatio
 point. It does not promise a transaction spanning account grants and item
 storage, or a global snapshot across independently written item histories.
 
+The history panel reads an authoritative SDK stream with physical indices. Offline
+resume reads only the streams selected by the consented packet. Both cursor types
+require a fresh baseline or page if the effective grant or storage identity changes.
+The active-project background watcher still follows directory-based SDK events.
+
 Every covered GET and HEAD returns `Cache-Control: no-store, private`.
 Extension activation is disabled for item and contract reads; point-in-time
 reads use the SDK replay kernel. Complete views retain the SDK's complete-list
@@ -51,11 +57,11 @@ backend handle injection point. Account and share rows in PostgreSQL remain
 access-control metadata, separate from authoritative PM items. Plain-directory
 conformance demonstrates no-Git operation, not no-filesystem operation.
 
-Remaining Feature items with acceptance criteria:
+Remaining implementation slices:
 
-- [Native provider binding and remaining reads](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-provider.toon): upstream handles, complete native conformance, remaining paginated list/settings/history surfaces and observational pm-graph `ProjectionSource` reuse.
-- [Native mutations and idempotency](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-mutations.toon): SDK transactions, decisions, retries, isolation and independent writers.
-- [Durable native history and events](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-events.toon): scoped subscriptions and resume cursors, retention, restart and explicit gap/resync receipts.
+- [Native provider binding and remaining reads, #380](https://github.com/unbraind/pm-web/issues/380)
+- [Durable native subscriptions, retention and resync, #381](https://github.com/unbraind/pm-web/issues/381)
+- [Native mutations, decisions and idempotency, #382](https://github.com/unbraind/pm-web/issues/382)
 
 Regression coverage uses actual SDK trackers without Git, actual PostgreSQL
 grants, HTTP GET/HEAD, and separate OS processes for concurrent item writes,

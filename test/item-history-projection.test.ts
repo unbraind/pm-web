@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { access, mkdir, readFile, symlink } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pool } from '../src/db.ts';
 import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
@@ -86,6 +86,18 @@ test('bounded route pages cover older entries without duplicates while new write
     assert.equal((await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${other.item.id}?cursor=${first.next_cursor}`, h.owner)).status, 400);
     const missing = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/demo-missing`, h.owner);
     assert.equal(missing.status, 404); assert.equal(JSON.parse(missing.text).code, 'history_not_found');
+  } finally { await h.cleanup(); }
+});
+
+test('a missing item stream returns an unavailable receipt without initializing a replacement', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    await rename(file, file + '.original');
+    const page = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${h.itemId}`, h.owner);
+    assert.equal(page.status, 503);
+    assert.equal(JSON.parse(page.text).code, 'history_unavailable');
+    await assert.rejects(access(file), { code: 'ENOENT' });
   } finally { await h.cleanup(); }
 });
 

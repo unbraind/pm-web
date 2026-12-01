@@ -2,7 +2,7 @@ import { testTime } from "../scripts/test-time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { mkdtemp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { cp, rename, mkdtemp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -12,6 +12,7 @@ import { AgentContextClient, AgentContextError, type AgentContextPacket, type Re
 import { buildResumePacket, type ResumeBinding } from '../src/services/resume-packets.ts';
 import { getAgentContext, publishAgentContext, revokeAgentContext } from '../src/services/agent-context.ts';
 import { verifyProjectAccess } from '../src/routes/projects.ts';
+import { readAuthorizedHistory, ProjectReadError } from '../src/services/authorized-project-reads.ts';
 import { getProjectDir } from '../src/services/pm-runner.ts';
 import { signToken } from '../src/auth.ts';
 import { pool } from '../src/db.ts';
@@ -210,6 +211,29 @@ test('authenticated SDK and native TOON/JSON command work without git; revoked a
   const raw = await listMutationEvents({ pmRoot: f.pmRoot, item: f.foreign }); assert.equal(raw.count, 1);
 });
 
+
+test('HTTP resume requires fresh admission after replacing a tracker with an identical copy', async t => {
+  const f = await fixture(t);
+  const resources = new ProjectFixtureResources(t);
+  await resources.directory('resume-rebound-', true);
+  const project = getProjectDir(f.owner.id, f.project.slug);
+  await mkdir(path.dirname(project), { recursive: true });
+  await cp(f.cwd, project, { recursive: true });
+  const server = await resources.server();
+  const client = new AgentContextClient(server.url('/'), signToken({ userId: f.viewer.id, email: f.viewer.email }));
+  const resume = (cursor?: string) => client.resume(f.project.id, f.scope.id, f.scope.revision, cursor);
+  const baseline = await resume();
+  assert.equal((await resume(baseline.cursor)).receipt.missed, 0);
+  await rename(project, project + '-previous');
+  await cp(f.cwd, project, { recursive: true });
+  await assert.rejects(resume(baseline.cursor), refusal('reorientation_required'));
+  assert.equal((await resume()).receipt.baselineEvents, baseline.receipt.baselineEvents);
+  await assert.rejects(readAuthorizedHistory(f.viewer.id, f.project.id, async reader => {
+    const entries = await reader.entries(f.a);
+    await revokeAgentContext(f.project.id, f.owner.id, f.scope.id, f.scope.revision);
+    return entries.length;
+  }, f.scope), (error: unknown) => error instanceof ProjectReadError && error.status === 404);
+});
 
 test('bounded scopes, budget refusals and empty cursors never silently admit a fresh baseline', async t => {
   const f = await fixture(t);
