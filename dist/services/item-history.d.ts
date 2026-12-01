@@ -34,11 +34,10 @@ export declare function normalizeItemHistory(value: unknown): ItemHistoryRow[];
 /** Require the documented page size before any host read. */
 export declare function itemHistoryLimit(value: unknown): number;
 /**
- * Read latest entries with a limit and page backwards by physical stream index.
- * Supported hosts have no backwards history cursor: older pages re-read only
- * the required latest suffix. The HTTP response always has at most limit rows
- * with bounded strings and no patches. A head probe only sizes the suffix:
- * the suffix itself must prove complete coverage of the requested interval.
+ * Page backwards by physical stream index with bounded strings and no patches.
+ * The bound reader returns the requested window and anchor from one snapshot.
+ * Legacy command hosts expose only a suffix, which the head probe sizes for
+ * older pages. Both paths verify the anchor and prove complete page coverage.
  */
 export declare function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timelineWindow' | 'historyScope'>, itemId: string, projectId: string, query: {
     limit?: unknown;

@@ -35,8 +35,9 @@ storage, or a global snapshot across independently written item histories.
 Directory-backed panels scan one fixed SDK history file extent, validate every row,
 and retain at most the requested page plus its cursor anchor. A panel scan reads at
 most 16 MiB. Resume reads at most 16 MiB and 10,000 events across the selected
-streams. Oversized or changing streams return an unavailable receipt without a
-partial page or an advanced cursor. Validation time within the ceiling depends on
+streams. The HTTP routes return 503 for oversized or changing streams, with
+`history_unavailable` for the panel and `unavailable` for resume. The standalone
+reader throws when it cannot certify a complete result. Validation time within the ceiling depends on
 stream size. A provider with an authoritative paginated read contract can avoid
 that scan. [Provider follow-up #380](https://github.com/unbraind/pm-web/issues/380)
 
