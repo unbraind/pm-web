@@ -12,6 +12,8 @@ export interface ResumeOptions {
     cursor?: string;
     budget?: number;
 }
+/** Reorientation is mandatory whenever a cursor cannot prove the previously admitted prefix. */
+export declare function reorient(): never;
 /**
  * Admit or resume an authorized question. Callers recheck live authorization at both boundaries.
  * The optional observer is a deterministic scheduling seam; it never replaces SDK storage or authorization.

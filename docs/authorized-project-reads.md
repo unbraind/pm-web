@@ -32,6 +32,11 @@ new target and does not release data from the old target. The final authorizatio
 point. It does not promise a transaction spanning account grants and item
 storage, or a global snapshot across independently written item histories.
 
+The pinned SDK materializes each selected history stream before the panel slices a
+page or resume applies its event ceiling. Peak memory therefore depends on stream
+size. [Provider follow-up #380](https://github.com/unbraind/pm-web/issues/380)
+tracks bounded reads that preserve physical positions and snapshot consistency.
+
 The history panel reads an authoritative SDK stream with physical indices. Offline
 resume reads only the streams selected by the consented packet. Both cursor types
 require a fresh baseline or page if the effective grant or storage identity changes.

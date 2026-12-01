@@ -86,6 +86,9 @@ test('bounded route pages cover older entries without duplicates while new write
     assert.equal((await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${other.item.id}?cursor=${first.next_cursor}`, h.owner)).status, 400);
     const missing = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/demo-missing`, h.owner);
     assert.equal(missing.status, 404); assert.equal(JSON.parse(missing.text).code, 'history_not_found');
+    const invalid = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/task:typo`, h.owner);
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(JSON.parse(invalid.text), { error: 'Invalid item id or historical reference' });
   } finally { await h.cleanup(); }
 });
 

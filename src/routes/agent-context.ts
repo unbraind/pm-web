@@ -1,5 +1,5 @@
 import { ProjectReadError, readAuthorizedHistory } from '../services/authorized-project-reads.ts';
-import { buildResumePacket } from '../services/resume-packets.ts';
+import { buildResumePacket, reorient } from '../services/resume-packets.ts';
 import type { Router, Response } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
 import { verifyProjectAccess } from './projects.ts';
@@ -25,7 +25,13 @@ async function resumeContext(req: AuthRequest, principal: string, project: strin
     buildResumePacket(reader, { project, principal, id, revision }, options, async () => {
       if (!await verifyProjectAccess(principal, project)) hiddenContext();
       return consent();
-    }), { id, revision });
+    }), { id, revision }).catch((error: unknown) => {
+      if (error instanceof ProjectReadError) {
+        if (error.status === 404) hiddenContext();
+        reorient();
+      }
+      throw error;
+    });
 }
 
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */
@@ -44,9 +50,7 @@ async function contextRoute(req: AuthRequest, res: Response, action: 'list' | 'g
       : await publishAgentContext(project, principal, body, body?.id === undefined && body?.revision === undefined ? undefined : { id: uuid(body?.id), revision: uuid(body?.revision) });
     res.status(action === 'publish' ? 201 : 200).json(result);
   } catch (error) {
-    const refusal = error instanceof AgentContextError ? error : error instanceof ProjectReadError
-      ? new AgentContextError(error.status === 404 ? 'not_found' : 'reorientation_required', 'Refresh current project access and admit a fresh baseline.', error.status)
-      : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
+    const refusal = error instanceof AgentContextError ? error : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
     res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
   }
 }

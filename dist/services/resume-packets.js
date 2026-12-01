@@ -7,7 +7,7 @@ function key() { return process.env.JWT_SECRET ? createHash('sha256').update(`pm
 /** Hash exact SDK values without implementing native-field normalization. */
 function digest(value) { return createHash('sha256').update(JSON.stringify(value)).digest('hex'); }
 /** Reorientation is mandatory whenever a cursor cannot prove the previously admitted prefix. */
-function reorient() { throw new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409); }
+export function reorient() { throw new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409); }
 /** Encrypt only frontier metadata, never a pending change or context snapshot. */
 function seal(state) {
     const nonce = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key(), nonce);

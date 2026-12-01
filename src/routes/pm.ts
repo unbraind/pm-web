@@ -476,6 +476,15 @@ export function projectReadFailure(error: unknown): { status: number; body: { er
   return undefined;
 }
 
+/** Log an unavailable SDK read with a request identifier and a public-safe reason. */
+function logProjectReadUnavailable(res: Response, error: unknown): void {
+  const requestId = res.getHeader('X-Request-Id');
+  logEvent('project_read_unavailable', {
+    request_id: typeof requestId === 'string' ? requestId : null,
+    reason: error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed',
+  }, 'error');
+}
+
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
@@ -485,11 +494,7 @@ async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader
     const mapped = projectReadFailure(error);
     if (mapped) res.status(mapped.status).json(mapped.body);
     else {
-      const requestId = res.getHeader('X-Request-Id');
-      logEvent('project_read_unavailable', {
-        request_id: typeof requestId === 'string' ? requestId : null,
-        reason: error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed',
-      }, 'error');
+      logProjectReadUnavailable(res, error);
       res.status(503).json({ error: 'Project items are temporarily unavailable', code: 'project_read_unavailable' });
     }
     return undefined;
@@ -1300,18 +1305,20 @@ router.get("/history/:itemId", async (req: AuthRequest, res) => {
     res.json(await readAuthorizedProject(req.user!.userId, projectId, reader =>
       readItemHistoryPage(reader, routeParam(req, 'itemId'), projectId, req.query)));
   } catch (error) {
-    if (error instanceof ProjectReadError) {
-      res.status(error.status).json({ error: error.message });
-      return;
-    }
-    if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.NOT_FOUND) {
-      res.status(404).json({ error: 'The item history was not found.', code: 'history_not_found', remedy: 'Refresh the item list and select an existing item.' });
+    const mapped = projectReadFailure(error);
+    if (mapped) {
+      if (mapped.status === 404 && !(error instanceof ProjectReadError)) {
+        res.status(404).json({ error: 'The item history was not found.', code: 'history_not_found', remedy: 'Refresh the item list and select an existing item.' });
+      } else {
+        res.status(mapped.status).json(mapped.body);
+      }
       return;
     }
     if (error instanceof ItemHistoryError) {
       res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
       return;
     }
+    logProjectReadUnavailable(res, error);
     res.status(503).json({ error: 'Item history is temporarily unavailable.', code: 'history_unavailable', remedy: 'Retry after checking tracker availability and history integrity.' });
   }
 });

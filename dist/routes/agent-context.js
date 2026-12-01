@@ -1,5 +1,5 @@
 import { ProjectReadError, readAuthorizedHistory } from '../services/authorized-project-reads.js';
-import { buildResumePacket } from '../services/resume-packets.js';
+import { buildResumePacket, reorient } from '../services/resume-packets.js';
 import { verifyProjectAccess } from './projects.js';
 import { routeParam } from './route-params.js';
 import { AgentContextError } from '../agent-context.js';
@@ -22,7 +22,14 @@ async function resumeContext(req, principal, project) {
         if (!await verifyProjectAccess(principal, project))
             hiddenContext();
         return consent();
-    }), { id, revision });
+    }), { id, revision }).catch((error) => {
+        if (error instanceof ProjectReadError) {
+            if (error.status === 404)
+                hiddenContext();
+            reorient();
+        }
+        throw error;
+    });
 }
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */
 async function contextRoute(req, res, action) {
@@ -43,9 +50,7 @@ async function contextRoute(req, res, action) {
         res.status(action === 'publish' ? 201 : 200).json(result);
     }
     catch (error) {
-        const refusal = error instanceof AgentContextError ? error : error instanceof ProjectReadError
-            ? new AgentContextError(error.status === 404 ? 'not_found' : 'reorientation_required', 'Refresh current project access and admit a fresh baseline.', error.status)
-            : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
+        const refusal = error instanceof AgentContextError ? error : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
         res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
     }
 }

@@ -233,6 +233,13 @@ test('HTTP resume requires fresh admission after replacing a tracker with an ide
     await revokeAgentContext(f.project.id, f.owner.id, f.scope.id, f.scope.revision);
     return entries.length;
   }, f.scope), (error: unknown) => error instanceof ProjectReadError && error.status === 404);
+  const url = server.url(`/api/projects/${f.project.id}/pm/agent-context/${f.scope.id}/resume?revision=${f.scope.revision}`);
+  const hidden = async (viewer: typeof f.viewer) => {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${signToken({ userId: viewer.id, email: viewer.email })}` } });
+    assert.equal(response.status, 404);
+    return response.json();
+  };
+  assert.deepEqual(await hidden(f.viewer), await hidden(f.other), 'packet consent and project denial share the same refusal and remedy');
 });
 
 test('bounded scopes, budget refusals and empty cursors never silently admit a fresh baseline', async t => {
