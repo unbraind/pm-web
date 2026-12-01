@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#320","github_author:unbraind"
 created_at: "2026-11-12T04:05:37Z"
-updated_at: "2026-11-30T09:51:03.882Z"
+updated_at: "2026-12-01T17:22:49.666Z"
 closed_at: "2026-11-29T18:49:54Z"
 completed_at: "2026-11-29T18:49:54Z"
 author: pm-github
+release: v2026.11.29
 comments[9]{created_at,author,text}:
   "2026-11-12T11:38:57.115Z",codex-agent,"The Greptile env-PATH deferral is resolved in PR #305 round 6, matching the owner correction here. The nested test environment now prepends the actual Node executable directory to the explicit PATH without inheriting other PM variables. A real non-system Node fixture reproduces failure when only PATH forwarding is reverted, completes promptly with the fix, and passes with Node 22. Public CI evidence: https://github.com/unbraind/pm-web/actions/runs/43181118299/job/131057054329 . The Markdown follow-ups remain open and unchanged; this entry records only the resolved PATH portion."
   "2026-11-29T15:08:10.262Z",codex-agent,"Reproduced on 6e5d8ca with the public script: inline and indented code returned false destinations, a two-level parenthesized relative path was omitted and its bare blob equivalent truncated, and a next-line definition title was counted as a blob URL. Both the inventory and revision audits share this reader. The workspace PATH fix and its non-system Node test are already present from #305."
@@ -56,7 +57,7 @@ github_closed_at: "2026-11-29T18:49:54Z"
 github_created_at: "2026-11-12T04:05:37Z"
 github_link_only: false
 github_number: 320
-github_release: ""
+github_release: v2026.11.29
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-29T18:49:54Z"
