@@ -11,6 +11,7 @@
 
 ### Dependencies
 
+- Bump eslint
 - Bump @types/node from 26.6.6 to 26.6.11 in the dependencies group ([#377](https://github.com/unbraind/pm-web/pull/377))
 - Bump unbraind/pm-ops/.github/workflows/daily-release.yml from 2026.11.22 to 2026.11.24 ([#371](https://github.com/unbraind/pm-web/pull/371))
 
