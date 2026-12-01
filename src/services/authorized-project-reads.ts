@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { directoryHistoryEntries, directoryTimeline, directoryTimelineWindow, isWorkspaceTimeline, readDirectoryHistory, type HistoryReadBudget, type ProjectHistoryReader, type TimelineWindow } from './project-history.ts';
-import { assertInitializedTracker, listMutationEvents, type HistoryEntry, type MutationEventPage, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
+import { assertInitializedTracker, listMutationEvents, type HistoryEntry, type MutationEventPage, getContracts, getItemAt, getSettingsPath, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 import { pool } from '../db.ts';
 import { readPacketProjectAccess, readProjectAccess, type ProjectAccess } from './project-access.ts';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
@@ -56,6 +58,31 @@ async function withStorageConflict<T>(operation: () => Promise<T>): Promise<T> {
     if (error instanceof ProjectStorageChangedError) throw new ProjectReadError(409);
     throw error;
   }
+}
+
+/**
+ * Fence alias and inode changes without yielding after the final grant query.
+ * The asynchronous discovery check handles preflight and its deadline.
+ */
+function assertAdmissionStorage(storage: PinnedProjectStorage): void {
+  const { entry, workspace, tracker } = storage;
+  const leaf = path.join(entry.parent, entry.leaf);
+  const bindings = [[entry.logicalParent, entry.parent], [leaf, workspace],
+    [path.join(workspace, '.agents', 'pm'), tracker]] as const;
+  const stamps = [[entry.parent, entry.parentStamp], [leaf, entry.leafStamp],
+    [workspace, storage.workspaceStamp], [tracker, storage.trackerStamp]] as const;
+  try {
+    if (bindings.every(([logical, physical]) => realpathSync(logical) === physical)
+      && stamps.every(([file, expected]) => {
+        if (!expected) return false;
+        const actual = lstatSync(file, { bigint: true });
+        return actual.dev.toString() === expected.device && actual.ino.toString() === expected.inode
+          && actual.isSymbolicLink() === expected.symlink && actual.isDirectory() === expected.directory;
+      }) && existsSync(getSettingsPath(tracker))) return;
+  } catch {
+    // An unresolvable binding cannot admit a result or open a scoped reader.
+  }
+  throw new ProjectReadError(409);
 }
 
 /** Construct only capabilities supported by the pinned directory SDK, with extension activation disabled. */
@@ -145,6 +172,7 @@ async function withAuthorizedReader<T>(principal: string, projectId: string, rea
       if (error instanceof ProjectReadError) throw error;
       throw new ProjectReadUnavailableError(error);
     }
+    assertAdmissionStorage(storage);
     const cached = directoryReader(storage, key);
     let active = true;
     /** Refuse escaped or detached capabilities after their owning callback settles. */
@@ -174,6 +202,7 @@ async function withAuthorizedReader<T>(principal: string, projectId: string, rea
     try { result = await read(scoped, access); }
     finally { active = false; }
     await authorize();
+    assertAdmissionStorage(storage);
     return result;
   });
 }

@@ -110,6 +110,22 @@ test('a missing item stream returns an unavailable receipt without initializing 
   } finally { await h.cleanup(); }
 });
 
+test('missing history honors strict_error without provisioning on HTTP', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const settings = path.join(h.pmRoot, 'settings.json');
+    const config = JSON.parse(await readFile(settings, 'utf8')) as Record<string, unknown>;
+    await writeFile(settings, JSON.stringify({ ...config, history: { missing_stream: 'strict_error' } }));
+    const history = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    await rename(history, history + '.retained');
+    const route = `/api/projects/${h.project}/pm/history/${h.itemId}`;
+    const response = await authedRequest(h.app, 'GET', route, h.owner);
+    assert.equal(response.status, 404);
+    assert.equal(JSON.parse(response.text).code, 'history_not_found');
+    await assert.rejects(access(history), { code: 'ENOENT' });
+  } finally { await h.cleanup(); }
+});
+
 test('history refuses damaged entries anywhere in a retained stream even outside the requested page', async () => {
   const h = await itemHistoryHarness();
   try {

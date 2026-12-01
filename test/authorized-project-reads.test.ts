@@ -7,11 +7,12 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import fs, { existsSync, readFileSync } from 'node:fs';
 import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PmClient, readSettingsWithMetadata, writeWorkspaceJsonWithHistory } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
+import { publishAgentContext } from '../src/services/agent-context.ts';
 import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
@@ -24,6 +25,7 @@ import type * as CapacityTraceModule from '../scripts/capacity-trace.ts';
 import { startEphemeralServer } from './helpers/ephemeral-server.ts';
 import type * as BuiltApp from '../dist/app.js';
 import type * as BuiltDb from '../dist/db.js';
+import type * as BuiltRunner from '../dist/services/pm-runner.js';
 import type * as BuiltSse from '../dist/services/sse.js';
 
 /** Own one isolated real tracker, grant set and HTTP server through test teardown. */
@@ -582,21 +584,87 @@ test('observational reads refuse extension-defined item folders without activati
 });
 
 
+test('final SQL admission refuses a tracker change for item, timeline and resume HTTP reads', async t => {
+  for (const surface of ['resume', 'timeline', 'item'] as const) {
+    await t.test(surface, async child => {
+      const { pmRoot, cwd, project, owner, viewer, item, server } = await fixture(child);
+      const packet = surface === 'resume' ? await publishAgentContext(project.id, owner.id, {
+        agent: 'synthetic', question: 'What changed?', items: [item.id], viewers: [viewer.id],
+        consent: true, receipts: [], gaps: [],
+      }) : undefined;
+      // Preserve the pinned physical target in the alias cases. A stat of that
+      // target alone cannot tell that the project now resolves somewhere else.
+      const logical = surface === 'item' ? cwd : pmRoot;
+      const original = logical + '-original';
+      const other = logical + '-other';
+      if (surface !== 'resume') {
+        await rename(logical, original);
+        await cp(original, other, { recursive: true });
+        await symlink(original, logical, process.platform === 'win32' ? 'junction' : 'dir');
+      }
+      const match = surface === 'resume' ? 'LEFT JOIN pm_agent_context' : 'WITH principals AS';
+      let grants = 0;
+      let replaced = false;
+      const proxy = child.mock.method(pool, 'query', new Proxy(pool.query, {
+        async apply(target, receiver, args) {
+          const selected = typeof args[0] === 'string' && args[0].includes(match)
+            && args[1]?.[0] === project.id && args[1]?.[1]?.[0] === viewer.id;
+          const lastGrant = selected && ++grants === 5;
+          const result = await Reflect.apply(target, receiver, args);
+          if (lastGrant) {
+            if (surface === 'resume') {
+              await rename(logical, original);
+              await cp(original, logical, { recursive: true });
+            } else {
+              await rm(logical);
+              await symlink(other, logical, process.platform === 'win32' ? 'junction' : 'dir');
+            }
+            replaced = true;
+          }
+          return result;
+        },
+      }));
+      try {
+        const endpoint = packet ? `agent-context/${packet.id}/resume?revision=${packet.revision}`
+          : `${surface === 'timeline' ? 'history' : 'get'}/${item.id}`;
+        const url = `/api/projects/${project.id}/pm/${endpoint}`;
+        const response = await authedFetch(server, viewer, url);
+        assert.equal(replaced, true, 'replace storage after PostgreSQL has returned its final grant');
+        assert.equal(response.status, 409);
+        const body = await response.json() as { code?: string; cursor?: string; item?: unknown; history?: unknown };
+        if (packet) assert.equal(body.code, 'reorientation_required');
+        assert.equal(body.cursor ?? body.item ?? body.history, undefined);
+        assert.equal((await authedFetch(server, viewer, url)).status, 200, 'a new request can bind the replacement');
+      } finally { proxy.mock.restore(); }
+    });
+  }
+});
+
 test('post-commit announcements require the initiating grant after the SDK receipt lookup', async t => {
-  const { client, item, project, viewer } = await fixture(t);
+  const { client, cwd, pmRoot, item, project, viewer } = await fixture(t);
   const requireFixture = createRequire(import.meta.url);
   // Admission's source-only copied fixtures never execute this compiled-server test.
   const { instrumentCapacityModule } = requireFixture('../scripts/capacity-trace.ts') as typeof CapacityTraceModule;
   const route = new URL('../dist/routes/pm.js', import.meta.url).href;
   const trace = Symbol.for('pm-web.capacity.trace');
+  const committed = Symbol.for('pm-web.test.committed');
+  const finished = Symbol.for('pm-web.test.receipt-finished');
   const hooks = registerHooks({
     load(url, context, next) {
       const loaded = next(url, context);
       if (url !== route) return loaded;
       const source = instrumentCapacityModule(url, readFileSync(new URL(url), 'utf8'));
       const probe = 'globalThis[Symbol.for("pm-web.capacity.trace")]("route-classified"';
-      assert.equal(source.split(probe).length, 2, 'run the real SDK receipt lookup before yielding to the test');
-      return { ...loaded, source: source.replace(probe, 'await ' + probe) };
+      const committedReturn = 'return { ...result, mutationSince, mutationEpisodeId };';
+      const receiptCall = 'emitItemEvent(projectId, req.user.userId, project, type, { mutationSince, mutationEpisodeId }, itemId)';
+      const legacyFinish = 'scheduleGraphSync(routeParam(req, "projectId"), project, type);';
+      const finish = source.includes(receiptCall) ? receiptCall : legacyFinish;
+      const notify = 'globalThis[Symbol.for("pm-web.test.receipt-finished")]?.()';
+      const callback = finish === receiptCall ? `${receiptCall}.finally(() => ${notify})` : `${legacyFinish} ${notify};`;
+      for (const anchor of [probe, committedReturn, finish]) assert.equal(source.split(anchor).length, 2, anchor);
+      return { ...loaded, source: source.replace(probe, 'await ' + probe)
+        .replace(committedReturn, 'await globalThis[Symbol.for("pm-web.test.committed")]?.(); ' + committedReturn)
+        .replace(finish, callback) };
     },
   });
   const built = (() => {
@@ -617,6 +685,8 @@ test('post-commit announcements require the initiating grant after the SDK recei
     sse.configureProjectEventPublisher(null);
     if (originalTrace) Object.defineProperty(globalThis, trace, originalTrace);
     else Reflect.deleteProperty(globalThis, trace);
+    Reflect.deleteProperty(globalThis, committed);
+    Reflect.deleteProperty(globalThis, finished);
   });
 
   // The actual publisher swallows rejected callbacks. Prove the observer counts even an id-less event.
@@ -628,6 +698,8 @@ test('post-commit announcements require the initiating grant after the SDK recei
     broadcasts.length = 0;
     let receiptCheck: Promise<void> | undefined;
     const title = `Committed before ${action}`;
+    const delivery = deferred<void>();
+    Reflect.set(globalThis, finished, delivery.resolve);
     const changeGrantAfterLookup = async () => {
       assert.equal((await client.get(item.id)).item.title, title, 'the edit has already committed');
       if (action === 'downgrade') await seedUserShare(project.id, viewer.id, 'view');
@@ -645,17 +717,53 @@ test('post-commit announcements require the initiating grant after the SDK recei
       method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
     });
     assert.equal(response.status, 200, action);
+    await waitForProbe('receipt admission finished', delivery.promise);
     assert.ok(receiptCheck, `the route must look up a receipt: ${action}`);
     await receiptCheck;
     assert.equal((await client.get(item.id)).item.title, title, action);
     assert.equal(broadcasts.length, expected, action);
     for (const id of broadcasts) assert.ok(id, 'a successful control carries a durable SDK event identity');
   }
+
+  await seedUserShare(project.id, viewer.id, 'edit');
+  const runner = requireFixture('../dist/services/pm-runner.js') as typeof BuiltRunner;
+  const released = deferred<void>();
+  const entered = deferred<void>();
+  const delivery = deferred<void>();
+  let block: Promise<void> | undefined;
+  Reflect.set(globalThis, trace, () => undefined);
+  Reflect.set(globalThis, finished, delivery.resolve);
+  Reflect.set(globalThis, committed, async () => {
+    const pin = await runner.pinProjectStorage(cwd);
+    block = runner.runOnPinnedStorage(pin, async () => {
+      entered.resolve();
+      await released.promise;
+    });
+    await entered.promise;
+  });
+  const comment = 'A committed comment acknowledges independently of queued work';
+  const request = authedFetch(server, viewer, `/api/projects/${project.id}/pm/comments/${item.id}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: comment }),
+  });
+  try {
+    await waitForProbe('unrelated work takes the queue after the comment commits', entered.promise, request);
+    assert.match(await readFile(path.join(pmRoot, 'history', item.id + '.jsonl'), 'utf8'), new RegExp(comment));
+    assert.equal((await waitForProbe('HTTP acknowledgement while the workspace queue is held', request)).status, 201);
+  } finally {
+    released.resolve();
+    await block;
+    await request;
+    await waitForProbe('comment receipt after releasing the queue', delivery.promise);
+  }
 });
 
 /** The last SQL grant check must follow storage awaits so a paused lookup cannot release stale authority. */
 test('revocation during the final asynchronous storage check refuses the read result', async t => {
   const { viewer, project, item } = await fixture(t);
+  // Connect independently before holding discovery so process startup does not
+  // consume the storage deadline this test deliberately runs under.
+  const writer = await pool.connect();
+  t.after(() => writer.release());
   const original = fs.promises.realpath;
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -666,7 +774,11 @@ test('revocation during the final asynchronous storage check refuses the read re
     return result;
   });
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
-  try { await waitForProbe('final read metadata', paused, refused); await change('revoke', project.id, viewer.id); }
+  try {
+    await waitForProbe('final read metadata', paused, refused);
+    const removed = await writer.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [project.id, viewer.id]);
+    assert.equal(removed.rowCount, 1, 'revoke the grant from an independent SQL session during storage discovery');
+  }
   finally {
     release();
     try { await refused; } finally { Reflect.set(fs.promises, 'realpath', original); }

@@ -596,34 +596,39 @@ async function runMutation(
   return { ...result, mutationSince, mutationEpisodeId };
 }
 
-/**
- * Broadcast an item lifecycle event to the project's SSE clients and queue a
- * graph sync for the same project.
- *
- * @param req - Authenticated request carrying the project and user ids.
- * @param project - Verified project that owns the workspace.
- * @param type - Event name to broadcast and graph-sync reason.
- * @param result - Successful command with its exact invocation identity and read boundary.
- * @param itemId - Item the event is about; defaults to the route's `itemId`.
- */
-async function emitItemEvent(
+/** Wake durable delivery immediately and keep advisory I/O off the committed response path. */
+function scheduleItemEvent(
   req: AuthRequest,
   project: ProjectRef,
   type: string,
-  result: PmRunResult,
+  { mutationSince, mutationEpisodeId }: PmRunResult,
   itemId = routeParam(req, "itemId"),
+): void {
+  const projectId = routeParam(req, "projectId");
+  void emitItemEvent(projectId, req.user!.userId, project, type, { mutationSince, mutationEpisodeId }, itemId)
+    .catch((error: unknown) => logError("mutation_delivery_read_error", error));
+}
+
+/** Publish only the committed invocation's receipts under the initiating actor's current grant. */
+async function emitItemEvent(
+  projectId: string,
+  principal: string,
+  project: ProjectRef,
+  type: string,
+  result: Pick<PmRunResult, 'mutationSince' | 'mutationEpisodeId'>,
+  itemId: string,
 ): Promise<void> {
+  signalMutationRead(projectId);
+  scheduleGraphSync(projectId, project, type);
   let author = "Project member";
   try {
-    const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [req.user!.userId]);
+    const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [principal]);
     author = user.rows[0]?.display_name?.trim() || author;
   } catch {
     // Attribution is advisory; a committed edit must still be acknowledged.
   }
-  const projectId = routeParam(req, "projectId");
-  signalMutationRead(projectId);
   try {
-    const receipts = await readAuthorizedHistory(req.user!.userId, projectId, async reader => {
+    const receipts = await readAuthorizedHistory(principal, projectId, async reader => {
       const ids: string[] = [];
       let since = result.mutationSince;
       for (;;) {
@@ -637,14 +642,13 @@ async function emitItemEvent(
       }
     });
     for (const id of receipts) broadcastProjectEvent(projectId, {
-      id, type, data: { itemId, userId: req.user!.userId, author, surface: "pm-web" },
+      id, type, data: { itemId, userId: principal, author, surface: "pm-web" },
     });
   } catch (error) {
     // The durable follower retries committed facts; a read failure must neither
     // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
     logError("mutation_delivery_read_error", error);
   }
-  scheduleGraphSync(routeParam(req, "projectId"), project, type);
 }
 
 /**
@@ -727,7 +731,7 @@ async function runTextBodyMutation(
   const { text } = req.body as { text?: string };
   if (!text?.trim()) { res.status(400).json({ error: errorMsg }); return undefined; }
   const result = await runMutation(res, project, [cmd, routeParam(req, "itemId"), text.trim()], failedMsg);
-  if (result) await emitItemEvent(req, project, "item-updated", result);
+  if (result) scheduleItemEvent(req, project, "item-updated", result);
   return result;
 }
 
@@ -1068,7 +1072,7 @@ router.patch("/update/:itemId", async (req: AuthRequest, res) => {
   const result = await runMutation(res, project, args, "Failed to update item");
   if (!result) return;
   // Broadcast SSE update event
-  await emitItemEvent(req, project, "item-updated", result);
+  scheduleItemEvent(req, project, "item-updated", result);
   res.json(result.parsed || {});
 });
 
@@ -1079,7 +1083,7 @@ router.post("/close/:itemId", async (req: AuthRequest, res) => {
 
   const result = await runReasonBodyMutation(req, res, project, "close", "Close reason is required", "Failed to close item");
   if (!result) return;
-  await emitItemEvent(req, project, "item-closed", result);
+  scheduleItemEvent(req, project, "item-closed", result);
   res.json(result.parsed || {});
 });
 
@@ -1090,7 +1094,7 @@ router.delete("/delete/:itemId", async (req: AuthRequest, res) => {
 
   const result = await runMutation(res, project, ["delete", routeParam(req, "itemId"), "--yes"], "Failed to delete item", false);
   if (!result) return;
-  await emitItemEvent(req, project, "item-deleted", result);
+  scheduleItemEvent(req, project, "item-deleted", result);
   res.json({ ok: true });
 });
 

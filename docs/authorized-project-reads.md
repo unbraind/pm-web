@@ -28,7 +28,9 @@ effective permission, slug or storage binding returns 409 and requires a fresh
 request, including when a directory is replaced at the same path. This also
 applies when a scoped SDK operation detects the change during its read.
 A retarget while the read is queued or running does not follow the
-new target and does not release data from the old target. The final authorization query is the read's admission
+new target and does not release data from the old target. The reader checks the
+logical and physical storage identity again immediately after the final grant
+or packet-consent query. That query and the final identity check form the read's admission
 point. It does not promise a transaction spanning account grants and item
 storage, or a global snapshot across independently written item histories.
 
@@ -47,6 +49,8 @@ refuse structurally damaged streams before returning any rows. Invalid history
 subjects return HTTP 400 with `invalid_history_item` and a recovery remedy. Both cursor types
 require a fresh baseline or page if the effective grant or storage identity changes.
 The active-project background watcher still follows directory-based SDK events.
+An acknowledged write can be followed by its realtime receipt after the response.
+Advisory publication and its workspace queue do not delay the HTTP acknowledgement.
 
 Every covered GET and HEAD returns `Cache-Control: no-store, private`.
 Extension activation is disabled for item and contract reads; point-in-time

@@ -171,20 +171,23 @@ export async function bindDirectoryHistory(root: string) {
 }
 
 /** Resolve supported browser aliases only when the history subject is an item. */
-async function timelineTarget(pmRoot: string, id: string): Promise<{ file: string; itemExists: boolean }> {
+async function timelineTarget(pmRoot: string, id: string): Promise<{ file: string; missing: 'unavailable' | 'not_found' }> {
   await assertInitializedTracker(pmRoot);
-  if (isWorkspaceTimeline(id)) return { file: getWorkspaceHistoryPath(pmRoot), itemExists: false };
+  if (isWorkspaceTimeline(id)) return { file: getWorkspaceHistoryPath(pmRoot), missing: 'not_found' };
   const settings = await readSettings(pmRoot);
   const normalized = normalizeItemId(id, settings.id_prefix);
   const historyPath = getHistoryPath(pmRoot, normalized);
   const folders = resolveItemTypeRegistry(settings, null).type_to_folder;
   const located = await locateItem(pmRoot, normalized, settings.id_prefix, settings.item_format, folders);
-  return { file: located && located.id !== normalized ? getHistoryPath(pmRoot, located.id) : historyPath, itemExists: located !== null };
+  const file = located && located.id !== normalized ? getHistoryPath(pmRoot, located.id) : historyPath;
+  // Match the SDK strict refusal without invoking its auto-creation path.
+  const missing = located && settings.history.missing_stream !== 'strict_error' ? 'unavailable' : 'not_found';
+  return { file, missing };
 }
 
 /** Distinguish an unavailable stream from a genuinely missing history subject. */
-function missingTimeline(itemExists: boolean): never {
-  if (itemExists) throw new Error('Item history stream unavailable');
+function missingTimeline(missing: 'unavailable' | 'not_found'): never {
+  if (missing === 'unavailable') throw new Error('Item history stream unavailable');
   throw new PmCliError('Item history not found', EXIT_CODE.NOT_FOUND);
 }
 
@@ -192,7 +195,7 @@ function missingTimeline(itemExists: boolean): never {
 export async function directoryTimeline(pmRoot: string, id: string): Promise<HistoryEntry[]> {
   const target = await timelineTarget(pmRoot, id);
   const result = await collectHistory(target.file, FULL_HISTORY_BUDGET);
-  return result?.entries ?? missingTimeline(target.itemExists);
+  return result?.entries ?? missingTimeline(target.missing);
 }
 
 /** Certify the stream and retain only the requested physical window and its optional anchor. */
@@ -205,7 +208,7 @@ export async function directoryTimelineWindow(pmRoot: string, id: string, limit:
   const snapshot = await scanHistory(target.file, HISTORY_READ_BYTES, (entry, index) => {
     if (before === undefined || index <= before) entries[retained++ % capacity] = { index, entry };
   });
-  if (!snapshot) return missingTimeline(target.itemExists);
+  if (!snapshot) return missingTimeline(target.missing);
   const start = retained > capacity ? retained % capacity : 0;
   return { total: snapshot.total, entries: entries.slice(start).concat(entries.slice(0, start)) };
 }

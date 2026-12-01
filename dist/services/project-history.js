@@ -164,17 +164,20 @@ export async function bindDirectoryHistory(root) {
 async function timelineTarget(pmRoot, id) {
     await assertInitializedTracker(pmRoot);
     if (isWorkspaceTimeline(id))
-        return { file: getWorkspaceHistoryPath(pmRoot), itemExists: false };
+        return { file: getWorkspaceHistoryPath(pmRoot), missing: 'not_found' };
     const settings = await readSettings(pmRoot);
     const normalized = normalizeItemId(id, settings.id_prefix);
     const historyPath = getHistoryPath(pmRoot, normalized);
     const folders = resolveItemTypeRegistry(settings, null).type_to_folder;
     const located = await locateItem(pmRoot, normalized, settings.id_prefix, settings.item_format, folders);
-    return { file: located && located.id !== normalized ? getHistoryPath(pmRoot, located.id) : historyPath, itemExists: located !== null };
+    const file = located && located.id !== normalized ? getHistoryPath(pmRoot, located.id) : historyPath;
+    // Match the SDK strict refusal without invoking its auto-creation path.
+    const missing = located && settings.history.missing_stream !== 'strict_error' ? 'unavailable' : 'not_found';
+    return { file, missing };
 }
 /** Distinguish an unavailable stream from a genuinely missing history subject. */
-function missingTimeline(itemExists) {
-    if (itemExists)
+function missingTimeline(missing) {
+    if (missing === 'unavailable')
         throw new Error('Item history stream unavailable');
     throw new PmCliError('Item history not found', EXIT_CODE.NOT_FOUND);
 }
@@ -182,7 +185,7 @@ function missingTimeline(itemExists) {
 export async function directoryTimeline(pmRoot, id) {
     const target = await timelineTarget(pmRoot, id);
     const result = await collectHistory(target.file, FULL_HISTORY_BUDGET);
-    return result?.entries ?? missingTimeline(target.itemExists);
+    return result?.entries ?? missingTimeline(target.missing);
 }
 /** Certify the stream and retain only the requested physical window and its optional anchor. */
 export async function directoryTimelineWindow(pmRoot, id, limit, before) {
@@ -197,7 +200,7 @@ export async function directoryTimelineWindow(pmRoot, id, limit, before) {
             entries[retained++ % capacity] = { index, entry };
     });
     if (!snapshot)
-        return missingTimeline(target.itemExists);
+        return missingTimeline(target.missing);
     const start = retained > capacity ? retained % capacity : 0;
     return { total: snapshot.total, entries: entries.slice(start).concat(entries.slice(0, start)) };
 }

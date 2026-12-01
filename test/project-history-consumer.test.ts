@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readFile, rename, rm, truncate, writeFile } from 'node:fs/promises';
+import { access, cp, mkdtemp, readFile, rename, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { getHistoryPath, PmClient } from '@unbrained/pm-cli/sdk';
+import { EXIT_CODE, getHistoryPath, PmClient, readSettings } from '@unbrained/pm-cli/sdk';
 import { bindDirectoryHistory, directoryHistoryEntries, directoryTimeline, directoryTimelineWindow, HISTORY_READ_BYTES, HistoryReadLimitError, readDirectoryHistory, RESUME_EVENT_LIMIT } from '../dist/services/project-history.js';
 import { buildResumePacket } from '../dist/services/resume-packets.js';
 import { readItemHistoryPage } from '../dist/services/item-history.js';
@@ -167,4 +167,17 @@ test('resume checks consent after asynchronous local storage admission', async t
     if (!consent) throw new Error('consent revoked during storage admission');
     return scope;
   }), /consent revoked during storage admission/);
+});
+
+test('installed timeline readers preserve strict missing-stream classification', async t => {
+  const { pmRoot, first } = await seededHistory(t);
+  const config = await readSettings(pmRoot);
+  config.history.missing_stream = 'strict_error';
+  await writeFile(path.join(pmRoot, 'settings.json'), JSON.stringify(config));
+  const file = getHistoryPath(pmRoot, first);
+  await rename(file, file + '.retained');
+  for (const read of [() => directoryTimeline(pmRoot, first), () => directoryTimelineWindow(pmRoot, first, 1)]) {
+    await assert.rejects(read(), { exitCode: EXIT_CODE.NOT_FOUND });
+    await assert.rejects(access(file), { code: 'ENOENT' });
+  }
 });

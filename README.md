@@ -340,8 +340,9 @@ false. Each response has at most `limit` patch-free rows, with timestamp strings
 bounded to 64 characters, operation/author strings to 128 characters each and
 messages to 512 characters. Each HTTP page reads one authoritative SDK history
 stream under the current project grant. The panel assigns physical indices in
-stream order and releases only patch-free summaries. Reading a missing stream for
-an existing item returns 503 and leaves the tracker untouched.
+stream order and releases only patch-free summaries. A missing stream for an
+existing item returns 404 under `history.missing_stream: strict_error` and 503
+under `auto_create`. The read leaves the tracker untouched.
 
 Older pages use the same snapshot for the boundary and the returned interval.
 Appends preserve a valid boundary. A changed or removed boundary returns 409.
