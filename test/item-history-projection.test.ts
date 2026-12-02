@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { access, mkdir, readFile, symlink } from 'node:fs/promises';
+import fs, { access, appendFile, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { pool } from '../src/db.ts';
 import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
@@ -86,6 +87,103 @@ test('bounded route pages cover older entries without duplicates while new write
     assert.equal((await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${other.item.id}?cursor=${first.next_cursor}`, h.owner)).status, 400);
     const missing = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/demo-missing`, h.owner);
     assert.equal(missing.status, 404); assert.equal(JSON.parse(missing.text).code, 'history_not_found');
+    for (const id of ['task:typo', 'task%2Ftypo', 'task%5Ctypo', 'task%00typo']) {
+      const invalid = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${id}`, h.owner);
+      assert.equal(invalid.status, 400, id);
+      assert.deepEqual(JSON.parse(invalid.text), {
+        error: 'Invalid item id or historical reference', code: 'invalid_history_item',
+        remedy: 'Choose a valid item ID or _workspace and retry.',
+      });
+    }
+  } finally { await h.cleanup(); }
+});
+
+test('a missing item stream returns an unavailable receipt without initializing a replacement', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    await rename(file, file + '.original');
+    const page = await authedRequest(h.app, 'GET', `/api/projects/${h.project}/pm/history/${h.itemId}`, h.owner);
+    assert.equal(page.status, 503);
+    assert.equal(JSON.parse(page.text).code, 'history_unavailable');
+    await assert.rejects(access(file), { code: 'ENOENT' });
+  } finally { await h.cleanup(); }
+});
+
+test('missing history honors strict_error without provisioning on HTTP', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const settings = path.join(h.pmRoot, 'settings.json');
+    const config = JSON.parse(await readFile(settings, 'utf8')) as Record<string, unknown>;
+    await writeFile(settings, JSON.stringify({ ...config, history: { missing_stream: 'strict_error' } }));
+    const history = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    await rename(history, history + '.retained');
+    const route = `/api/projects/${h.project}/pm/history/${h.itemId}`;
+    const response = await authedRequest(h.app, 'GET', route, h.owner);
+    assert.equal(response.status, 404);
+    assert.equal(JSON.parse(response.text).code, 'history_not_found');
+    await assert.rejects(access(history), { code: 'ENOENT' });
+  } finally { await h.cleanup(); }
+});
+
+test('history refuses damaged entries anywhere in a retained stream even outside the requested page', async () => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    const before = await readFile(file, 'utf8');
+    const [first, ...rest] = before.trimEnd().split('\n');
+    const entry = JSON.parse(first) as Record<string, unknown>;
+    const { patch: _patch, ...withoutPatch } = entry;
+    const url = `/api/projects/${h.project}/pm/history/${h.itemId}?limit=1`;
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
+    for (const damaged of [withoutPatch, { ...entry, patch: {} }, { ...entry, patch: [null] }, { ...entry, patch: [{ op: 'update' }] }, { ...entry, author: 1 }, null]) {
+      const raw = [JSON.stringify(damaged), ...rest].join('\n') + '\n';
+      await writeFile(file, raw);
+      const response = await authedRequest(h.app, 'GET', url, h.owner);
+      assert.equal(response.status, 503, JSON.stringify(damaged));
+      assert.equal(JSON.parse(response.text).code, 'history_unavailable');
+      assert.equal(await readFile(file, 'utf8'), raw);
+    }
+    await writeFile(file, before);
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
+  } finally { await h.cleanup(); }
+});
+
+test('a changing history extent cannot certify an otherwise valid page', async t => {
+  const h = await itemHistoryHarness();
+  try {
+    const file = path.join(h.pmRoot, 'history', h.itemId + '.jsonl');
+    const url = `/api/projects/${h.project}/pm/history/${h.itemId}?limit=1`;
+    let appended = false;
+    const wrapped = t.mock.method(fs, 'open', new Proxy(fs.open, {
+      async apply(target, receiver, args) {
+        const handle = await Reflect.apply(target, receiver, args) as Awaited<ReturnType<typeof fs.open>>;
+        if (args[0] === file) {
+          handle.read = new Proxy(handle.read, {
+            async apply(read, receiver, args) {
+              const chunk = await Reflect.apply(read, receiver, args);
+              if (!appended) {
+                appended = true;
+                await appendFile(file, '\n');
+              }
+              return chunk;
+            },
+          });
+        }
+        return handle;
+      },
+    }));
+    syncBuiltinESMExports();
+    try {
+      const response = await authedRequest(h.app, 'GET', url, h.owner);
+      assert.equal(appended, true, 'append after reading from the pinned descriptor');
+      assert.equal(response.status, 503);
+      assert.equal(JSON.parse(response.text).code, 'history_unavailable');
+    } finally {
+      wrapped.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal((await authedRequest(h.app, 'GET', url, h.owner)).status, 200);
   } finally { await h.cleanup(); }
 });
 
@@ -131,6 +229,9 @@ test('normalizer validates refusals and retains older full and compact data, inc
     assert.deepEqual(normalizeItemHistory({ history: [] }), []);
     assert.equal(itemHistoryLimit(undefined), 50); assert.equal(itemHistoryLimit('100'), 100);
     for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid), ItemHistoryError);
+    await assert.rejects(readItemHistoryPage(run, 'task:typo', h.project, {}), {
+      status: 400, code: 'invalid_history_item', remedy: 'Choose a valid item ID or _workspace and retry.',
+    });
     const limited = await readItemHistoryPage(run, h.itemId, h.project, { limit: '2' });
     assert.ok(limited.next_cursor);
     const cursor = JSON.parse(Buffer.from(limited.next_cursor, 'base64url').toString()) as { anchor: string; before: number };

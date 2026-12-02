@@ -1,4 +1,3 @@
-/** Bounded browser history summaries over the host's explicit full projection. */
 import { createHash } from 'node:crypto';
 import { EXIT_CODE } from './pm-runner.js';
 /** Expected read refusals carry safe messages and a concrete recovery action. */
@@ -16,6 +15,14 @@ export class ItemHistoryError extends Error {
         this.code = code;
         this.remedy = remedy;
     }
+}
+/** Preserve the history error envelope across the command and bound SDK entry points. */
+export function historyReadRefusal(status) {
+    if (status === 400)
+        return new ItemHistoryError(400, 'invalid_history_item', 'Invalid item id or historical reference', 'Choose a valid item ID or _workspace and retry.');
+    if (status === 404)
+        return new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
+    return new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
 }
 /** Reject unsupported upstream shapes instead of presenting an empty timeline. */
 function invalidProjection() {
@@ -79,9 +86,7 @@ async function readRows(run, itemId, limit) {
     // relying on the --full mode default staying oldest_first across hosts.
     const result = await run(['history', itemId, '--full', '--diff', '--limit', String(limit), '--order', 'oldest_first']);
     if (!result.ok) {
-        if (result.exitCode === EXIT_CODE.NOT_FOUND)
-            throw new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
-        throw new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
+        throw historyReadRefusal(result.exitCode === EXIT_CODE.USAGE ? 400 : result.exitCode === EXIT_CODE.NOT_FOUND ? 404 : 503);
     }
     if (!result.parsed || typeof result.parsed !== 'object')
         return invalidProjection();
@@ -95,24 +100,33 @@ function staleCursor() {
     throw new ItemHistoryError(409, 'history_cursor_stale', 'History changed since this page was loaded.', 'Restart from the latest history page without a cursor.');
 }
 /**
- * Read latest entries with a limit and page backwards by physical stream index.
- * Supported hosts have no backwards history cursor: older pages re-read only
- * the required latest suffix. The HTTP response always has at most limit rows
- * with bounded strings and no patches. A head probe only sizes the suffix:
- * the suffix itself must prove complete coverage of the requested interval.
+ * Page backwards by physical stream index with bounded strings and no patches.
+ * The bound reader returns the requested window and anchor from one snapshot.
+ * Legacy command hosts expose only a suffix, which the head probe sizes for
+ * older pages. Both paths verify the anchor and prove complete page coverage.
  */
-export async function readItemHistoryPage(run, itemId, projectId, query) {
+export async function readItemHistoryPage(source, itemId, projectId, query) {
     const limit = itemHistoryLimit(query.limit);
-    const scope = digest([projectId, itemId]);
+    const scope = digest(typeof source === 'function' ? [projectId, itemId] : [projectId, itemId, source.historyScope]);
     const cursor = decodeCursor(query.cursor, scope);
-    let readLimit = limit;
-    if (cursor) {
-        const head = (await readRows(run, itemId, 1)).at(-1);
-        if (!head || head.index < cursor.before)
-            return staleCursor();
-        readLimit = head.index - cursor.before + 1 + limit;
+    let rows;
+    if (typeof source === 'function') {
+        // Older command hosts expose only a suffix, so size it from their head probe.
+        let readLimit = limit;
+        if (cursor) {
+            const head = (await readRows(source, itemId, 1)).at(-1);
+            if (!head || head.index < cursor.before)
+                return staleCursor();
+            readLimit = head.index - cursor.before + 1 + limit;
+        }
+        rows = await readRows(source, itemId, readLimit);
     }
-    let rows = await readRows(run, itemId, readLimit);
+    else {
+        const snapshot = await source.timelineWindow(itemId, limit, cursor?.before);
+        if (cursor && snapshot.total < cursor.before)
+            return staleCursor();
+        rows = normalizeItemHistory({ history: snapshot.entries.map(({ index, entry }) => ({ ...entry, index })) });
+    }
     if (cursor) {
         const boundary = rows.find(row => row.index === cursor.before);
         if (!boundary || digest(boundary) !== cursor.anchor)

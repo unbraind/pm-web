@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { deferred } from './deferred.ts';
 import type { TestContext } from 'node:test';
 
@@ -61,4 +63,22 @@ export class FixtureResources {
 export async function failedFixtureSetup(root: string, error: unknown): Promise<never> {
   await rm(root, { recursive: true, force: true });
   throw error;
+}
+
+/**
+ * Remove a fixture root, retrying while in-flight advisory work still holds transient
+ * SDK workspace locks inside it. Detached receipt reads outlive the HTTP response by
+ * design; they release their lock file within milliseconds, so a bounded retry keeps
+ * teardown deterministic while genuine removal failures still surface.
+ */
+export async function removeFixtureRoot(root: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rm(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOTEMPTY' || attempt === 20) throw error;
+      await delay(100);
+    }
+  }
 }

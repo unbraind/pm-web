@@ -22,10 +22,9 @@ import { boardColumns, filterItemsByQuery } from "../board.ts";
 import { buildIcsCalendar, type CalendarItem } from "../ical.ts";
 import { verifyProjectAccess } from "./projects.ts";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity, type SSEEvent } from "../services/sse.ts";
-import { singleFlightMutationPage } from "../services/history-read-gate.ts";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, type ProjectItemReader } from '../services/authorized-project-reads.ts';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedMutationReceipts, readAuthorizedProject, readAuthorizedTimeline, type ProjectItemReader } from '../services/authorized-project-reads.ts';
 import type { ProjectAccess } from '../services/project-access.ts';
-import { ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
+import { historyReadRefusal, ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
@@ -160,6 +159,7 @@ type PmItem = {
 };
 
 type ProjectRef = {
+  id: string;
   slug: string;
   prefix: string;
   ownerUserId: string;
@@ -477,6 +477,15 @@ export function projectReadFailure(error: unknown): { status: number; body: { er
   return undefined;
 }
 
+/** Log an unavailable SDK read with a request identifier and a public-safe reason. */
+function logProjectReadUnavailable(res: Response, error: unknown): void {
+  const requestId = res.getHeader('X-Request-Id');
+  logEvent('project_read_unavailable', {
+    request_id: typeof requestId === 'string' ? requestId : null,
+    reason: error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed',
+  }, 'error');
+}
+
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
@@ -486,11 +495,7 @@ async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader
     const mapped = projectReadFailure(error);
     if (mapped) res.status(mapped.status).json(mapped.body);
     else {
-      const requestId = res.getHeader('X-Request-Id');
-      logEvent('project_read_unavailable', {
-        request_id: typeof requestId === 'string' ? requestId : null,
-        reason: error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed',
-      }, 'error');
+      logProjectReadUnavailable(res, error);
       res.status(503).json({ error: 'Project items are temporarily unavailable', code: 'project_read_unavailable' });
     }
     return undefined;
@@ -592,54 +597,91 @@ async function runMutation(
   return { ...result, mutationSince, mutationEpisodeId };
 }
 
-/**
- * Broadcast an item lifecycle event to the project's SSE clients and queue a
- * graph sync for the same project.
- *
- * @param req - Authenticated request carrying the project and user ids.
- * @param project - Verified project that owns the workspace.
- * @param type - Event name to broadcast and graph-sync reason.
- * @param result - Successful command with its exact invocation identity and read boundary.
- * @param itemId - Item the event is about; defaults to the route's `itemId`.
- */
-async function emitItemEvent(
+/** Per-project ceiling for detached receipt reads; over-cap scans defer to the durable follower. */
+const MAX_PENDING_RECEIPT_READS = 8;
+const pendingReceiptReads = new Map<string, number>();
+
+/** Reserve one per-project receipt-read slot; false means the durable follower recovers this scan. */
+function reserveReceiptRead(projectId: string): boolean {
+  const pending = pendingReceiptReads.get(projectId) ?? 0;
+  if (pending >= MAX_PENDING_RECEIPT_READS) return false;
+  pendingReceiptReads.set(projectId, pending + 1);
+  return true;
+}
+
+/** Release one reserved receipt-read slot after its detached scan settles. */
+function releaseReceiptRead(projectId: string): void {
+  const pending = pendingReceiptReads.get(projectId);
+  if (pending === undefined) return;
+  if (pending > 1) pendingReceiptReads.set(projectId, pending - 1);
+  else pendingReceiptReads.delete(projectId);
+}
+
+/** Wake durable delivery immediately and keep advisory I/O off the committed response path. */
+function scheduleItemEvent(
   req: AuthRequest,
   project: ProjectRef,
   type: string,
-  result: PmRunResult,
+  { mutationSince, mutationEpisodeId }: PmRunResult,
   itemId = routeParam(req, "itemId"),
-): Promise<void> {
-  let author = "Project member";
-  try {
-    const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [req.user!.userId]);
-    author = user.rows[0]?.display_name?.trim() || author;
-  } catch {
-    // Attribution is advisory; a committed edit must still be acknowledged.
-  }
+): void {
   const projectId = routeParam(req, "projectId");
+  void emitItemEvent(projectId, req.user!.userId, project, type, { mutationSince, mutationEpisodeId }, itemId)
+    .catch((error: unknown) => logError("mutation_delivery_read_error", error));
+}
+
+/**
+ * Publish only the committed invocation's receipts under the initiating actor's current grant.
+ * A project with the cap of receipt reads already pending drops this scan instead of queueing
+ * unbounded work: the durable follower, woken below, recovers the same committed events.
+ */
+async function emitItemEvent(
+  projectId: string,
+  principal: string,
+  project: ProjectRef,
+  type: string,
+  result: Pick<PmRunResult, 'mutationSince' | 'mutationEpisodeId'>,
+  itemId: string,
+): Promise<void> {
   signalMutationRead(projectId);
-  try {
-    const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), ".agents", "pm");
-    let since = result.mutationSince;
-    for (;;) {
-      const page = await singleFlightMutationPage({ pmRoot, item: itemId, since, limit: 1000, full: true });
-      for (const event of page.events) {
-        if (!result.mutationEpisodeId || event.entry?.agent_episode?.id !== result.mutationEpisodeId) continue;
-        broadcastProjectEvent(projectId, {
-          id: mutationEventIdentity(event), type,
-          data: { itemId, userId: req.user!.userId, author, surface: "pm-web" },
-        });
-      }
-      if (!page.has_more) break;
-      if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
-      since = page.next_cursor;
-    }
-  } catch (error) {
-    // The durable follower retries committed facts; a read failure must neither
-    // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
-    logError("mutation_delivery_read_error", error);
+  scheduleGraphSync(projectId, project, type);
+  if (!reserveReceiptRead(projectId)) {
+    logEvent("mutation_delivery_read_capped");
+    return;
   }
-  scheduleGraphSync(routeParam(req, "projectId"), project, type);
+  try {
+    let author = "Project member";
+    try {
+      const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [principal]);
+      author = user.rows[0]?.display_name?.trim() || author;
+    } catch {
+      // Attribution is advisory; a committed edit must still be acknowledged.
+    }
+    try {
+      const receipts = await readAuthorizedMutationReceipts(principal, project, async reader => {
+        const ids: string[] = [];
+        let since = result.mutationSince;
+        for (;;) {
+          const page = await reader.mutationPage(itemId, since);
+          for (const event of page.events) {
+            if (result.mutationEpisodeId && event.entry?.agent_episode?.id === result.mutationEpisodeId) ids.push(mutationEventIdentity(event));
+          }
+          if (!page.has_more) return ids;
+          if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
+          since = page.next_cursor;
+        }
+      });
+      for (const id of receipts) broadcastProjectEvent(projectId, {
+        id, type, data: { itemId, userId: principal, author, surface: "pm-web" },
+      });
+    } catch (error) {
+      // The durable follower retries committed facts; a read failure must neither
+      // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
+      logError("mutation_delivery_read_error", error);
+    }
+  } finally {
+    releaseReceiptRead(projectId);
+  }
 }
 
 /**
@@ -722,7 +764,7 @@ async function runTextBodyMutation(
   const { text } = req.body as { text?: string };
   if (!text?.trim()) { res.status(400).json({ error: errorMsg }); return undefined; }
   const result = await runMutation(res, project, [cmd, routeParam(req, "itemId"), text.trim()], failedMsg);
-  if (result) await emitItemEvent(req, project, "item-updated", result);
+  if (result) scheduleItemEvent(req, project, "item-updated", result);
   return result;
 }
 
@@ -1063,7 +1105,7 @@ router.patch("/update/:itemId", async (req: AuthRequest, res) => {
   const result = await runMutation(res, project, args, "Failed to update item");
   if (!result) return;
   // Broadcast SSE update event
-  await emitItemEvent(req, project, "item-updated", result);
+  scheduleItemEvent(req, project, "item-updated", result);
   res.json(result.parsed || {});
 });
 
@@ -1074,7 +1116,7 @@ router.post("/close/:itemId", async (req: AuthRequest, res) => {
 
   const result = await runReasonBodyMutation(req, res, project, "close", "Close reason is required", "Failed to close item");
   if (!result) return;
-  await emitItemEvent(req, project, "item-closed", result);
+  scheduleItemEvent(req, project, "item-closed", result);
   res.json(result.parsed || {});
 });
 
@@ -1085,7 +1127,7 @@ router.delete("/delete/:itemId", async (req: AuthRequest, res) => {
 
   const result = await runMutation(res, project, ["delete", routeParam(req, "itemId"), "--yes"], "Failed to delete item", false);
   if (!result) return;
-  await emitItemEvent(req, project, "item-deleted", result);
+  scheduleItemEvent(req, project, "item-deleted", result);
   res.json({ ok: true });
 });
 
@@ -1294,17 +1336,23 @@ router.post("/append/:itemId", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/history/:itemId
 router.get("/history/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
+  const projectId = routeParam(req, 'projectId');
+  const itemId = routeParam(req, 'itemId');
+  res.setHeader('Cache-Control', 'no-store, private');
   try {
-    res.json(await readItemHistoryPage(args => projectPm(project, args, true), routeParam(req, 'itemId'), routeParam(req, 'projectId'), req.query));
+    res.json(await readAuthorizedTimeline(req.user!.userId, projectId, itemId, reader =>
+      readItemHistoryPage(reader, itemId, projectId, req.query)));
   } catch (error) {
-    if (error instanceof ItemHistoryError) {
-      res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
+    const mapped = projectReadFailure(error);
+    if (error instanceof ProjectReadError && mapped) {
+      res.status(mapped.status).json(mapped.body);
       return;
     }
-    res.status(503).json({ error: 'Item history is temporarily unavailable.', code: 'history_unavailable', remedy: 'Retry after checking tracker availability and history integrity.' });
+    const sdkStatus = mapped?.status;
+    const refusal = error instanceof ItemHistoryError ? error :
+      historyReadRefusal(sdkStatus === 400 || sdkStatus === 404 ? sdkStatus : 503);
+    if (refusal.status === 503) logProjectReadUnavailable(res, error);
+    res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
   }
 });
 

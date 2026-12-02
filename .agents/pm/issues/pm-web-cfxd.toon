@@ -1,0 +1,15 @@
+id: pm-web-cfxd
+title: Restore the production audit after the transitive tar advisories
+description: "The Node 26 release gate for PR #383 failed at npm run audit:prod. Coverage and capacity checks reached completion. The manifest and lockfile are identical to main and outside the review-round file scope."
+type: Issue
+status: open
+priority: 1
+tags[3]: ci,dependencies,security
+created_at: "2026-12-02T20:58:46.245Z"
+updated_at: "2026-12-02T20:59:30.078Z"
+author: codex-sol
+files[3]{path,scope}:
+  .github/workflows/ci.yml,project
+  package-lock.json,project
+  package.json,project
+body: "Evidence: GitHub Actions run 46806974600, job 143207325109, head b20c72d762cc0638be64954fd20bbcb2cb2ef0f5. The production copy in package-lock.json is @unbrained/pm-cli 2026.11.19 -> tar 7.5.22, with pm-graph and pm-evidence using the CLI peer. Lockfile SHA-256: 7287116b38bdcc1b0eefba8845ed2e0b91712c470a3bc39c2e958f1915ab1a19. A local production audit also failed, with GHSA-9hmx-4f52-v64x and GHSA-xm6h-2993-3ch9 among the advisories. Registry metadata shows @unbrained/pm-cli 2026.12.2 ships tar 8.0.4. Verify the supported pin, all resolved archive dependencies, the unchanged production audit and the normal package CI on the follow-up head."

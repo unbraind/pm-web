@@ -338,23 +338,19 @@ and its cursor to the latest page.
 `next_cursor` back as `cursor` to read an older page; stop when `has_more` is
 false. Each response has at most `limit` patch-free rows, with timestamp strings
 bounded to 64 characters, operation/author strings to 128 characters each and
-messages to 512 characters. The route requests `history --full --diff --limit N`
-explicitly through the existing authorized project runner, then converts it to
-the browser row shape without patches or diff values. The same-snapshot diff
-supplies physical indices on older hosts while full entries preserve messages. Upstream
-`order` is honored; older hosts without it are treated as oldest first. No
-projection or display order depends on pm defaults.
+messages to 512 characters. Each HTTP page reads one authoritative SDK history
+stream under the current project grant. The panel assigns physical indices in
+stream order and releases only patch-free summaries. A missing stream for an
+existing item returns 404 under `history.missing_stream: strict_error` and 503
+under `auto_create`. The read leaves the tracker untouched.
 
-Supported pm versions do not expose a backwards cursor on the item-history
-query. Older API pages therefore re-read the necessary latest suffix with pm's
-limit before returning only the selected bounded page. Appends preserve the
-cursor boundary. Every older page proves the complete physical interval from
-the same suffix response, rather than trusting a separate head probe.
-Compaction, a changed boundary, or concurrent appends that push required rows
-out of that suffix return 409 and ask the caller to restart. An incomplete
-read never reports the end of history. This bounds the HTTP payload; it does
-not promise constant tracker read cost for deep pages. Existing project membership checks apply to
-every page, and these reads work in a plain tracker without git.
+Older pages use the same snapshot for the boundary and the returned interval.
+Appends preserve a valid boundary. A changed or removed boundary returns 409.
+A different principal, effective permission or directory binding requires a
+fresh page. Cursors issued before storage binding was added also require a fresh
+page. The directory reader validates one fixed stream extent up to 16 MiB,
+retaining only the requested rows and cursor anchor. A stream beyond that budget
+returns `history_unavailable`. The reader works in a plain tracker without Git.
 
 History refusals include `error`, `code` and `remedy`: invalid limits/cursors
 return 400, missing history returns 404, a stale cursor returns 409, unsupported

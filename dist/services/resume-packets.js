@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { listMutationEvents, readHistoryEntries, getHistoryPath } from '@unbrained/pm-cli/sdk';
+import { bindDirectoryHistory, HISTORY_READ_BYTES, HistoryReadLimitError, RESUME_EVENT_LIMIT } from './project-history.js';
 import { AgentContextError } from '../agent-context.js';
 const fallbackKey = randomBytes(32);
 /** Use the deployment's shared session secret so cursors survive replicas and restarts; rotation requires reorientation. */
@@ -7,7 +7,7 @@ function key() { return process.env.JWT_SECRET ? createHash('sha256').update(`pm
 /** Hash exact SDK values without implementing native-field normalization. */
 function digest(value) { return createHash('sha256').update(JSON.stringify(value)).digest('hex'); }
 /** Reorientation is mandatory whenever a cursor cannot prove the previously admitted prefix. */
-function reorient() { throw new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409); }
+export function reorient() { throw new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409); }
 /** Encrypt only frontier metadata, never a pending change or context snapshot. */
 function seal(state) {
     const nonce = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key(), nonce);
@@ -32,37 +32,22 @@ function open(token) {
         return reorient();
     }
 }
-/** Read every selected stream through SDK query cursors; bound work and refuse rather than certify an incomplete scan. */
-async function streams(pmRoot, items, step, authorize) {
-    const result = new Map(items.map(item => [item, []]));
-    let since;
-    let count = 0;
-    do {
-        await step('before-sdk-page');
-        await authorize();
-        const page = await listMutationEvents({ pmRoot, item: items, full: true, cursorMode: 'batch', limit: 1000, since });
-        await step('after-sdk-page');
-        count += page.count;
-        if (count > 10000)
-            throw new AgentContextError('unavailable', 'Selected history exceeds the 10000-event scan bound. Narrow the publisher-selected items or ask an operator to review retention before reorienting.', 503);
-        for (const event of page.events)
-            result.get(event.item_id)?.push(event);
-        if (!page.has_more)
-            break;
-        if (!page.next_cursor || page.next_cursor === since)
-            return reorient();
-        since = page.next_cursor;
-    } while (true);
-    for (const item of result.keys()) {
+// The SDK's per-item history is authoritative, including backdated and deleted-item entries.
+/** Read each selected physical stream once and refuse an incomplete or oversized baseline. */
+async function streams(read, items, step, authorize) {
+    const result = new Map();
+    let events = RESUME_EVENT_LIMIT;
+    let bytes = HISTORY_READ_BYTES;
+    for (const item of items) {
         await step('before-authoritative-read');
         await authorize();
-        const authoritative = await readHistoryEntries(getHistoryPath(pmRoot, item), item);
+        const { entries, bytes: consumed } = await read(item, { events, bytes });
         await step('after-authoritative-read');
-        // The SDK index is disposable. Verify exact authoritative entries before certifying its prefix.
-        // A racing append is included by physical version even if its timestamp is behind the SDK cursor.
-        result.set(item, authoritative.map((entry, i) => ({ item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op, patch_count: entry.patch.length, entry })));
-        if ([...result.values()].reduce((sum, entries) => sum + entries.length, 0) > 10000)
-            throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to keep retained history within 10000 events, then retry.', 503);
+        events -= entries.length;
+        bytes -= consumed;
+        if (events < 0 || bytes < 0)
+            throw new HistoryReadLimitError();
+        result.set(item, entries.map((entry, i) => ({ item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op, patch_count: entry.patch.length, entry })));
     }
     return result;
 }
@@ -87,7 +72,7 @@ function measure(packet) {
  * Only returned rows advance the encrypted frontier. Replaying an old cursor returns stable event keys,
  * while advancing the accepted cursor delivers each immutable event once, including backdated appends.
  */
-export async function buildResumePacket(pmRoot, binding, options, authorize, step = async () => { }) {
+export async function buildResumePacket(reader, binding, options, authorize, step = async () => { }) {
     await step('before-authorization');
     const scope = await authorize();
     await step('after-authorization');
@@ -99,11 +84,17 @@ export async function buildResumePacket(pmRoot, binding, options, authorize, ste
     const budget = options.budget ?? 12288;
     if (!Number.isSafeInteger(budget) || budget < 2048 || budget > 16384)
         throw new AgentContextError('invalid_input', 'Supply a UTF-8 JSON budget from 2048 to 16384 bytes.', 400);
-    const identity = digest([binding, items, scope.question]);
+    const history = typeof reader === 'string' ? await bindDirectoryHistory(reader) : reader;
+    const identity = digest([binding, items, scope.question, history.historyScope]);
     const previous = options.cursor === undefined ? undefined : open(options.cursor);
     if (previous && (previous.binding !== identity || previous.streams.length !== items.length || previous.streams.some((row, i) => row.item !== items[i])))
         return reorient();
-    const source = await streams(pmRoot, items, step, authorize);
+    const source = await streams((item, remaining) => history.readEntries(item, remaining), items, step, authorize).catch((error) => {
+        if (error instanceof HistoryReadLimitError) {
+            throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to keep retained history within 10000 events and 16 MiB, then retry.', 503);
+        }
+        throw error;
+    });
     const frontier = items.map((item, i) => {
         const rows = source.get(item);
         if (!rows.length && !previous)
@@ -140,10 +131,12 @@ export async function buildResumePacket(pmRoot, binding, options, authorize, ste
     if (packet.budget.bytes > budget || (pending.length > 0 && packet.changes.length === 0))
         throw new AgentContextError('budget_too_small', 'Increase the packet budget to fit the cursor, receipts and at least one whole change; no cursor advanced.', 409);
     await step('before-final-authorization');
+    await history.assertCurrent?.();
     const current = await authorize();
     if (current.revision !== scope.revision || current.id !== scope.id)
         return reorient();
-    // Authorization above is the read's linearization point; no asynchronous work follows it.
+    // String-root callers also fence replacements made during consent without another await.
+    history.assertIdentity?.();
     return packet;
 }
 //# sourceMappingURL=resume-packets.js.map
