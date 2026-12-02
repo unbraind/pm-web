@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump eslint
+
 ## 2026.11.29 - 2026-11-30
 
 ### Fixed
