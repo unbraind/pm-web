@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#323","github_author:unbraind"
 created_at: "2026-11-13T02:24:33Z"
-updated_at: "2026-11-30T09:51:03.791Z"
+updated_at: "2026-12-01T17:22:49.579Z"
 closed_at: "2026-11-29T15:20:57Z"
 completed_at: "2026-11-29T15:20:57Z"
 author: pm-github
+release: v2026.11.29
 comments[9]{created_at,author,text}:
   "2026-11-29T13:39:12.333Z",codex-agent,"Baseline 9a7df38: mid-acquisition close left disposal count zero. Separate nine-second watchdogs interrupted the one-slot spawn test and symlink-prefix leaf-eviction test after the latter DELETE had returned 200. Injecting an assertion before the command or historical storage switch left a same-tracker follower blocked in each real one-slot process. Audit also found the SDK/spawn interleave, deletion lock overlap and authorized-read switch probes use the same assumptions. Fix and test these paths in the public package harness."
   "2026-11-29T13:49:29.604Z",codex-agent,"Behavioral reverts in a disposable copy: restoring the old acquisition and close methods fails the mid-acquisition test (close returned before the pending acquisition). Restoring the original alias helper blocks same-tracker followers after all five command/history assertions (SDK and CLI in TOON and JSON, and historical read); the existing physical-alias control still releases. Restoring unconditional overlap fails both child and SDK tests with the independent command-slot checkpoint. Reverting only root canonicalization fails both eviction cases with Operation finished before physical eviction leaf lstat. Restoring the unconditional deletion overlap fails with Timed out waiting for independent deletion command slot. Fixed cases pass together with one slot and a symlinked temp root."
@@ -42,7 +43,7 @@ github_closed_at: "2026-11-29T15:20:57Z"
 github_created_at: "2026-11-13T02:24:33Z"
 github_link_only: false
 github_number: 323
-github_release: ""
+github_release: v2026.11.29
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-29T15:20:57Z"
