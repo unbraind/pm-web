@@ -23,7 +23,7 @@ import http from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { FixtureResources } from "./fixture-resources.ts";
+import { FixtureResources, removeFixtureRoot } from "./fixture-resources.ts";
 import assert from "node:assert/strict";
 import { after, type TestContext } from "node:test";
 import type { Express } from "express";
@@ -46,7 +46,7 @@ after(async () => {
 export class ProjectFixtureResources extends FixtureResources {
   /** Create a disposable directory, optionally selecting it as the project root until cleanup. */
   async directory(prefix: string, projectsRoot = false): Promise<string> {
-    const root = await this.acquire(() => mkdtemp(path.join(tmpdir(), prefix)), value => rm(value, { recursive: true, force: true }));
+    const root = await this.acquire(() => mkdtemp(path.join(tmpdir(), prefix)), value => removeFixtureRoot(value));
     if (projectsRoot) {
       const previous = process.env.PROJECTS_ROOT;
       process.env.PROJECTS_ROOT = root;
