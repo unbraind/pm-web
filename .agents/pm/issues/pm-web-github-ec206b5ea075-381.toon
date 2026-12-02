@@ -1,0 +1,21 @@
+id: pm-web-github-ec206b5ea075-381
+title: Resume live project subscriptions across native provider restarts and retention gaps
+description: "GH issue #381: https://github.com/unbraind/pm-web/issues/381 · author @unbraind · created 2026-12-01T04:28:06Z · updated 2026-12-01T04:28:06Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-web#381","github_author:unbraind"
+created_at: "2026-12-01T04:28:06Z"
+updated_at: "2026-12-01T17:22:49.238Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T04:28:06Z"
+github_link_only: false
+github_number: 381
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T04:28:06Z"
+github_url: "https://github.com/unbraind/pm-web/issues/381"
+body: "Parent roadmap #260. The current public SDK selects history and mutation sources by directory. Extend the authorized history reader and the active-project realtime watchers to the durable native subscription contract when unbraind/pm-cli#1587 and unbraind/pm-cli#1588 supply it.\n\n- Bind subscription and replay state to the provider’s stable project scope. Keep filesystem sweeps within the directory adapter.\n- Prove reconnect, interruption, retention, late commits and project rebinding using a real native provider without a local tracker. An expired or mismatched cursor needs an explicit resync receipt.\n- Verify access revocation at delivery, isolation between concurrent projects and restart across processes. Document each backend’s delivery guarantees and test packed npm and Bun consumers.\n\n[Existing package feature](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-native-events.toon)"

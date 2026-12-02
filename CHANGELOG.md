@@ -9,6 +9,10 @@
 - Test harness hangs instead of failing under a single command slot, symlinked tmpdir or mid-acquisition teardown ([pm-web-github-ec206b5ea075-323](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-323.toon))
 - Gated sync refuses duplicate GH278 provenance across two delivered PM records ([pm-web-kiqa](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-kiqa.toon))
 
+### Closed
+
+- Closed: Daily gated issue sync is failing ([pm-web-github-ec206b5ea075-369](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-369.toon))
+
 ### Dependencies
 
 - Bump @types/node from 26.6.6 to 26.6.11 in the dependencies group ([#377](https://github.com/unbraind/pm-web/pull/377))

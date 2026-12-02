@@ -1,0 +1,21 @@
+id: pm-web-github-ec206b5ea075-382
+title: "Apply authorized mutations, decisions and idempotent retries through native SDK providers"
+description: "GH issue #382: https://github.com/unbraind/pm-web/issues/382 · author @unbraind · created 2026-12-01T04:28:08Z · updated 2026-12-01T04:28:08Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-web#382","github_author:unbraind"
+created_at: "2026-12-01T04:28:08Z"
+updated_at: "2026-12-01T17:22:49.157Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-01T04:28:08Z"
+github_link_only: false
+github_number: 382
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-01T04:28:08Z"
+github_url: "https://github.com/unbraind/pm-web/issues/382"
+body: "Parent roadmap #260. Route authorized item and settings writes, decisions and durable idempotency through the native SDK capabilities as they become available. Upstream authoritative ports and conformance are tracked by unbraind/pm-cli#1587 and unbraind/pm-cli#1588.\n\n- Preserve author, edit grant, conditional update, history and idempotency semantics through the package’s normal HTTP, SDK and command entry points.\n- Exercise two writers, conflicting edits, lost acknowledgements, retry, restart and access revocation against the directory and native database providers.\n- Verify independent tenants with overlapping item IDs and packed npm and Bun consumers. Keep web account/share storage independent from item storage.\n\n[Existing package feature](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-native-mutations.toon)"
