@@ -596,6 +596,26 @@ async function runMutation(
   return { ...result, mutationSince, mutationEpisodeId };
 }
 
+/** Per-project ceiling for detached receipt reads; over-cap scans defer to the durable follower. */
+const MAX_PENDING_RECEIPT_READS = 8;
+const pendingReceiptReads = new Map<string, number>();
+
+/** Reserve one per-project receipt-read slot; false means the durable follower recovers this scan. */
+function reserveReceiptRead(projectId: string): boolean {
+  const pending = pendingReceiptReads.get(projectId) ?? 0;
+  if (pending >= MAX_PENDING_RECEIPT_READS) return false;
+  pendingReceiptReads.set(projectId, pending + 1);
+  return true;
+}
+
+/** Release one reserved receipt-read slot after its detached scan settles. */
+function releaseReceiptRead(projectId: string): void {
+  const pending = pendingReceiptReads.get(projectId);
+  if (pending === undefined) return;
+  if (pending > 1) pendingReceiptReads.set(projectId, pending - 1);
+  else pendingReceiptReads.delete(projectId);
+}
+
 /** Wake durable delivery immediately and keep advisory I/O off the committed response path. */
 function scheduleItemEvent(
   req: AuthRequest,
@@ -609,7 +629,11 @@ function scheduleItemEvent(
     .catch((error: unknown) => logError("mutation_delivery_read_error", error));
 }
 
-/** Publish only the committed invocation's receipts under the initiating actor's current grant. */
+/**
+ * Publish only the committed invocation's receipts under the initiating actor's current grant.
+ * A project with the cap of receipt reads already pending drops this scan instead of queueing
+ * unbounded work: the durable follower, woken below, recovers the same committed events.
+ */
 async function emitItemEvent(
   projectId: string,
   principal: string,
@@ -620,34 +644,42 @@ async function emitItemEvent(
 ): Promise<void> {
   signalMutationRead(projectId);
   scheduleGraphSync(projectId, project, type);
-  let author = "Project member";
-  try {
-    const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [principal]);
-    author = user.rows[0]?.display_name?.trim() || author;
-  } catch {
-    // Attribution is advisory; a committed edit must still be acknowledged.
+  if (!reserveReceiptRead(projectId)) {
+    logEvent("mutation_delivery_read_capped");
+    return;
   }
   try {
-    const receipts = await readAuthorizedHistory(principal, projectId, async reader => {
-      const ids: string[] = [];
-      let since = result.mutationSince;
-      for (;;) {
-        const page = await reader.mutationPage(itemId, since);
-        for (const event of page.events) {
-          if (result.mutationEpisodeId && event.entry?.agent_episode?.id === result.mutationEpisodeId) ids.push(mutationEventIdentity(event));
+    let author = "Project member";
+    try {
+      const user = await pool.query<{ display_name: string | null }>("SELECT display_name FROM pm_users WHERE id = $1", [principal]);
+      author = user.rows[0]?.display_name?.trim() || author;
+    } catch {
+      // Attribution is advisory; a committed edit must still be acknowledged.
+    }
+    try {
+      const receipts = await readAuthorizedHistory(principal, projectId, async reader => {
+        const ids: string[] = [];
+        let since = result.mutationSince;
+        for (;;) {
+          const page = await reader.mutationPage(itemId, since);
+          for (const event of page.events) {
+            if (result.mutationEpisodeId && event.entry?.agent_episode?.id === result.mutationEpisodeId) ids.push(mutationEventIdentity(event));
+          }
+          if (!page.has_more) return ids;
+          if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
+          since = page.next_cursor;
         }
-        if (!page.has_more) return ids;
-        if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
-        since = page.next_cursor;
-      }
-    });
-    for (const id of receipts) broadcastProjectEvent(projectId, {
-      id, type, data: { itemId, userId: principal, author, surface: "pm-web" },
-    });
-  } catch (error) {
-    // The durable follower retries committed facts; a read failure must neither
-    // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
-    logError("mutation_delivery_read_error", error);
+      });
+      for (const id of receipts) broadcastProjectEvent(projectId, {
+        id, type, data: { itemId, userId: principal, author, surface: "pm-web" },
+      });
+    } catch (error) {
+      // The durable follower retries committed facts; a read failure must neither
+      // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
+      logError("mutation_delivery_read_error", error);
+    }
+  } finally {
+    releaseReceiptRead(projectId);
   }
 }
 

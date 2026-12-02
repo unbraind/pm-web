@@ -21,6 +21,7 @@ import { waitForProbe } from './helpers/probe.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
+import { configureProjectEventPublisher } from '../src/services/sse.ts';
 import type * as CapacityTraceModule from '../scripts/capacity-trace.ts';
 import { startEphemeralServer } from './helpers/ephemeral-server.ts';
 import type * as BuiltApp from '../dist/app.js';
@@ -604,14 +605,16 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
       }
       const match = surface === 'resume' ? 'LEFT JOIN pm_agent_context' : 'WITH principals AS';
       let grants = 0;
+      let finalGrant = 0;
       let replaced = false;
       const proxy = child.mock.method(pool, 'query', new Proxy(pool.query, {
         async apply(target, receiver, args) {
           const selected = typeof args[0] === 'string' && args[0].includes(match)
             && args[1]?.[0] === project.id && args[1]?.[1]?.[0] === viewer.id;
-          const lastGrant = selected && ++grants === 5;
           const result = await Reflect.apply(target, receiver, args);
-          if (lastGrant) {
+          if (!selected) return result;
+          grants += 1;
+          if (finalGrant && grants === finalGrant) {
             if (surface === 'resume') {
               await rename(logical, original);
               await cp(original, logical, { recursive: true });
@@ -628,7 +631,16 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
         const endpoint = packet ? `agent-context/${packet.id}/resume?revision=${packet.revision}`
           : `${surface === 'timeline' ? 'history' : 'get'}/${item.id}`;
         const url = `/api/projects/${project.id}/pm/${endpoint}`;
+        // Derive the final grant's position instead of hard-coding the route's grant-query
+        // count: a calibration request counts the matching queries against the aliased
+        // storage, and the real request swaps storage at exactly that count.
+        const calibration = await authedFetch(server, viewer, url);
+        assert.equal(calibration.status, 200, 'the aliased storage still serves the calibrated read');
+        finalGrant = grants;
+        assert.ok(finalGrant > 0, 'the route performed at least one matching grant query');
+        grants = 0;
         const response = await authedFetch(server, viewer, url);
+        assert.equal(grants, finalGrant, 'the real request repeats the calibrated grant count');
         assert.equal(replaced, true, 'replace storage after PostgreSQL has returned its final grant');
         assert.equal(response.status, 409);
         const body = await response.json() as { code?: string; cursor?: string; item?: unknown; history?: unknown };
@@ -638,6 +650,65 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
       } finally { proxy.mock.restore(); }
     });
   }
+});
+
+/** The admission fence stays synchronous but spends only one resolution, one stat and one settings probe. */
+test('final admission fences storage with one chain resolution, one tracker stat and one settings probe', async t => {
+  const { viewer, project, item } = await fixture(t);
+  const counted = { realpath: 0, lstat: 0, exists: 0 };
+  const probes = [['realpathSync', 'realpath'], ['lstatSync', 'lstat'], ['existsSync', 'exists']] as const;
+  let mocks: { mock: { restore: () => void } }[] = [];
+  try {
+    await readAuthorizedProject(viewer.id, project.id, async reader => {
+      assert.equal((await reader.get(item.id)).item.id, item.id);
+      // Only the synchronous admission fence runs between this point and the result's release.
+      mocks = probes.map(([name, key]) => t.mock.method(fs, name, new Proxy(fs[name], {
+        apply(target, thisArg, args) { counted[key] += 1; return Reflect.apply(target, thisArg, args); },
+      })));
+      syncBuiltinESMExports();
+    });
+  } finally {
+    for (const probe of mocks) probe.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(counted, { realpath: 1, lstat: 1, exists: 1 });
+});
+
+/** Pipelined mutations cap detached receipt reads per project; dropped scans defer to the durable follower. */
+test('pipelined mutations cap detached receipt reads per project', { timeout: 60_000 }, async t => {
+  const { project, item, owner, server } = await fixture(t);
+  setLogLevel(t, 'info');
+  const logs = captureLogs(t);
+  const announced: string[] = [];
+  const settled = deferred<void>();
+  const query = pool.query.bind(pool);
+  let held = 0;
+  const release = deferred<void>();
+  t.mock.method(pool, 'query', async (sql: string, values: unknown[]) => {
+    if (typeof sql === 'string' && sql.startsWith('SELECT display_name FROM pm_users')) {
+      held += 1;
+      await release.promise;
+    }
+    return query(sql, values);
+  });
+  configureProjectEventPublisher(async (projectId, event) => {
+    if (projectId === project.id && event.type === 'item-updated' && typeof event.id === 'string') {
+      announced.push(event.id);
+      if (announced.length === 8) settled.resolve();
+    }
+  });
+  t.after(() => configureProjectEventPublisher(null));
+  for (const [index, title] of Array.from({ length: 9 }, (_, position) => `Pipelined receipt cap ${position}`).entries()) {
+    const response = await authedFetch(server, owner, `/api/projects/${project.id}/pm/update/${item.id}`, {
+      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 200, `update ${index}`);
+  }
+  assert.equal(held, 8, 'the ninth pipelined mutation drops its detached receipt read');
+  assert.equal(logs.filter(line => line.includes('"event":"mutation_delivery_read_capped"')).length, 1, 'the dropped scan is observable');
+  release.resolve();
+  await waitForProbe('eight admitted receipt scans', settled.promise);
+  assert.equal(announced.length, 8, 'every reserved scan still receipts its committed episode');
 });
 
 test('post-commit announcements require the initiating grant after the SDK receipt lookup', async t => {

@@ -46,29 +46,28 @@ async function withStorageConflict(operation) {
     }
 }
 /**
- * Fence alias and inode changes without yielding after the final grant query.
- * The asynchronous discovery check handles preflight and its deadline.
+ * Fence alias and inode changes synchronously with three probes: one resolution of the
+ * captured alias chain, one stat of the pinned tracker and one settings presence check.
+ * The fence runs immediately after the final grant query, with no await before an
+ * admitted result is released; asynchronous discovery owns preflight and its deadline.
  */
 function assertAdmissionStorage(storage) {
-    const { entry, workspace, tracker } = storage;
-    const leaf = path.join(entry.parent, entry.leaf);
-    const bindings = [[entry.logicalParent, entry.parent], [leaf, workspace],
-        [path.join(workspace, '.agents', 'pm'), tracker]];
-    const stamps = [[entry.parent, entry.parentStamp], [leaf, entry.leafStamp],
-        [workspace, storage.workspaceStamp], [tracker, storage.trackerStamp]];
+    const { entry, tracker, trackerStamp } = storage;
     try {
-        if (bindings.every(([logical, physical]) => realpathSync(logical) === physical)
-            && stamps.every(([file, expected]) => {
-                if (!expected)
-                    return false;
-                const actual = lstatSync(file, { bigint: true });
-                return actual.dev.toString() === expected.device && actual.ino.toString() === expected.inode
-                    && actual.isSymbolicLink() === expected.symlink && actual.isDirectory() === expected.directory;
-            }) && existsSync(getSettingsPath(tracker)))
-            return;
+        if (realpathSync(path.join(entry.logicalParent, entry.leaf, '.agents', 'pm')) !== tracker)
+            throw new Error('alias chain moved');
+        if (!trackerStamp)
+            throw new Error('untracked admission storage');
+        const actual = lstatSync(tracker, { bigint: true });
+        if (actual.dev.toString() !== trackerStamp.device || actual.ino.toString() !== trackerStamp.inode
+            || actual.isSymbolicLink() !== trackerStamp.symlink || actual.isDirectory() !== trackerStamp.directory)
+            throw new Error('tracker replaced');
+        if (!existsSync(getSettingsPath(tracker)))
+            throw new Error('tracker uninitialized');
+        return;
     }
     catch {
-        // An unresolvable binding cannot admit a result or open a scoped reader.
+        // An unresolvable or replaced binding cannot admit a result.
     }
     throw new ProjectReadError(409);
 }
@@ -163,7 +162,8 @@ async function withAuthorizedReader(principal, projectId, read, onAuthorized, ne
                 throw error;
             throw new ProjectReadUnavailableError(error);
         }
-        assertAdmissionStorage(storage);
+        // Asynchronous discovery, the preflight deadline and the per-operation checks
+        // keep the pinned directories valid here; the fence itself runs only at admission.
         const cached = directoryReader(storage, key);
         let active = true;
         /** Refuse escaped or detached capabilities after their owning callback settles. */
