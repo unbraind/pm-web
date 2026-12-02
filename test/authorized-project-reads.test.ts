@@ -585,8 +585,8 @@ test('observational reads refuse extension-defined item folders without activati
 });
 
 
-test('final SQL admission refuses a tracker change for item, timeline and resume HTTP reads', async t => {
-  for (const surface of ['resume', 'timeline', 'item'] as const) {
+test('final SQL admission refuses a workspace or tracker change', async t => {
+  for (const surface of ['resume', 'timeline', 'item', 'workspace-inode', 'workspace-alias'] as const) {
     await t.test(surface, async child => {
       const { pmRoot, cwd, project, owner, viewer, item, server } = await fixture(child);
       const packet = surface === 'resume' ? await publishAgentContext(project.id, owner.id, {
@@ -595,13 +595,21 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
       }) : undefined;
       // Preserve the pinned physical target in the alias cases. A stat of that
       // target alone cannot tell that the project now resolves somewhere else.
-      const logical = surface === 'item' ? cwd : pmRoot;
+      const workspaceOnly = surface === 'workspace-inode' || surface === 'workspace-alias';
+      const replaceDirectory = surface === 'resume' || surface === 'workspace-inode';
+      const logical = surface === 'item' || workspaceOnly ? cwd : pmRoot;
       const original = logical + '-original';
       const other = logical + '-other';
-      if (surface !== 'resume') {
+      const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
+      if (workspaceOnly) {
+        const sharedTracker = path.join(path.dirname(cwd), 'shared-tracker');
+        await rename(pmRoot, sharedTracker);
+        await symlink(sharedTracker, pmRoot, linkKind);
+      }
+      if (!replaceDirectory) {
         await rename(logical, original);
-        await cp(original, other, { recursive: true });
-        await symlink(original, logical, process.platform === 'win32' ? 'junction' : 'dir');
+        await cp(original, other, { recursive: true, verbatimSymlinks: true });
+        await symlink(original, logical, linkKind);
       }
       const match = surface === 'resume' ? 'LEFT JOIN pm_agent_context' : 'WITH principals AS';
       let grants = 0;
@@ -615,12 +623,12 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
           if (!selected) return result;
           grants += 1;
           if (finalGrant && grants === finalGrant) {
-            if (surface === 'resume') {
+            if (replaceDirectory) {
               await rename(logical, original);
-              await cp(original, logical, { recursive: true });
+              await cp(original, logical, { recursive: true, verbatimSymlinks: true });
             } else {
               await rm(logical);
-              await symlink(other, logical, process.platform === 'win32' ? 'junction' : 'dir');
+              await symlink(other, logical, linkKind);
             }
             replaced = true;
           }
@@ -652,8 +660,8 @@ test('final SQL admission refuses a tracker change for item, timeline and resume
   }
 });
 
-/** The admission fence stays synchronous but spends only one resolution, one stat and one settings probe. */
-test('final admission fences storage with one chain resolution, one tracker stat and one settings probe', async t => {
+/** Count just the final synchronous workspace, tracker and settings probes. */
+test('final admission fences both directories with a bounded synchronous probe count', async t => {
   const { viewer, project, item } = await fixture(t);
   const counted = { realpath: 0, lstat: 0, exists: 0 };
   const probes = [['realpathSync', 'realpath'], ['lstatSync', 'lstat'], ['existsSync', 'exists']] as const;
@@ -671,7 +679,7 @@ test('final admission fences storage with one chain resolution, one tracker stat
     for (const probe of mocks) probe.mock.restore();
     syncBuiltinESMExports();
   }
-  assert.deepEqual(counted, { realpath: 1, lstat: 1, exists: 1 });
+  assert.deepEqual(counted, { realpath: 2, lstat: 2, exists: 1 });
 });
 
 /** Pipelined mutations cap detached receipt reads per project; dropped scans defer to the durable follower. */
@@ -711,7 +719,7 @@ test('pipelined mutations cap detached receipt reads per project', { timeout: 60
   assert.equal(announced.length, 8, 'every reserved scan still receipts its committed episode');
 });
 
-test('post-commit announcements require the initiating grant after the SDK receipt lookup', async t => {
+test('post-commit announcements require the initiating grant throughout receipt lookup', async t => {
   const { client, cwd, pmRoot, item, project, viewer } = await fixture(t);
   const requireFixture = createRequire(import.meta.url);
   // Admission's source-only copied fixtures never execute this compiled-server test.
@@ -764,36 +772,48 @@ test('post-commit announcements require the initiating grant after the SDK recei
   sse.broadcastProjectEvent(project.id, { type: 'item-updated', data: {} });
   assert.deepEqual(broadcasts, [undefined], 'an id-less publication must be visible to the test');
 
-  for (const [action, expected] of [['keep', 1], ['downgrade', 0], ['revoke', 0]] as const) {
+  for (const [action, expected] of [['keep', 1], ['downgrade', 0], ['revoke', 0], ['early downgrade', 0]] as const) {
     await seedUserShare(project.id, viewer.id, 'edit');
     broadcasts.length = 0;
     let receiptCheck: Promise<void> | undefined;
     const title = `Committed before ${action}`;
     const delivery = deferred<void>();
     Reflect.set(globalThis, finished, delivery.resolve);
-    const changeGrantAfterLookup = async () => {
+    const changeGrant = async () => {
       assert.equal((await client.get(item.id)).item.title, title, 'the edit has already committed');
-      if (action === 'downgrade') await seedUserShare(project.id, viewer.id, 'view');
+      if (action === 'downgrade' || action === 'early downgrade') await seedUserShare(project.id, viewer.id, 'view');
       if (action === 'revoke') {
         const revoked = await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [project.id, viewer.id]);
         assert.equal(revoked.rowCount, 1, 'revoke the grant held by the writer');
       }
     };
     Reflect.set(globalThis, trace, (_stage: string, id: string) => {
-      if (id !== item.id) return;
-      receiptCheck ??= changeGrantAfterLookup();
+      if (id !== item.id || action === 'early downgrade') return;
+      receiptCheck ??= changeGrant();
       return receiptCheck;
     });
-    const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/update/${item.id}`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
-    });
-    assert.equal(response.status, 200, action);
-    await waitForProbe('receipt admission finished', delivery.promise);
-    assert.ok(receiptCheck, `the route must look up a receipt: ${action}`);
-    await receiptCheck;
-    assert.equal((await client.get(item.id)).item.title, title, action);
-    assert.equal(broadcasts.length, expected, action);
-    for (const id of broadcasts) assert.ok(id, 'a successful control carries a durable SDK event identity');
+    const attribution = t.mock.method(builtPool, 'query', new Proxy(builtPool.query, {
+      async apply(target, receiver, args) {
+        if (action === 'early downgrade' && typeof args[0] === 'string'
+          && args[0].startsWith('SELECT display_name FROM pm_users') && args[1]?.[0] === viewer.id) {
+          receiptCheck = changeGrant();
+          await receiptCheck;
+        }
+        return Reflect.apply(target, receiver, args);
+      },
+    }));
+    try {
+      const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/update/${item.id}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
+      });
+      assert.equal(response.status, 200, action);
+      await waitForProbe('receipt admission finished', delivery.promise);
+      assert.ok(receiptCheck, `the route must reach the requested receipt stage: ${action}`);
+      await receiptCheck;
+      assert.equal((await client.get(item.id)).item.title, title, action);
+      assert.equal(broadcasts.length, expected, action);
+      for (const id of broadcasts) assert.ok(id, 'a successful control carries a durable SDK event identity');
+    } finally { attribution.mock.restore(); }
   }
 
   await seedUserShare(project.id, viewer.id, 'edit');

@@ -18,7 +18,7 @@ import { boardColumns, filterItemsByQuery } from "../board.js";
 import { buildIcsCalendar } from "../ical.js";
 import { verifyProjectAccess } from "./projects.js";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity } from "../services/sse.js";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedHistory, readAuthorizedProject, readAuthorizedTimeline } from '../services/authorized-project-reads.js';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedMutationReceipts, readAuthorizedProject, readAuthorizedTimeline } from '../services/authorized-project-reads.js';
 import { historyReadRefusal, ItemHistoryError, readItemHistoryPage } from '../services/item-history.js';
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
@@ -549,7 +549,7 @@ async function emitItemEvent(projectId, principal, project, type, result, itemId
             // Attribution is advisory; a committed edit must still be acknowledged.
         }
         try {
-            const receipts = await readAuthorizedHistory(principal, projectId, async (reader) => {
+            const receipts = await readAuthorizedMutationReceipts(principal, project, async (reader) => {
                 const ids = [];
                 let since = result.mutationSince;
                 for (;;) {

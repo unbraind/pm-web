@@ -22,7 +22,7 @@ import { boardColumns, filterItemsByQuery } from "../board.ts";
 import { buildIcsCalendar, type CalendarItem } from "../ical.ts";
 import { verifyProjectAccess } from "./projects.ts";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity, type SSEEvent } from "../services/sse.ts";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedHistory, readAuthorizedProject, readAuthorizedTimeline, type ProjectItemReader } from '../services/authorized-project-reads.ts';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedMutationReceipts, readAuthorizedProject, readAuthorizedTimeline, type ProjectItemReader } from '../services/authorized-project-reads.ts';
 import type { ProjectAccess } from '../services/project-access.ts';
 import { historyReadRefusal, ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
 import { projectEventViewers } from "../services/sse-access.ts";
@@ -159,6 +159,7 @@ type PmItem = {
 };
 
 type ProjectRef = {
+  id: string;
   slug: string;
   prefix: string;
   ownerUserId: string;
@@ -657,7 +658,7 @@ async function emitItemEvent(
       // Attribution is advisory; a committed edit must still be acknowledged.
     }
     try {
-      const receipts = await readAuthorizedHistory(principal, projectId, async reader => {
+      const receipts = await readAuthorizedMutationReceipts(principal, project, async reader => {
         const ids: string[] = [];
         let since = result.mutationSince;
         for (;;) {

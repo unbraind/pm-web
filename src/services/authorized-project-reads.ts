@@ -46,8 +46,11 @@ export class ProjectReadUnavailableError extends Error {
 const readers = new Map<string, ProjectItemReader>();
 const MAX_READERS = 256;
 
+type GrantBinding = Pick<ProjectAccess, 'id' | 'ownerUserId' | 'slug'> & { permission: string };
+type ReadAdmission = { packet?: { id: string; revision: string }; initiatingGrant?: GrantBinding };
+
 /** Compare canonical grant snapshots without performing filesystem work after the final SQL check. */
-function grantIdentity(access: ProjectAccess): string {
+function grantIdentity(access: GrantBinding): string {
   return JSON.stringify([access.id, access.ownerUserId, access.slug, access.permission]);
 }
 
@@ -61,21 +64,22 @@ async function withStorageConflict<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Fence alias and inode changes synchronously with three probes: one resolution of the
- * captured alias chain, one stat of the pinned tracker and one settings presence check.
- * The fence runs immediately after the final grant query, with no await before an
- * admitted result is released; asynchronous discovery owns preflight and its deadline.
+ * Check the workspace and tracker paths and inodes immediately after the final grant query.
+ * Asynchronous discovery handles preflight. This final check keeps admission in one turn.
  */
 function assertAdmissionStorage(storage: PinnedProjectStorage): void {
-  const { entry, tracker, trackerStamp } = storage;
+  const { entry, workspace, workspaceStamp, tracker, trackerStamp } = storage;
+  const logicalWorkspace = path.join(entry.logicalParent, entry.leaf);
+  const directories = [[workspace, workspaceStamp], [tracker, trackerStamp]] as const;
   try {
-    if (realpathSync(path.join(entry.logicalParent, entry.leaf, '.agents', 'pm')) !== tracker) throw new Error('alias chain moved');
-    if (!trackerStamp) throw new Error('untracked admission storage');
-    const actual = lstatSync(tracker, { bigint: true });
-    if (actual.dev.toString() !== trackerStamp.device || actual.ino.toString() !== trackerStamp.inode
-      || actual.isSymbolicLink() !== trackerStamp.symlink || actual.isDirectory() !== trackerStamp.directory) throw new Error('tracker replaced');
-    if (!existsSync(getSettingsPath(tracker))) throw new Error('tracker uninitialized');
-    return;
+    if (realpathSync(logicalWorkspace) === workspace
+      && realpathSync(path.join(logicalWorkspace, '.agents', 'pm')) === tracker
+      && directories.every(([directory, stamp]) => {
+        if (!stamp) return false;
+        const actual = lstatSync(directory, { bigint: true });
+        return actual.dev.toString() === stamp.device && actual.ino.toString() === stamp.inode
+          && actual.isSymbolicLink() === stamp.symlink && actual.isDirectory() === stamp.directory;
+      }) && existsSync(getSettingsPath(tracker))) return;
   } catch {
     // An unresolvable or replaced binding cannot admit a result.
   }
@@ -113,7 +117,14 @@ type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'rea
 export function readAuthorizedHistory<T>(principal: string, projectId: string, read: (reader: SelectedHistory) => Promise<T>, packet?: { id: string; revision: string }): Promise<T> {
   return withAuthorizedReader(principal, projectId, reader => read(Object.freeze({
     historyScope: reader.historyScope, entries: reader.entries, readEntries: reader.readEntries, mutationPage: reader.mutationPage,
-  })), () => {}, false, packet);
+  })), () => {}, false, { packet });
+}
+
+/** Read mutation receipts only under the effective edit grant that initiated the mutation. */
+export function readAuthorizedMutationReceipts<T>(principal: string, initiatingGrant: GrantBinding, read: (reader: Pick<ProjectItemReader, 'mutationPage'>) => Promise<T>): Promise<T> {
+  return withAuthorizedReader(principal, initiatingGrant.id, reader => read(Object.freeze({
+    mutationPage: reader.mutationPage,
+  })), () => {}, false, { initiatingGrant });
 }
 
 /** Require an item-folder inventory only when resolving an item timeline. */
@@ -138,12 +149,13 @@ export function readAuthorizedProject<T>(principal: string, projectId: string, r
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-async function withAuthorizedReader<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void, needsItemFolders: boolean, packet?: { id: string; revision: string }): Promise<T> {
+async function withAuthorizedReader<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void, needsItemFolders: boolean, { packet, initiatingGrant }: ReadAdmission = {}): Promise<T> {
   const currentGrant = () => packet ? readPacketProjectAccess(pool, principal, projectId, packet) : readProjectAccess(pool, principal, projectId);
   const access = await currentGrant();
   if (!access) throw new ProjectReadError(404);
-  const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
   const grant = grantIdentity(access);
+  if (initiatingGrant && (initiatingGrant.permission !== 'edit' || grantIdentity(initiatingGrant) !== grant)) throw new ProjectReadError(409);
+  const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
   const key = JSON.stringify([principal.toLowerCase(), grant, storage]);
   onAuthorized();
   /** A cached SDK object never substitutes for current account/share authorization or storage. */

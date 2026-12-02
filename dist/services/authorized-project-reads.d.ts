@@ -24,12 +24,17 @@ export declare class ProjectReadUnavailableError extends Error {
     /** Retain an allowlisted category without retaining provider messages, paths or recovery arguments. */
     constructor(error: unknown);
 }
+type GrantBinding = Pick<ProjectAccess, 'id' | 'ownerUserId' | 'slug'> & {
+    permission: string;
+};
 type SelectedHistory = Pick<ProjectItemReader, 'historyScope' | 'entries' | 'readEntries' | 'mutationPage'>;
 /** Read exact selected streams without enumerating schema folders or activating extension code. */
 export declare function readAuthorizedHistory<T>(principal: string, projectId: string, read: (reader: SelectedHistory) => Promise<T>, packet?: {
     id: string;
     revision: string;
 }): Promise<T>;
+/** Read mutation receipts only under the effective edit grant that initiated the mutation. */
+export declare function readAuthorizedMutationReceipts<T>(principal: string, initiatingGrant: GrantBinding, read: (reader: Pick<ProjectItemReader, 'mutationPage'>) => Promise<T>): Promise<T>;
 /** Require an item-folder inventory only when resolving an item timeline. */
 export declare function readAuthorizedTimeline<T>(principal: string, projectId: string, item: string, read: (reader: Pick<ProjectItemReader, 'historyScope' | 'timelineWindow'>) => Promise<T>): Promise<T>;
 /** Run item lookups only after proving the complete observational folder inventory. */
