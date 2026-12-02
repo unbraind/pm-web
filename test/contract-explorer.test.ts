@@ -104,8 +104,15 @@ test('native CLI supports JSON and TOON with no Git executable and exposes typed
   const cli = path.resolve('node_modules/@unbrained/pm-cli/dist/cli.js');
   const invoke = (args: string[]) => exec(process.execPath, [cli, '--pm-path', f.pmRoot, 'web', 'contracts', ...args], { cwd: f.cwd, env });
   const json = await invoke(['--limit', '2', '--json']); assert.equal(JSON.parse(json.stdout).operations.length, 2); assert.ok(Buffer.byteLength(json.stdout) < 2500);
+  const limited = JSON.parse((await invoke(['--limit', '2', '--output-limit', '1', '--output-row-contract', '--json'])).stdout);
+  assert.deepEqual(limited.operations, JSON.parse(json.stdout).operations.slice(0, 1));
+  assert.deepEqual(limited.row_contract.row_keys, ['operations']);
   const toon = await invoke(['--limit', '2']); assert.match(toon.stdout, /review_only/); assert.match(toon.stdout, /nextOffset: 2/);
   const preview = await invoke(['--action', 'delete', '--input', JSON.stringify({ id: f.item.id }), '--json']); assert.equal(JSON.parse(preview.stdout).executed, false);
+  const shapedPreview = JSON.parse((await invoke(['--action', 'delete', '--input', JSON.stringify({ id: f.item.id }), '--output-row-contract', '--json'])).stdout);
+  assert.equal(shapedPreview.executed, false);
+  assert.equal(shapedPreview.validated, false);
+  assert.deepEqual(shapedPreview.operations, []);
   await assert.rejects(invoke(['--action', 'not-an-operation', '--json']), error => { const result = error as { stdout: string; stderr: string; code: number }; assert.notEqual(result.code, 0); assert.match(result.stdout + result.stderr, /unsupported/); return true; });
   assert.equal((await f.client.get(f.item.id)).item.id, f.item.id);
 });

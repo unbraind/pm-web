@@ -20,6 +20,7 @@ export async function runInboxCommand(ctx: CommandHandlerContext, action: 'list'
 export function registerInboxCommands(api: ExtensionApi): void {
   for (const action of ['list', 'request', 'respond'] as const) {
     api.registerCommand({
+      ...(action === 'list' ? { read_output: { row_keys: ['requests'] } } : {}),
       name: action === 'list' ? 'web inbox' : `web inbox ${action}`,
       description: action === 'list' ? 'List pending human-agent decisions with bounded output.' : `${action === 'request' ? 'Request' : 'Respond to'} a decision through audited plan mutations.`,
       intent: 'Collaborate on explicit decisions without granting review or completion.',

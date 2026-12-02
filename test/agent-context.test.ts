@@ -127,7 +127,7 @@ test('real extension commands work in a non-git tracker with no git executable a
   for (const command of ['web agent-context', 'web agent-context get', 'web agent-context revoke']) {
     const result = await host.runCommand({ command, pmRoot, options: { ...options, id: packet.id, revision: packet.revision } }); assert.ok(result.result);
   }
-  await client(server.url('/'), f.owner).publish(f.project.id, f.input);
+  const active = await client(server.url('/'), f.owner).publish(f.project.id, f.input);
   const bin = path.join(cwd, 'bin'); await mkdir(bin); await symlink(process.execPath, path.join(bin, 'node'));
   // Exercise the native host renderer with the actual locally installed extension, not a CLI-shaped mock.
   const extensionDir = path.join(pmRoot, 'extensions', 'pm-web'); await mkdir(extensionDir, { recursive: true });
@@ -136,10 +136,19 @@ test('real extension commands work in a non-git tracker with no git executable a
   await pm.packageActivate('pm-web', { project: true });
   const env = { ...process.env, PM_PATH: pmRoot, PATH: bin, GIT_CEILING_DIRECTORIES: path.dirname(cwd) };
   await assert.rejects(exec('git', ['--version'], { env }));
+  const invoke = (args: string[]) => exec(process.execPath, [path.resolve('node_modules/@unbrained/pm-cli/dist/cli.js'), 'web', 'agent-context', ...args], { cwd, env });
+  const scope = ['--url', server.url('/'), '--project', f.project.id];
   for (const format of [['--json'], []]) {
-    const result = await exec(process.execPath, [path.resolve('node_modules/@unbrained/pm-cli/dist/cli.js'), 'web', 'agent-context', '--url', server.url('/'), '--project', f.project.id, ...format], { cwd, env });
+    const result = await invoke([...scope, ...format]);
     assert.match(result.stdout, /packets/); assert.ok(Buffer.byteLength(result.stdout) < 16384);
   }
+  const listed = JSON.parse((await invoke([...scope, '--output-limit', '1', '--output-row-contract', '--json'])).stdout);
+  assert.deepEqual(listed.packets.map((entry: { id: string }) => entry.id), [active.id]);
+  assert.deepEqual(listed.row_contract.row_keys, ['packets']);
+  const retrieved = JSON.parse((await invoke(['get', ...scope, '--id', active.id, '--revision', active.revision, '--output-budget', 'unbounded', '--output-row-contract', '--json'])).stdout);
+  assert.equal(retrieved.id, active.id);
+  assert.equal(retrieved.revision, active.revision);
+  assert.deepEqual(retrieved.row_contract.row_keys, []);
 });
 
 
