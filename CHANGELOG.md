@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump cross-spawn from 7.0.6 to 7.1.2
+
 ## 2026.11.29 - 2026-11-30
 
 ### Fixed
