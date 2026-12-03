@@ -1,0 +1,13 @@
+id: pm-web-w5ud
+title: Remediate development-only cross-spawn and minimatch advisories
+description: "A full npm audit reports critical cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m) and high minimatch 11.0.4 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75). Both affected nodes in package-lock.json are dev-only. Evaluate compatible fixed versions and rerun development and production audits. The remaining moderate glob finding belongs to pm-web-c8-glob-advisory."
+type: Issue
+status: open
+priority: 2
+tags[3]: dev-dependencies,follow-up,security
+created_at: "2026-12-02T22:42:38.994Z"
+updated_at: "2026-12-02T22:42:38.994Z"
+author: codex-agent
+files[1]{path,scope}:
+  package-lock.json,project
+body: ""

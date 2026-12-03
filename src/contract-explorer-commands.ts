@@ -10,7 +10,8 @@ export async function runContractExplorerCommand(ctx: CommandHandlerContext): Pr
       let input: unknown;
       try { input = JSON.parse(String(ctx.options.input)); } catch { throw new ContractExplorerError('invalid_input', 'Pass --input as a JSON object and select --action.', 400); }
       if (!action) throw new ContractExplorerError('invalid_input', 'Select --action from the operation list before reviewing inputs.', 400);
-      return await reviewContract(adapter, action, input, 'edit');
+      const review = await reviewContract(adapter, action, input, 'edit');
+      return { ...review, operations: [] };
     }
     return await exploreContracts(adapter, { action, offset: contractPageNumber(ctx.options.offset), limit: contractPageNumber(ctx.options.limit) });
   } catch (error) {
@@ -21,7 +22,7 @@ export async function runContractExplorerCommand(ctx: CommandHandlerContext): Pr
 
 /** Register a read-only native command; the only input form returns an unexecuted review envelope. */
 export function registerContractExplorerCommand(api: ExtensionApi): void {
-  api.registerCommand({ name: 'web contracts', description: 'Inspect this project backend and review operation inputs without executing them.', intent: 'Discover provider availability, SDK schemas and actionable refusals.', examples: ['pm web contracts --limit 20 --json', 'pm web contracts --action delete --input \'{"id":"demo-1"}\' --json'],
+  api.registerCommand({ name: 'web contracts', read_output: { row_keys: ['operations'] }, description: 'Inspect this project backend and review operation inputs without executing them.', intent: 'Discover provider availability, SDK schemas and actionable refusals.', examples: ['pm web contracts --limit 20 --json', 'pm web contracts --action delete --input \'{"id":"demo-1"}\' --json'],
     flags: [
       { long: '--action', value_name: 'action', description: 'Exact advertised action; includes its SDK input schema' },
       { long: '--offset', value_name: 'offset', description: 'Nonnegative nextOffset from a previous page' },

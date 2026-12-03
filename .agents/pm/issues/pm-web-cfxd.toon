@@ -1,0 +1,35 @@
+id: pm-web-cfxd
+title: Restore the production audit after the transitive tar advisories
+description: "The Node 26 release gate for PR #383 failed at npm run audit:prod. Coverage and capacity checks reached completion. The manifest and lockfile are identical to main and outside the review-round file scope."
+type: Issue
+status: in_progress
+priority: 1
+tags[3]: ci,dependencies,security
+created_at: "2026-12-02T20:58:46.245Z"
+updated_at: "2026-12-03T00:37:19.817Z"
+author: codex-sol
+comments[5]{created_at,author,text}:
+  "2026-12-02T22:38:52.893Z",codex-agent,"Preserved the existing item and its history from the item 260 PR. The origin/main lock audits at two high-severity package findings: pm-cli 2026.11.19 and its bundled tar 7.5.22 (including GHSA-25mm-r35j-6hgm). Update the direct SDK pin and validate the installed CLI, published contracts and production audit."
+  "2026-12-02T22:42:59.712Z",codex-agent,"The refreshed lock resolves pm-cli 2026.12.2 and bundled tar 8.0.4. The only changed tarball resolution is the npm registry pm-cli artifact. Before and after production audit totals were two high and zero respectively. Full audit still reports development-only cross-spawn, minimatch and glob. The SDK registrations declare the native read output for inbox, agent-context and contract explorer based on their returned rows."
+  "2026-12-02T22:47:59.726Z",codex-agent,"Behavioral reverts verified in disposable copies. Restoring only the old manifest and lock made npm run audit:prod exit 1 with two high findings. Restoring the three original command modules, then rebuilding with the new SDK and retaining the new test assertions, made all three selected native CLI regressions fail with read_output_surface_unsupported. The full development audit follow-up is pm-web-w5ud. The existing glob item is pm-web-c8-glob-advisory."
+  "2026-12-03T00:03:48.524Z",codex-agent,"The npm release gate passed on the refreshed main base with 1059 tests, 2 capacity cases, 4 packed scenarios and zero production audit findings. Coverage across 80 source files was 94.33% statements and lines, 86.20% branches and 97.63% functions. The first npm attempt was stopped by the 20-minute local cap after 931 passes and 13 cancellations. The first Bun run passed all 1059 tests and both capacity cases, then failed native package install because Bun 1.3.5 lacks WritableStreamDefaultController.signal, which tar 8 needs. All four standalone packed scenarios pass under scratch Bun 1.4.5 with the original assertions. The full Bun rerun uses that runtime."
+  "2026-12-03T00:37:18.110Z",codex-agent,"Both npm run release:check and bun run release:check pass on the refreshed main base with Node 26 and Bun 1.4.5 on a scratch PostgreSQL instance. Each passed 1059 quick tests with zero failures, cancellations or skips, both capacity scenarios, all four packed scenarios, and the zero-finding production audit. Bun coverage across 80 source files was 94.32% statements and lines, 86.19% branches and 97.63% functions. The linked tests passed 79 of 79 and the linked audit passed. Nine lock entries changed under the root pin and bundled CLI subtree, with one new registry resolution. Ready for exact-head PR CI."
+files[9]{path,scope}:
+  .github/workflows/ci.yml,project
+  package-lock.json,project
+  package.json,project
+  src/agent-context-commands.ts,project
+  src/contract-explorer-commands.ts,project
+  src/decision-commands.ts,project
+  test/agent-context.test.ts,project
+  test/contract-explorer.test.ts,project
+  test/decision-inbox.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run audit:prod",project,codex-agent,"2026-12-02T22:42:54.568Z",local_mutation,deps/pm-cli-2026.12.2
+  node scripts/with-test-db.ts node --test --test-concurrency=2 test/agent-context.test.ts test/contract-explorer.test.ts test/decision-inbox.test.ts test/evidence-inspection.test.ts test/permission-impact.test.ts test/resume-packets.test.ts test/extension.test.ts test/pm-runner.test.ts test/pm-route-cli-contracts.test.ts,project,codex-agent,"2026-12-02T22:42:54.568Z",local_mutation,deps/pm-cli-2026.12.2
+docs[4]{path,scope}:
+  CHANGELOG.md,project
+  docs/agent-context.md,project
+  docs/contract-explorer.md,project
+  docs/decision-inbox.md,project
+body: "Evidence: GitHub Actions run 46806974600, job 143207325109, head b20c72d762cc0638be64954fd20bbcb2cb2ef0f5. The production copy in package-lock.json is @unbrained/pm-cli 2026.11.19 -> tar 7.5.22, with pm-graph and pm-evidence using the CLI peer. Lockfile SHA-256: 7287116b38bdcc1b0eefba8845ed2e0b91712c470a3bc39c2e958f1915ab1a19. A local production audit also failed, with GHSA-9hmx-4f52-v64x and GHSA-xm6h-2993-3ch9 among the advisories. Registry metadata shows @unbrained/pm-cli 2026.12.2 ships tar 8.0.4. Verify the supported pin, all resolved archive dependencies, the unchanged production audit and the normal package CI on the follow-up head."

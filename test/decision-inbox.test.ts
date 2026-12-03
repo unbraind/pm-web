@@ -161,6 +161,10 @@ test('native CLI emits bounded JSON and TOON in a non-git tracker with no git ex
   const json = await invoke(['web', 'inbox', '--limit', '1', '--json']);
   assert.equal(JSON.parse(json.stdout).total, 1);
   assert.ok(Buffer.byteLength(json.stdout) < 2000);
+  const limited = JSON.parse((await invoke(['web', 'inbox', '--output-limit', '1', '--output-row-contract', '--json'])).stdout);
+  assert.equal(limited.requests.length, 1);
+  assert.equal(limited.requests[0].id, created.id);
+  assert.deepEqual(limited.row_contract.row_keys, ['requests']);
   const toon = await invoke(['web', 'inbox', '--limit', '1']);
   assert.match(toon.stdout, /total: 1/); assert.match(toon.stdout, /taskCompletion: false/);
   await assert.rejects(invoke(['web', 'inbox', 'request', '--input', '{}', '--json']), error => {

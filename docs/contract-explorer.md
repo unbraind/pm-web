@@ -13,8 +13,11 @@ pm web contracts --action delete --input '{"id":"demo-1"}' --json
 ```
 
 The last command produces a **review-only dry-run form**, with `executed: false`
-and `validated: false`. It does not call a mutation handler, run hooks for the
-selected operation, acquire writer locks or promise an operation-specific dry-run.
+and `validated: false`. The CLI preview has an empty `operations` collection.
+The `--output-row-contract` and `--output-limit` controls use this collection
+for listings and previews. A preview does not call a mutation handler, run hooks
+for the selected operation, acquire writer locks or promise an
+operation-specific dry-run.
 Review its input against the supplied schema and execute separately through an
 authorized operation surface. No apply/execute control is present in the explorer.
 Inputs are bounded to 12 KiB. Treat preview output as carefully as the input you
