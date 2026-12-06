@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.6 - 2026-12-06
+
+### Dependencies
+
+- Bump actions/setup-node from 7.1.0 to 7.2.0 ([#398](https://github.com/unbraind/pm-web/pull/398))
+- Bump the pm-github-workflows group with 2 updates ([#397](https://github.com/unbraind/pm-web/pull/397))
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#399](https://github.com/unbraind/pm-web/pull/399))
+
 ## 2026.12.5 - 2026-12-05
 
 No changes.
