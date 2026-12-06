@@ -20,6 +20,8 @@ import { verifyProjectAccess } from "./projects.js";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity } from "../services/sse.js";
 import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.js";
+import { projectAccessFailure } from '../services/project-read-error.js';
+import { ProjectHistoryMalformedError } from '../services/project-history.js';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.js';
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
@@ -352,8 +354,9 @@ async function requireProject(req, res) {
 export function projectReadFailure(error) {
     if (error instanceof ProjectQueryCursorError)
         return { status: 400, body: { error: error.message } };
-    if (error instanceof ProjectReadError)
-        return { status: error.status, body: { error: error.message } };
+    const access = projectAccessFailure(error);
+    if (access)
+        return { status: access.status, body: access.body };
     if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.NOT_FOUND)
         return { status: 404, body: { error: 'Item not found' } };
     if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.USAGE)
@@ -1017,11 +1020,9 @@ router.post("/search", async (req, res) => {
 });
 // GET /api/projects/:projectId/pm/calendar
 router.get("/calendar", async (req, res) => {
-    const project = await requireProject(req, res);
-    if (!project)
-        return;
-    const result = await projectPm(project, ["calendar", "--view", "month"], true);
-    res.json(result.ok ? (result.parsed || {}) : { events: [] });
+    const result = await projectItemRead(req, res, reader => reader.calendar());
+    if (result)
+        res.json(result.value);
 });
 // GET /api/projects/:projectId/pm/calendar.ics
 // RFC 5545 iCalendar feed of item deadlines, for subscribing in Google
@@ -1079,9 +1080,18 @@ router.get("/history/:itemId", async (req, res) => {
             res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
             return;
         }
+        if (error instanceof ProjectHistoryMalformedError) {
+            res.status(503).json({ error: error.message, code: error.code, remedy: error.remedy });
+            return;
+        }
+        const access = projectAccessFailure(error);
+        if (access) {
+            res.status(access.status).json(access.body);
+            return;
+        }
         const mapped = projectReadFailure(error);
         if (mapped) {
-            if (mapped.status === 404 && !(error instanceof ProjectReadError)) {
+            if (mapped.status === 404) {
                 res.status(404).json({ error: "The item history was not found.", code: "history_not_found", remedy: "Refresh the item list and select an existing item." });
             }
             else
@@ -1907,8 +1917,9 @@ async function decisionRoute(req, res, action) {
             res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
             return;
         }
-        if (error instanceof ProjectReadError) {
-            res.status(error.status).json({ error: error.message });
+        const access = projectAccessFailure(error);
+        if (access) {
+            res.status(access.status).json(access.body);
             return;
         }
         logError('decision_inbox_failed', error);

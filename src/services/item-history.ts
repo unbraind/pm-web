@@ -1,7 +1,6 @@
 /** Bounded browser activity summaries over exact SDK history snapshots. */
 import { createHash } from 'node:crypto';
-import { PROJECT_HISTORY_MAX_BYTES, type ProjectHistorySnapshot } from './project-history.ts';
-import type { HistoryEntry } from '@unbrained/pm-cli/sdk';
+import { PROJECT_HISTORY_MAX_BYTES, type ProjectHistoryEntry, type ProjectHistorySnapshot } from './project-history.ts';
 
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
@@ -95,7 +94,7 @@ function staleCursor(): never {
 }
 
 /** Authenticate the entire retained prefix so an unchanged anchor cannot hide a prior rewrite. */
-function prefixDigest(entries: HistoryEntry[], end: number): string {
+function prefixDigest(entries: ProjectHistoryEntry[], end: number): string {
   const hash = createHash('sha256');
   for (let index = 0; index < end; index++) hash.update(JSON.stringify(entries[index])).update('\n');
   return hash.digest('hex');

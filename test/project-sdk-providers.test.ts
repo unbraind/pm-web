@@ -157,3 +157,120 @@ test('graph and packet data cannot escape after live admission changes', async t
     return reader.graph();
   }), error => error instanceof ProjectReadError && error.status === 404);
 });
+
+/** Pause after a real matching SQL read and commit the racing change through real PostgreSQL. */
+async function afterQuery<T>(t: TestContext, match: (sql: string) => boolean, write: () => Promise<void>, request: () => Promise<T>): Promise<{ result: T; raced: boolean }> {
+  let raced = false;
+  const query = t.mock.method(pool, 'query', new Proxy(pool.query, {
+    async apply(target, receiver, args) {
+      const result = await Reflect.apply(target, receiver, args);
+      if (!raced && typeof args[0] === 'string' && match(args[0])) {
+        raced = true;
+        await write();
+      }
+      return result;
+    },
+  }));
+  try { return { result: await request(), raced }; }
+  finally { query.mock.restore(); }
+}
+
+test('legacy patch-less history remains exact and malformed records are typed refusals', async t => {
+  const f = await setup(t);
+  const ts = '2026-01-01T00:00:00.000Z';
+  const file = getHistoryPath(f.pmRoot, f.item.id);
+  const legacy = { ts, op: 'create', author: 'fixture' };
+  const path = `/api/projects/${f.project.id}/pm`;
+  const timeline = `${path}/history/${f.item.id}?limit=1`;
+  const packet = await publishAgentContext(f.project.id, f.owner.id, {
+    agent: 'synthetic-agent', question: 'Legacy progress?', items: [f.item.id], viewers: [f.viewer.id], consent: true, receipts: [], gaps: [],
+  });
+  const resume = `${path}/agent-context/${packet.id}/resume?revision=${packet.revision}`;
+  const admitted = await authedFetch(f.server, f.viewer, resume);
+  assert.equal(admitted.status, 200);
+  const baseline = await admitted.json();
+  await appendFile(file, JSON.stringify(legacy) + '\n');
+
+  const activity = await authedFetch(f.server, f.viewer, timeline);
+  assert.equal(activity.status, 200, await activity.clone().text());
+  assert.deepEqual((await activity.json()).history, [{ index: 2, timestamp: ts, action: 'create', author: 'fixture' }]);
+  const exact = await readAuthorizedProject(f.viewer.id, f.project.id, reader => reader.history(f.item.id));
+  assert.deepEqual(exact.entries[1], legacy, 'must not normalize an omitted patch into an empty property');
+  const delta = await authedFetch(f.server, f.viewer, `${resume}&cursor=${baseline.cursor}`);
+  assert.equal(delta.status, 200, await delta.clone().text());
+  const { changes } = await delta.json();
+  assert.equal(changes[0].version, 2);
+  assert.deepEqual(changes[0].fields, []);
+  const valid = await readFile(file, 'utf8');
+  for (const malformed of ['{', 'null', JSON.stringify({ ...legacy, patch: null }),
+    JSON.stringify({ ...legacy, author: 5 }), JSON.stringify({ ...legacy, patch: [{ op: 'replace', path: '/title' }] })]) {
+    // Even corruption outside the returned one-row page must not be hidden.
+    await writeFile(file, malformed + '\n' + valid);
+    const refused = await authedFetch(f.server, f.viewer, timeline);
+    assert.equal(refused.status, 503);
+    assert.equal((await refused.json()).code, 'history_invalid_entry');
+  }
+  const refused = await authedFetch(f.server, f.viewer, resume);
+  assert.equal(refused.status, 503);
+  assert.equal((await refused.json()).code, 'history_invalid_entry');
+});
+
+test('decision inbox preserves live reader revocation and conflict instead of returning unavailable', async t => {
+  const f = await setup(t);
+  const route = `/api/projects/${f.project.id}/pm/decision-inbox`;
+  assert.equal((await authedFetch(f.server, f.viewer, route)).status, 200);
+  for (const action of ['permission', 'revoke'] as const) {
+    let grants = 0;
+    const { result, raced } = await afterQuery(t, sql => sql.includes('WITH principals AS') && ++grants === 3, async () => {
+      if (action === 'permission') await pool.query("UPDATE pm_project_shares SET permission='edit' WHERE project_id=$1 AND shared_with_user_id=$2", [f.project.id, f.viewer.id]);
+      else await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [f.project.id, f.viewer.id]);
+    }, () => authedFetch(f.server, f.viewer, route));
+    assert.equal(raced, true, 'changed access between admitted binding and complete read');
+    assert.equal(result.status, action === 'permission' ? 409 : 404, await result.clone().text());
+    assert.equal('code' in await result.json(), false);
+  }
+});
+
+test('resume distinguishes an in-flight packet republish from lost audience or project access', async t => {
+  const f = await setup(t);
+  const input = {
+    agent: 'synthetic-agent', question: 'What changed?', items: [f.item.id], viewers: [f.viewer.id], consent: true, receipts: [], gaps: [],
+  };
+  for (const change of ['republish', 'audience', 'project'] as const) {
+    const packet = await publishAgentContext(f.project.id, f.owner.id, input);
+    const route = `/api/projects/${f.project.id}/pm/agent-context/${packet.id}/resume?revision=${packet.revision}`;
+    const { result, raced } = await afterQuery(t, sql => sql.includes('SELECT packet FROM pm_agent_context WHERE project_id=$1 AND id=$2'), async () => {
+      await publishAgentContext(f.project.id, f.owner.id, { ...input, question: 'Revised synthetic question', viewers: change === 'audience' ? [] : input.viewers }, packet);
+      if (change === 'project') await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [f.project.id, f.viewer.id]);
+    }, () => authedFetch(f.server, f.viewer, route));
+    assert.equal(raced, true, 'changed metadata after the real packet preflight returned its old revision');
+    assert.equal(result.status, change === 'republish' ? 409 : 404, await result.clone().text());
+    const body = await result.json();
+    assert.equal(body.code, change === 'republish' ? 'revision_conflict' : 'not_found');
+    assert.equal('cursor' in body, false);
+  }
+});
+
+test('calendar JSON uses the native month projection and rechecks access before releasing it', async t => {
+  const f = await setup(t);
+  // The SDK starts its default month projection at today. Fix the fixture clock away from a month boundary.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T12:00:00Z') });
+  await f.client.update(f.item.id, { deadline: '2026-12-15' });
+  const route = `/api/projects/${f.project.id}/pm/calendar`;
+  const control = await authedFetch(f.server, f.viewer, route);
+  assert.equal(control.status, 200, await control.clone().text());
+  const calendar = await control.json();
+  const head = await authedFetch(f.server, f.viewer, route, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
+  let grants = 0;
+  const { result, raced } = await afterQuery(t, sql => sql.includes('WITH principals AS') && ++grants === 5, async () => {
+    await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [f.project.id, f.viewer.id]);
+  }, () => authedFetch(f.server, f.viewer, route));
+  assert.equal(result.status, 404, await result.clone().text());
+  assert.equal(raced, true, 'revoked after the provider read but before its final grant check completed');
+  assert.equal(result.headers.get('cache-control'), 'no-store, private');
+  assert.deepEqual(await result.json(), { error: 'Project not found' });
+  assert.equal(calendar.view, 'month');
+  assert.ok(calendar.events.some((event: { item_id: string; kind: string }) => event.item_id === f.item.id && event.kind === 'deadline'));
+});

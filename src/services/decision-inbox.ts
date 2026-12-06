@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE, type PlanCommandResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
+import { ProjectReadError } from './project-read-error.ts';
 import { getPmClient } from './pm-runner.ts';
 
 /** Explicit alternatives and evidence attached to a core Plan decision log entry. */
@@ -158,7 +159,8 @@ export async function readDecisionInboxSnapshot(pmRoot: string): Promise<Decisio
 
 /** Project pending records from the caller's certified, scope-bound SDK capability. */
 async function decisionInboxSnapshot(read: () => Promise<PmCompleteListResult>): Promise<DecisionInboxSnapshot> {
-  const corpus = await read().catch(() => {
+  const corpus = await read().catch((error: unknown) => {
+    if (error instanceof ProjectReadError) throw error;
     throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
   });
   const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))

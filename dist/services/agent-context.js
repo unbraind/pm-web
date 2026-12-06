@@ -28,6 +28,10 @@ export async function listAgentContexts(project, principal, offset = 0) {
     const rows = await pool.query(`SELECT packet FROM pm_agent_context WHERE project_id=$1 AND ${contextAudience('$2')} ORDER BY updated_at DESC,id LIMIT 21 OFFSET $3`, [project, [principal], offset]);
     return { returned: Math.min(20, rows.rows.length), nextOffset: rows.rows.length > 20 ? offset + 20 : null, packets: rows.rows.slice(0, 20).map(({ packet }) => ({ id: packet.id, revision: packet.revision, agent: packet.agent, updatedAt: packet.updatedAt })) };
 }
+/** Use the same safe stale-revision remedy for direct reads and scoped provider admission. */
+export function packetRevisionConflict(status = 409) {
+    return new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', status);
+}
 /** Retrieve only a currently consented packet in the authenticated principal's project and audience. */
 export async function getAgentContext(project, principal, id, revision) {
     const rows = await pool.query(`SELECT packet FROM pm_agent_context WHERE project_id=$1 AND id=$2 AND ${contextAudience('$3')}`, [project, id, [principal]]);
@@ -35,7 +39,7 @@ export async function getAgentContext(project, principal, id, revision) {
     if (!packet)
         hiddenContext();
     if (packet.revision !== revision)
-        throw new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', 409);
+        throw packetRevisionConflict();
     return packet;
 }
 /** Publish or replace an owned snapshot using one atomic compare-and-swap; revisions bind audience and evidence. */

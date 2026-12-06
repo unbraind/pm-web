@@ -1,23 +1,15 @@
 import { createHash } from 'node:crypto';
-import { runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { inspectEvidence } from './evidence-inspection.js';
 import { singleFlightMutationPage } from './history-read-gate.js';
 import { readPinnedProjectGraph } from './project-graph.js';
 import { readDirectoryHistory } from './project-history.js';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.js';
 import { pool } from '../db.js';
+import { ProjectReadError } from './project-read-error.js';
+export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
-/** Safe access refusals contain no backend address or principal identity. */
-export class ProjectReadError extends Error {
-    status;
-    /** Bind the transport status to a fixed public message. */
-    constructor(status) {
-        super(status === 404 ? 'Project not found' : status === 403 ? 'This project is shared as view-only.' : 'Project access changed; retry the read.');
-        this.name = 'ProjectReadError';
-        this.status = status;
-    }
-}
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
     reason;
@@ -63,6 +55,7 @@ function directoryReader(storage, key) {
             contracts: (selection) => getContracts({ ...options, ...selection, runtimeOnly: true }),
             settings: () => readSettings(storage.tracker),
             graph: () => readPinnedProjectGraph(storage),
+            calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
             history: (id, timeline) => readDirectoryHistory(storage.tracker, id, timeline),
             list: async (action, filters, token) => {
                 const query = [action, filters];
@@ -188,6 +181,7 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             contracts: (selection) => invoke(() => cached.contracts(selection)),
             settings: () => invoke(() => cached.settings()),
             graph: () => invoke(() => cached.graph()),
+            calendar: () => invoke(() => cached.calendar()),
             history: (id, timeline) => invoke(() => cached.history(id, timeline)),
             list: (...args) => invoke(() => cached.list(...args)),
             search: (...args) => invoke(() => cached.search(...args)),

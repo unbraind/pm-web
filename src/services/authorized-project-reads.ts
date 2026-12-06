@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
@@ -7,6 +7,8 @@ import { readPinnedProjectGraph } from './project-graph.ts';
 import { readDirectoryHistory, type ProjectHistorySnapshot } from './project-history.ts';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.ts';
 import { pool } from '../db.ts';
+import { ProjectReadError } from './project-read-error.ts';
+export { ProjectReadError } from './project-read-error.ts';
 import { readProjectAccess, type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
 
@@ -25,6 +27,7 @@ export interface ProjectItemReader {
   contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;
   settings(): Promise<PmSettings>;
   graph(): ReturnType<typeof readPinnedProjectGraph>;
+  calendar(): ReturnType<typeof runCalendar>;
   history(id: string, timeline?: boolean): Promise<ProjectHistorySnapshot>;
   list(action: ProjectListAction, filters: Record<string, string | boolean>, after?: string): Promise<unknown>;
   search(query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, after?: string): Promise<unknown>;
@@ -34,17 +37,6 @@ export interface ProjectItemReader {
   evidence(input: EvidenceInspectionInput): ReturnType<typeof inspectEvidence>;
   mutationPage(item: string, since?: string): ReturnType<typeof singleFlightMutationPage>;
   readonly scope: string;
-}
-
-/** Safe access refusals contain no backend address or principal identity. */
-export class ProjectReadError extends Error {
-  readonly status: 403 | 404 | 409;
-  /** Bind the transport status to a fixed public message. */
-  constructor(status: 403 | 404 | 409) {
-    super(status === 404 ? 'Project not found' : status === 403 ? 'This project is shared as view-only.' : 'Project access changed; retry the read.');
-    this.name = 'ProjectReadError';
-    this.status = status;
-  }
 }
 
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
@@ -92,6 +84,7 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => getContracts({ ...options, ...selection, runtimeOnly: true }),
       settings: () => readSettings(storage.tracker),
       graph: () => readPinnedProjectGraph(storage),
+      calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
       history: (id: string, timeline?: boolean) => readDirectoryHistory(storage.tracker, id, timeline),
       list: async (action: ProjectListAction, filters: Record<string, string | boolean>, token?: string) => {
         const query = [action, filters];
@@ -196,6 +189,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => invoke(() => cached.contracts(selection)),
       settings: () => invoke(() => cached.settings()),
       graph: () => invoke(() => cached.graph()),
+      calendar: () => invoke(() => cached.calendar()),
       history: (id: string, timeline?: boolean) => invoke(() => cached.history(id, timeline)),
       list: (...args: Parameters<ProjectItemReader['list']>) => invoke(() => cached.list(...args)),
       search: (...args: Parameters<ProjectItemReader['search']>) => invoke(() => cached.search(...args)),

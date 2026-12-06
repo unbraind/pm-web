@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { assertInitializedTracker } from '@unbrained/pm-cli/sdk';
 import { realpathSync, statSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { PROJECT_HISTORY_MAX_BYTES, readDirectoryHistory } from './project-history.js';
+import { PROJECT_HISTORY_MAX_BYTES, ProjectHistoryMalformedError, readDirectoryHistory } from './project-history.js';
 import { AgentContextError } from '../agent-context.js';
 const fallbackKey = randomBytes(32);
 /** Use the deployment's shared session secret so cursors survive replicas and restarts; rotation requires reorientation. */
@@ -43,15 +43,18 @@ async function streams(source, items, step, authorize) {
     for (const item of items) {
         await step('before-authoritative-read');
         await authorize();
-        const snapshot = await source.history(item);
+        const snapshot = await source.history(item).catch((error) => {
+            if (error instanceof ProjectHistoryMalformedError)
+                throw new AgentContextError(error.code, error.remedy, 503);
+            throw error;
+        });
         await step('after-authoritative-read');
         count += snapshot.entries.length;
         bytes += snapshot.bytes;
         if (count > 10000 || bytes > PROJECT_HISTORY_MAX_BYTES)
             throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
         result.set(item, snapshot.entries.map((entry, i) => ({
-            item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op,
-            patch_count: entry.patch.length, entry,
+            item_id: item, version: i + 1, entry,
         })));
     }
     return result;
@@ -62,8 +65,8 @@ function prefix(item, rows, count) {
 }
 /** Emit bounded field references rather than raw patches, messages or private source contents. */
 function change(row) {
-    const fields = [...new Set((row.entry?.patch ?? []).map(patch => patch.path))].sort();
-    return { key: digest([row.item_id, row.version, row.entry]), item: row.item_id, version: row.version, operation: row.type, fields: fields.slice(0, 20).map(field => field.slice(0, 160)), omittedFields: Math.max(0, fields.length - 20) + fields.slice(0, 20).filter(field => field.length > 160).length };
+    const fields = [...new Set((row.entry.patch ?? []).map(patch => patch.path))].sort();
+    return { key: digest([row.item_id, row.version, row.entry]), item: row.item_id, version: row.version, operation: row.entry.op, fields: fields.slice(0, 20).map(field => field.slice(0, 160)), omittedFields: Math.max(0, fields.length - 20) + fields.slice(0, 20).filter(field => field.length > 160).length };
 }
 /** Stabilize the byte receipt including the receipt's own digits. */
 function measure(packet) {

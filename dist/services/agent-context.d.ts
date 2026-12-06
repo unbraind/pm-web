@@ -1,4 +1,4 @@
-import { type AgentContextInput, type AgentContextPacket } from '../agent-context.ts';
+import { AgentContextError, type AgentContextInput, type AgentContextPacket } from '../agent-context.ts';
 /** Reject ambiguous consent, malformed receipt references and oversized agent envelopes without truncation. */
 export declare function validateAgentContext(input: unknown): AgentContextInput;
 /** Refuse hidden and absent scopes identically, including revoked snapshots. */
@@ -11,6 +11,8 @@ export declare function listAgentContexts(project: string, principal: string, of
     nextOffset: number | null;
     returned: number;
 }>;
+/** Use the same safe stale-revision remedy for direct reads and scoped provider admission. */
+export declare function packetRevisionConflict(status?: number): AgentContextError;
 /** Retrieve only a currently consented packet in the authenticated principal's project and audience. */
 export declare function getAgentContext(project: string, principal: string, id: string, revision: string): Promise<AgentContextPacket>;
 /** Publish or replace an owned snapshot using one atomic compare-and-swap; revisions bind audience and evidence. */

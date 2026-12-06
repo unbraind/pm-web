@@ -1,6 +1,7 @@
+import { projectAccessFailure } from '../services/project-read-error.ts';
 import type { Router, Response } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
-import { ProjectReadError, readAuthorizedProject } from '../services/authorized-project-reads.ts';
+import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
 import { routeParam } from './route-params.ts';
 import { ContractExplorerError, contractPageNumber, type ContractAdapter, exploreContracts, reviewContract } from '../contract-explorer.ts';
 
@@ -16,8 +17,10 @@ async function contractRoute(req: AuthRequest, res: Response, review: boolean): 
     }, undefined, { exact: true });
     res.json(result);
   } catch (error) {
+    const access = projectAccessFailure(error);
     const refusal = error instanceof ContractExplorerError ? error
-      : error instanceof ProjectReadError && error.status === 404 ? new ContractExplorerError('not_found', 'Select a project shared with your account.', 404)
+      : access ? new ContractExplorerError(access.status === 404 ? 'not_found' : access.status === 409 ? 'conflict' : 'view_only',
+        access.status === 404 ? 'Select a project shared with your account.' : 'Refresh the current project access, then retry.', access.status)
         : new ContractExplorerError('unavailable', 'Check project access and backend connectivity, then refresh capabilities.', 503);
     res.status(refusal.status).json({ code: refusal.code, error: refusal.message, remedy: refusal.remedy });
   }

@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { assertInitializedTracker, type MutationEvent } from '@unbrained/pm-cli/sdk';
+import { assertInitializedTracker } from '@unbrained/pm-cli/sdk';
 import { realpathSync, statSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { PROJECT_HISTORY_MAX_BYTES, readDirectoryHistory, type ProjectHistorySnapshot } from './project-history.ts';
+import { PROJECT_HISTORY_MAX_BYTES, ProjectHistoryMalformedError, readDirectoryHistory, type ProjectHistoryEntry, type ProjectHistorySnapshot } from './project-history.ts';
 import { AgentContextError, type AgentContextPacket, type ResumeChange, type ResumePacket } from '../agent-context.ts';
 
 /** Prefix metadata contains no source text; authenticated encryption also conceals item selections. */
@@ -43,34 +43,39 @@ export interface ResumeHistory {
   history(item: string): Promise<ProjectHistorySnapshot>;
 }
 
+/** Preserve the original SDK value for both the physical prefix hash and change key. */
+interface ResumeEvent { item_id: string; version: number; entry: ProjectHistoryEntry }
+
 /** Bound the admitted event set. The current SDK only supplies materialized snapshots (see project read docs). */
-async function streams(source: ResumeHistory, items: string[], step: (name: string) => Promise<void>, authorize: () => Promise<AgentContextPacket>): Promise<Map<string, MutationEvent[]>> {
-  const result = new Map<string, MutationEvent[]>();
+async function streams(source: ResumeHistory, items: string[], step: (name: string) => Promise<void>, authorize: () => Promise<AgentContextPacket>): Promise<Map<string, ResumeEvent[]>> {
+  const result = new Map<string, ResumeEvent[]>();
   let count = 0;
   let bytes = 0;
   for (const item of items) {
     await step('before-authoritative-read');
     await authorize();
-    const snapshot = await source.history(item);
+    const snapshot = await source.history(item).catch((error: unknown) => {
+      if (error instanceof ProjectHistoryMalformedError) throw new AgentContextError(error.code, error.remedy, 503);
+      throw error;
+    });
     await step('after-authoritative-read');
     count += snapshot.entries.length;
     bytes += snapshot.bytes;
     if (count > 10000 || bytes > PROJECT_HISTORY_MAX_BYTES) throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
     result.set(item, snapshot.entries.map((entry, i) => ({
-      item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op,
-      patch_count: entry.patch.length, entry,
+      item_id: item, version: i + 1, entry,
     })));
   }
   return result;
 }
 /** Bind a prefix to physical versions and every native history field, including relationships and exact whitespace. */
-function prefix(item: string, rows: MutationEvent[], count: number): Frontier {
+function prefix(item: string, rows: ResumeEvent[], count: number): Frontier {
   return { item, count, hash: digest(rows.slice(0, count).map(row => [row.version, row.entry])) };
 }
 /** Emit bounded field references rather than raw patches, messages or private source contents. */
-function change(row: MutationEvent): ResumeChange {
-  const fields = [...new Set((row.entry?.patch ?? []).map(patch => patch.path))].sort();
-  return { key: digest([row.item_id, row.version, row.entry]), item: row.item_id, version: row.version, operation: row.type, fields: fields.slice(0, 20).map(field => field.slice(0, 160)), omittedFields: Math.max(0, fields.length - 20) + fields.slice(0, 20).filter(field => field.length > 160).length };
+function change(row: ResumeEvent): ResumeChange {
+  const fields = [...new Set((row.entry.patch ?? []).map(patch => patch.path))].sort();
+  return { key: digest([row.item_id, row.version, row.entry]), item: row.item_id, version: row.version, operation: row.entry.op, fields: fields.slice(0, 20).map(field => field.slice(0, 160)), omittedFields: Math.max(0, fields.length - 20) + fields.slice(0, 20).filter(field => field.length > 160).length };
 }
 /** Stabilize the byte receipt including the receipt's own digits. */
 function measure(packet: ResumePacket): number {

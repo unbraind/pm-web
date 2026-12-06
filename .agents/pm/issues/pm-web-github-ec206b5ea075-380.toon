@@ -6,20 +6,26 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#380","github_author:unbraind"
 created_at: "2026-12-01T04:28:03Z"
-updated_at: "2026-12-06T19:26:25.766Z"
+updated_at: "2026-12-06T20:33:40.328Z"
 author: pm-github
-comments[4]{created_at,author,text}:
+comments[7]{created_at,author,text}:
   "2026-12-06T18:59:11.129Z",codex-sol,"Starting from current main. Inventory project reads and the public SDK/graph capabilities, keep authorization around provider operations, and verify with synthetic filesystem fixtures. Track absent native or bounded history capabilities upstream without substituting web metadata or tracker file reads."
   "2026-12-06T19:15:44.606Z",codex-sol,"The directory implementation uses scoped SDK list, search, settings, history, graph, contract and other read capabilities. Isolated package probes on SDK 2026.12.2 and 2026.12.6 refuse a no-tracker list with tracker_root_missing and materialize an exact 10001-event, 10911091-byte stream. Filed unbraind/pm-cli#1830 for bounded selected-stream admission. Native database binding stays behind the existing seam pending unbraind/pm-cli#1587 and #1588. No hosted data or configuration was used."
   "2026-12-06T19:22:34.550Z",codex-sol,"Seven isolated revert proofs failed their intended assertions: remove cursor scope, hash only the history boundary row, omit final project authorization, omit final packet consent, expose a physical browser graph coordinate, omit the per-operation grant check, or omit final explicit-root identity. Restored provider/history/trace controls pass. Browser proofs pass at 1440 and 390 pixels for history pagination/live-copy and agent-context/resume revocation. No frontend assets changed."
   "2026-12-06T19:26:23.801Z",codex-sol,"Linked affected-file run passed 137 of 138. The only failure proved the optional dedupe report must preserve its 200 compatibility envelope while indicating that the governance provider is absent. The final linked four-file run passed after that correction, covering command access, capacity trace, provider binding and resume. Server and frontend build and typecheck, test compilation, lint, and both affected browser proofs passed. Synthetic 10001-entry fixture measured 10750558 bytes materialized for both requests and 427 bytes returned for one history row. PostgreSQL verified grants and consent, not native item storage."
-files[21]{path,scope}:
+  "2026-12-06T20:25:52.897Z",codex-sol,"Reclaimed for four exact-head review findings on the existing PR. Verify legacy history tolerance, scoped refusal propagation, revision classification at packet admission, and the calendar JSON route against synthetic SDK and database fixtures."
+  "2026-12-06T20:32:14.549Z",codex-sol,"Verified all four review threads with the real filesystem SDK and synthetic PostgreSQL. Independent reversions fail as intended: PRRT_kwDOSZgR5c7AYFvR rejects a patch-less row with 503 instead of 200; PRRT_kwDOSZgR5c7AYFvN misreports a live grant conflict as 503 instead of 409; PRRT_kwDOSZgR5c7AYFvJ misreports a still-consented republish as 404 instead of 409; PRRT_kwDOSZgR5c7AYFvH restores the unscoped calendar and returns 200 instead of 404 after revocation. Controls pass; absent patch bytes stay unchanged for hashing, malformed history is typed, and audience or project loss stays hidden. Node browser cleanup, item history pagination and live copy, and Agent Context resume parity and revocation passed in Chromium at 1440 and 390 pixels. No browser assets changed."
+  "2026-12-06T20:33:38.322Z",codex-sol,"Review follow-up passed 84 of 84 through pm test --run --progress --only-last --full-output across nine named files, with no fails or skips. npm run lint, npm run typecheck, and test compilation passed. Browser checks ran through scripts/with-test-db.ts: node --test test/agent-context-browser.acceptance.ts, node scripts/item-history-browser.ts, and node scripts/agent-context-browser.ts. Keep the four review threads untouched and the PR open."
+files[25]{path,scope}:
   scripts/accept-packed.ts,project
   scripts/capacity-trace.ts,project
+  src/agent-context.ts,project
+  src/contract-explorer.ts,project
   src/routes/agent-context.ts,project
   src/routes/contract-explorer.ts,project
   src/routes/evidence-inspection.ts,project
   src/routes/pm.ts,project
+  src/services/agent-context.ts,project
   src/services/authorized-project-reads.ts,project
   src/services/decision-inbox.ts,project
   src/services/item-history.ts,project
@@ -28,6 +34,7 @@ files[21]{path,scope}:
   src/services/project-graph.ts,project
   src/services/project-history.ts,project
   src/services/project-query-cursor.ts,project
+  src/services/project-read-error.ts,project
   src/services/resume-packets.ts,project
   test/capacity-trace.test.ts,project
   test/graph-export-fidelity.test.ts,project
@@ -35,9 +42,10 @@ files[21]{path,scope}:
   test/pm-command-access.test.ts,project
   test/project-sdk-providers.test.ts,project
   test/resume-packets.test.ts,project
-tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[3]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-sdk-providers.test.ts test/authorized-project-reads.test.ts test/pm-runner.test.ts test/pm-schema-history-routes.test.ts test/pm-route-cli-contracts.test.ts test/pm-command-access.test.ts test/pm-collaboration.test.ts test/item-history-projection.test.ts test/graph-read-only.test.ts test/graph-export-fidelity.test.ts test/graph-no-git.test.ts test/resume-packets.test.ts test/contract-explorer-routes.test.ts test/decision-inbox.test.ts test/evidence-inspection-routes.test.ts test/permission-impact-routes.test.ts,project,1000,codex-sol,"2026-12-06T19:16:13.566Z",local_mutation,feat/pm-web-380-native-project-reads
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/pm-command-access.test.ts test/capacity-trace.test.ts test/project-sdk-providers.test.ts test/resume-packets.test.ts,project,500,codex-sol,"2026-12-06T19:24:59.504Z",local_mutation,feat/pm-web-380-native-project-reads
+  env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-sdk-providers.test.ts test/project-read-failure.test.ts test/authorized-project-reads.test.ts test/decision-inbox.test.ts test/agent-context.test.ts test/resume-packets.test.ts test/item-history-projection.test.ts test/contract-explorer-routes.test.ts test/evidence-inspection-routes.test.ts,project,500,codex-sol,"2026-12-06T20:31:05.476Z",local_mutation,feat/pm-web-380-native-project-reads
 docs[3]{path,scope}:
   docs/authorized-project-reads.md,project
   docs/resume-packets.md,project

@@ -32,7 +32,7 @@ export interface AgentContextPacket extends AgentContextInput {
 
 /** Stable transport-neutral refusal with an actionable recovery instruction. */
 export class AgentContextError extends Error {
-  readonly code: 'invalid_input' | 'view_only' | 'not_found' | 'revision_conflict' | 'unavailable' | 'reorientation_required' | 'budget_too_small';
+  readonly code: 'invalid_input' | 'view_only' | 'not_found' | 'revision_conflict' | 'unavailable' | 'reorientation_required' | 'budget_too_small' | 'history_invalid_entry';
   readonly remedy: string;
   readonly status: number;
   /** Build a public-safe refusal; storage and credential details never enter the response. */

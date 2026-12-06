@@ -1,16 +1,28 @@
-import { ProjectReadError, readAuthorizedProject } from '../services/authorized-project-reads.ts';
+import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
+import { projectAccessFailure } from '../services/project-read-error.ts';
 import { buildResumePacketFromHistory } from '../services/resume-packets.ts';
 import type { Router, Response } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
 import { verifyProjectAccess } from './projects.ts';
 import { routeParam } from './route-params.ts';
 import { AgentContextError } from '../agent-context.ts';
-import { getAgentContext, hiddenContext, listAgentContexts, publishAgentContext, revokeAgentContext } from '../services/agent-context.ts';
+import { getAgentContext, hiddenContext, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.ts';
 
 /** Validate opaque UUID bindings before PostgreSQL can produce a storage diagnostic. */
 function uuid(value: unknown): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) throw new AgentContextError('invalid_input', 'Supply the packet id and exact revision from the authorized packet list.', 400);
   return value;
+}
+
+/** Keep the packet protocol remedies while sharing scoped HTTP status classification. */
+function contextRefusal(error: unknown): AgentContextError {
+  if (error instanceof AgentContextError) return error;
+  const access = projectAccessFailure(error);
+  if (!access) return new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
+  if (access.reason === 'packet_revision') return packetRevisionConflict(access.status);
+  if (access.status === 404) return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', access.status);
+  if (access.status === 403) return new AgentContextError('view_only', 'Ask a project editor to publish a consented packet.', access.status);
+  return new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', access.status);
 }
 
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */
@@ -42,12 +54,7 @@ async function contextRoute(req: AuthRequest, res: Response, action: 'list' | 'g
       : await publishAgentContext(project, principal, body, body?.id === undefined && body?.revision === undefined ? undefined : { id: uuid(body?.id), revision: uuid(body?.revision) });
     res.status(action === 'publish' ? 201 : 200).json(result);
   } catch (error) {
-    const refusal = error instanceof AgentContextError ? error
-      : error instanceof ProjectReadError && error.status === 404
-        ? new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404)
-        : error instanceof ProjectReadError
-          ? new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', 409)
-          : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
+    const refusal = contextRefusal(error);
     res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
   }
 }

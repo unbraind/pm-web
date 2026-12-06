@@ -3,8 +3,10 @@
 The browser binds item details, point-in-time state, lists, search (GET and
 POST), settings, activity, resume, schema and contract discovery, graph and
 neighbors, evidence, and decision-inbox reads to the current project's SDK
-reader. Whole-corpus views such as board, calendar, export and graph require a
-certified complete read. The account and share database is authorization
+reader. Whole-corpus views such as board, the `/pm/calendar.ics` feed, export and graph require a
+certified complete read. The `/pm/calendar` JSON route uses the SDK month
+projection through the same grant and storage checks, with the SDK’s own page
+and recurrence limits. The account and share database is authorization
 metadata, not a PM item store.
 
 The directory adapter is the only supported project store today. It pins the
@@ -42,9 +44,12 @@ or a global snapshot across independently written streams.
 
 History pages use one exact SDK stream snapshot, preserve its one-based physical
 positions and reject a changed cursor prefix. The browser gets at most 100 summary
-rows with no raw patches. A missing stream never starts repair or initialization.
-Resume rechecks grant, packet audience and revision together before returning
-data. It refuses to admit more than 10,000 selected events or 16 MiB of serialized
+rows with no raw patches. Legacy rows with no patch retain their physical
+position and contribute no changed fields. A malformed record refuses the read
+with `history_invalid_entry`, even outside the requested page. A missing stream
+never starts repair or initialization. Resume checks grant, packet audience and
+revision together. A stale revision yields a conflict only while the caller
+still has both project access and packet consent. It refuses to admit more than 10,000 selected events or 16 MiB of serialized
 history. Activity also refuses snapshots over 16 MiB. These are admission limits,
 not I/O or allocation bounds. The shipped SDK still materializes the full stream.
 A synthetic 10,001-entry stream of about 10.75 MB was consumed for both a

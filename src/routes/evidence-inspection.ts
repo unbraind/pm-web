@@ -1,4 +1,5 @@
-import { ProjectReadError, readAuthorizedProject } from '../services/authorized-project-reads.ts';
+import { projectAccessFailure } from '../services/project-read-error.ts';
+import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
 import type { Router } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
 import { EvidenceInspectionError, parseEvidenceInspection } from '../evidence-inspection.ts';
@@ -19,8 +20,10 @@ export function registerEvidenceInspectionRoutes(router: Router): void {
       }, undefined, { exact: true });
       res.json(result);
     } catch (error) {
+      const access = projectAccessFailure(error);
       const refusal = error instanceof EvidenceInspectionError ? error
-        : error instanceof ProjectReadError && error.status === 404 ? new EvidenceInspectionError('not_found', 'Select a project shared with your account.', 404)
+        : access ? new EvidenceInspectionError(access.status === 404 ? 'not_found' : access.status === 409 ? 'conflict' : 'unsupported',
+          access.status === 404 ? 'Select a project shared with your account.' : 'Refresh the current project access, then retry.', access.status)
           : new EvidenceInspectionError('unavailable', 'Check project access and tracker availability, then refresh.', 503);
       res.status(refusal.status).json({ code: refusal.code, error: refusal.message, remedy: refusal.remedy });
     }

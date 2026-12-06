@@ -1,9 +1,10 @@
-import { PmClient, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
+import { runCalendar, PmClient, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
 import { readPinnedProjectGraph } from './project-graph.ts';
 import { type ProjectHistorySnapshot } from './project-history.ts';
+export { ProjectReadError } from './project-read-error.ts';
 import { type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 /** Fixed, read-only browser command set. Unlisted actions cannot cross this seam. */
 export type ProjectListAction = 'list' | 'list-draft' | 'list-open' | 'list-in-progress' | 'list-blocked' | 'list-closed' | 'list-canceled';
@@ -17,6 +18,7 @@ export interface ProjectItemReader {
     contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;
     settings(): Promise<PmSettings>;
     graph(): ReturnType<typeof readPinnedProjectGraph>;
+    calendar(): ReturnType<typeof runCalendar>;
     history(id: string, timeline?: boolean): Promise<ProjectHistorySnapshot>;
     list(action: ProjectListAction, filters: Record<string, string | boolean>, after?: string): Promise<unknown>;
     search(query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, after?: string): Promise<unknown>;
@@ -26,12 +28,6 @@ export interface ProjectItemReader {
     evidence(input: EvidenceInspectionInput): ReturnType<typeof inspectEvidence>;
     mutationPage(item: string, since?: string): ReturnType<typeof singleFlightMutationPage>;
     readonly scope: string;
-}
-/** Safe access refusals contain no backend address or principal identity. */
-export declare class ProjectReadError extends Error {
-    readonly status: 403 | 404 | 409;
-    /** Bind the transport status to a fixed public message. */
-    constructor(status: 403 | 404 | 409);
 }
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export declare class ProjectReadUnavailableError extends Error {

@@ -1,15 +1,25 @@
 import { EXIT_CODE, getHistoryPath, getWorkspaceHistoryPath, locateItem, normalizeItemId, PmCliError, readHistorySnapshot, readSettings, resolveItemTypeRegistry, WORKSPACE_HISTORY_ID } from '@unbrained/pm-cli/sdk';
 /** An admitted page or packet must not cover more serialized history than this. */
 export const PROJECT_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
-/** The SDK tolerates legacy objects. Web consumers require a complete, usable physical stream. */
+/** Malformed authoritative history must never produce a partial page or advance a cursor. */
+export class ProjectHistoryMalformedError extends Error {
+    code = 'history_invalid_entry';
+    remedy = 'Ask a project operator to verify the retained history, then retry.';
+    /** Publish only a fixed error category, never source text or tracker coordinates. */
+    constructor() {
+        super('Project history contains an invalid entry.');
+        this.name = 'ProjectHistoryMalformedError';
+    }
+}
+/** Accept an absent legacy patch, but validate any diff that the SDK returned. */
 function validateEntries(entries) {
     for (const entry of entries) {
         if (typeof entry.ts !== 'string' || typeof entry.op !== 'string' || typeof entry.author !== 'string'
-            || !Array.isArray(entry.patch) || entry.patch.some(part => !part || typeof part.path !== 'string'
-            || !['add', 'remove', 'replace', 'move', 'copy', 'test'].includes(part.op)
-            || ((part.op === 'move' || part.op === 'copy') ? typeof part.from !== 'string'
-                : part.op !== 'remove' && !Object.hasOwn(part, 'value'))))
-            throw new Error('Invalid project history entry');
+            || (Object.hasOwn(entry, 'patch') && (!Array.isArray(entry.patch) || entry.patch.some(part => !part || typeof part.path !== 'string'
+                || !['add', 'remove', 'replace', 'move', 'copy', 'test'].includes(part.op)
+                || ((part.op === 'move' || part.op === 'copy') ? typeof part.from !== 'string'
+                    : part.op !== 'remove' && !Object.hasOwn(part, 'value'))))))
+            throw new ProjectHistoryMalformedError();
     }
 }
 /** Read one selected stream through the SDK; this neither provisions a stream nor uses a derived event index. */
@@ -38,7 +48,12 @@ export async function readDirectoryHistory(pmRoot, id, timeline = false) {
 /** Defer path resolution, JSONL parsing and physical entry order to the published SDK. */
 async function readExactHistory(pmRoot, id) {
     const file = id === WORKSPACE_HISTORY_ID ? getWorkspaceHistoryPath(pmRoot) : getHistoryPath(pmRoot, id);
-    const snapshot = await readHistorySnapshot(file, id);
+    const snapshot = await readHistorySnapshot(file, id).catch((error) => {
+        if (error instanceof PmCliError && ['history_json_invalid', 'history_record_invalid', 'history_merge_conflict_markers_detected'].includes(error.code ?? '')) {
+            throw new ProjectHistoryMalformedError();
+        }
+        throw error;
+    });
     if (!snapshot.raw_bytes)
         return undefined;
     validateEntries(snapshot.entries);
