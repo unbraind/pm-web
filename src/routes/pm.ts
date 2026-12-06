@@ -446,6 +446,14 @@ export function projectReadFailure(error: unknown): { status: number; body: { er
   return undefined;
 }
 
+/** Send the shared scope refusal where the remaining errors use a route-specific envelope. */
+function sendProjectAccessRefusal(res: Response, error: unknown): boolean {
+  const access = projectAccessFailure(error);
+  if (!access) return false;
+  res.status(access.status).json(access.body);
+  return true;
+}
+
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
@@ -1168,8 +1176,7 @@ router.get("/history/:itemId", async (req: AuthRequest, res) => {
       res.status(503).json({ error: error.message, code: error.code, remedy: error.remedy });
       return;
     }
-    const access = projectAccessFailure(error);
-    if (access) { res.status(access.status).json(access.body); return; }
+    if (sendProjectAccessRefusal(res, error)) return;
     const mapped = projectReadFailure(error);
     if (mapped) {
       if (mapped.status === 404) {
@@ -1964,9 +1971,8 @@ async function decisionRoute(req: AuthRequest, res: Response, action: 'list' | '
     broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: actor.author } });
     res.status(action === 'request' ? 201 : 200).json(result);
   } catch (error) {
+    if (sendProjectAccessRefusal(res, error)) return;
     if (error instanceof DecisionInboxError) { res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy }); return; }
-    const access = projectAccessFailure(error);
-    if (access) { res.status(access.status).json(access.body); return; }
     logError('decision_inbox_failed', error);
     res.status(503).json({ code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.' });
   }

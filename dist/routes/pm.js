@@ -363,6 +363,14 @@ export function projectReadFailure(error) {
         return { status: 400, body: { error: 'Invalid item id or historical reference' } };
     return undefined;
 }
+/** Send the shared scope refusal where the remaining errors use a route-specific envelope. */
+function sendProjectAccessRefusal(res, error) {
+    const access = projectAccessFailure(error);
+    if (!access)
+        return false;
+    res.status(access.status).json(access.body);
+    return true;
+}
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead(req, res, read) {
     res.setHeader('Cache-Control', 'no-store, private');
@@ -1084,11 +1092,8 @@ router.get("/history/:itemId", async (req, res) => {
             res.status(503).json({ error: error.message, code: error.code, remedy: error.remedy });
             return;
         }
-        const access = projectAccessFailure(error);
-        if (access) {
-            res.status(access.status).json(access.body);
+        if (sendProjectAccessRefusal(res, error))
             return;
-        }
         const mapped = projectReadFailure(error);
         if (mapped) {
             if (mapped.status === 404) {
@@ -1913,13 +1918,10 @@ async function decisionRoute(req, res, action) {
         res.status(action === 'request' ? 201 : 200).json(result);
     }
     catch (error) {
+        if (sendProjectAccessRefusal(res, error))
+            return;
         if (error instanceof DecisionInboxError) {
             res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
-            return;
-        }
-        const access = projectAccessFailure(error);
-        if (access) {
-            res.status(access.status).json(access.body);
             return;
         }
         logError('decision_inbox_failed', error);
