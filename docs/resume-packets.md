@@ -24,7 +24,8 @@ including its cursor and receipts, to 2–16 KiB (default 12 KiB); the host rend
 adds its own output receipt and formatting. Use `--output-budget unbounded` to
 preserve the complete packet and cursor. Never accept an output the host reports
 as compacted or omitted. There are at most 50 complete change references per
-packet, 20 selected items per question and 10,000 history events per scan.
+packet and 20 selected items per question. Admission refuses more than 10,000
+selected history events or 16 MiB of serialized history.
 
 `phase: admitted` explicitly acknowledges the existing source prefix; it is not an
 empty delta. `phase: delta` reports `missed`, `returned`, `deferred` and `complete`.
@@ -42,8 +43,11 @@ can safely resume the same cursor without a shared mutable lease. Applications
 that perform side effects must bind their own idempotency keys to both the event
 key and target revision; content alone is not a safe idempotency key.
 
-SDK cursors page the selected source events. Exact SDK authoritative history
-prefixes, hashed in physical version order, validate admission. This follows
+Exact SDK authoritative history snapshots are read only for the selected items.
+Prefixes hashed in physical version order validate admission. The current SDK
+materializes each exact stream before enforcing the packet limit. See
+[authorized project reads](https://github.com/unbraind/pm-web/blob/main/docs/authorized-project-reads.md)
+for the upstream bounded-read dependency. This follows
 pm-context's `since` prefix/ordinal semantics, including backdated appends;
 its unscoped disk checkpoint store is deliberately not used. Deleted, rewritten,
 compacted, mismatched or damaged cursor prefixes return
@@ -55,7 +59,9 @@ raise the budget and retry. `invalid_input`, `not_found`, `view_only` and
 `unavailable` carry typed remedies. No refusal contains a storage diagnostic.
 
 The cursor is encrypted, contains metadata only, and binds the project,
-principal, packet revision, question and selected items. A shared deployment
+principal, effective grant, physical SDK binding, packet revision, question and
+selected items. Cursors from a different provider binding or from before this
+upgrade require a fresh baseline. A shared deployment
 `JWT_SECRET` supports replicas/restarts; rotating it requires reorientation.
 Development without that secret uses a process key, so restarting also requires
 reorientation. The cursor grants no access: project membership and exact packet

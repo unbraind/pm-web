@@ -1,63 +1,61 @@
-# Authorized project item reads
+# Authorized project reads
 
-The item get, historical item, GET search, board, export and calendar feed routes
-use one observational SDK boundary. This is the directory-provider slice of
-[roadmap #260](https://github.com/unbraind/pm-web/issues/260). Native database
-item storage is not implemented by this slice.
+The browser binds item details, point-in-time state, lists, search (GET and
+POST), settings, activity, resume, schema and contract discovery, graph and
+neighbors, evidence, and decision-inbox reads to the current project's SDK
+reader. Whole-corpus views such as board, calendar, export and graph require a
+certified complete read. The account and share database is authorization
+metadata, not a PM item store.
 
-The search UI uses POST search. A fresh POST search checks access before its
-queued CLI call and does not recheck access before returning results. That
-surface remains outside this directory-reader slice.
+The directory adapter is the only supported project store today. It pins the
+physical workspace and tracker after a live grant check, and joins the same
+workspace queue as mutations. It checks the grant and the logical binding after
+waiting and before returning data. Each scoped operation checks the resolved
+directory identities again. A revoked grant returns 404. A change to effective
+permission or to the same-path directory binding returns 409. No scoped reader
+can be used after its callback settles. This is not a cross-store transaction
+or a global snapshot across independently written streams.
 
-`readAuthorizedProject` resolves the current account/share grant before binding
-an SDK reader. Its bounded LRU caches only immutable read capabilities, keyed by
-the normalized principal, project identity, effective permission and directory
-binding. It never caches grants or item values. Routes cannot supply a tracker
-root or dispatch arbitrary commands through the reader.
+## Query and graph contracts
 
-The reader joins the same workspace queue as existing web mutations. The binding
-records the physical paths and the device and inode of the project parent,
-project entry, resolved workspace and resolved tracker. Workspace and tracker
-symlink aliases share that physical tracker queue. SDK and CLI commands keep
-their captured workspace and tracker as long as those directory identities
-still match. The authorized reader rechecks the logical binding and grant
-after waiting and before returning data, and verifies the resolved directories
-before each scoped SDK operation. Revocation returns 404. A change to the
-effective permission, slug or storage binding returns 409 and requires a fresh
-request, including when a directory is replaced at the same path. This also
-applies when a scoped SDK operation detects the change during its read.
-A retarget while the read is queued or running does not follow the
-new target and does not release data from the old target. The final authorization query is the read's admission
-point. It does not promise a transaction spanning account grants and item
-storage, or a global snapshot across independently written item histories.
+- The immutable reader key includes adapter scope, project, principal,
+  effective permission and physical directory identity. List and POST-search
+  continuations authenticate that key and the normalized query around the SDK's
+  own cursor. Restart pagination after upgrading, rotating the session
+  signing secret, or changing the binding. Search POST stays edit-gated
+  because semantic modes can invoke a configured provider.
+- The graph adapts the already-bound certified SDK read to pm-graph's
+  `ProjectionSource` callback. Its complete single-project export keeps the
+  native item ordering and graph fields. The browser substitutes a project
+  slug and ID for physical workspace coordinates. SDK discovery controls the
+  extension badge without importing or provisioning project code. Explicit
+  provisioning and optional Neo4j synchronization are separate operations.
+- Observational item reads disable extension activation. If scan folders cannot
+  be established without executing an extension, the reader refuses to certify
+  the corpus. File-backed runtime schema remains readable. Exact stream or
+  evidence reads do not need whole-project enumeration. Evidence still uses its
+  separate approved-source policy for project documents. Directory-specific
+  optional reports without a matching public SDK result stay on their fixed
+  report adapter. Long-lived filesystem watchers are tracked in [#381](https://github.com/unbraind/pm-web/issues/381).
 
-Every covered GET and HEAD returns `Cache-Control: no-store, private`.
-Extension activation is disabled for item and contract reads; point-in-time
-reads use the SDK replay kernel. Complete views retain the SDK's complete-list
-certificate and pm-web's supplemental output-budget refusal. Scan folders come
-from the SDK's live schema registry. If an enabled extension contributes item
-types whose folders cannot be established without activating code, covered
-reads return 503 rather than certify a partial corpus. File-backed custom
-types remain readable without activation. Storage resolution uses asynchronous
-filesystem operations before queue admission. Missing or corrupt
-trackers fail closed with a safe unavailable response; reads never initialize
-a replacement tracker or expose provider exception text. Failure logs retain
-only an allowlisted preflight reason (such as missing or unreadable) and the
-request middleware's generated request identity.
+## History and backend limits
 
-The public SDK pinned by this package currently accepts `pmRoot`, `cwd`,
-`author` and `noExtensions` in `PmClientOptions`. It does not export a native
-backend handle injection point. Account and share rows in PostgreSQL remain
-access-control metadata, separate from authoritative PM items. Plain-directory
-conformance demonstrates no-Git operation, not no-filesystem operation.
+History pages use one exact SDK stream snapshot, preserve its one-based physical
+positions and reject a changed cursor prefix. The browser gets at most 100 summary
+rows with no raw patches. A missing stream never starts repair or initialization.
+Resume rechecks grant, packet audience and revision together before returning
+data. It refuses to admit more than 10,000 selected events or 16 MiB of serialized
+history. Activity also refuses snapshots over 16 MiB. These are admission limits,
+not I/O or allocation bounds. The shipped SDK still materializes the full stream.
+A synthetic 10,001-entry stream of about 10.75 MB was consumed for both a
+one-row page and an oversized resume refusal. The bounded producer work is
+tracked in [pm-cli #1830](https://github.com/unbraind/pm-cli/issues/1830) and
+[pm-cli #1679](https://github.com/unbraind/pm-cli/issues/1679).
 
-Remaining Feature items with acceptance criteria:
-
-- [Native provider binding and remaining reads](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-provider.toon): upstream handles, complete native conformance, remaining paginated list/settings/history surfaces and observational pm-graph `ProjectionSource` reuse.
-- [Native mutations and idempotency](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-mutations.toon): SDK transactions, decisions, retries, isolation and independent writers.
-- [Durable native history and events](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-events.toon): scoped subscriptions and resume cursors, retention, restart and explicit gap/resync receipts.
-
-Regression coverage uses actual SDK trackers without Git, actual PostgreSQL
-grants, HTTP GET/HEAD, and separate OS processes for concurrent item writes,
-revocation, permission changes and project rebinding. Existing graph and resume
-tests remain in place; this slice does not replace their contracts.
+The pinned SDK (2026.12.2) and the published 2026.12.6 SDK expose directory
+options `pmRoot`, `cwd`, `author` and `noExtensions`, but no native database
+workspace handle. Both returned `tracker_root_missing` in a synthetic
+no-tracker probe. Native backend coverage remains blocked on
+[pm-cli #1587](https://github.com/unbraind/pm-cli/issues/1587) and
+[pm-cli #1588](https://github.com/unbraind/pm-cli/issues/1588).
+Plain-directory conformance is no-Git coverage, not database-backend coverage.

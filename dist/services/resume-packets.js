@@ -1,5 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { listMutationEvents, readHistoryEntries, getHistoryPath } from '@unbrained/pm-cli/sdk';
+import { assertInitializedTracker } from '@unbrained/pm-cli/sdk';
+import { realpathSync, statSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import { PROJECT_HISTORY_MAX_BYTES, readDirectoryHistory } from './project-history.js';
 import { AgentContextError } from '../agent-context.js';
 const fallbackKey = randomBytes(32);
 /** Use the deployment's shared session secret so cursors survive replicas and restarts; rotation requires reorientation. */
@@ -32,37 +35,24 @@ function open(token) {
         return reorient();
     }
 }
-/** Read every selected stream through SDK query cursors; bound work and refuse rather than certify an incomplete scan. */
-async function streams(pmRoot, items, step, authorize) {
-    const result = new Map(items.map(item => [item, []]));
-    let since;
+/** Bound the admitted event set. The current SDK only supplies materialized snapshots (see project read docs). */
+async function streams(source, items, step, authorize) {
+    const result = new Map();
     let count = 0;
-    do {
-        await step('before-sdk-page');
-        await authorize();
-        const page = await listMutationEvents({ pmRoot, item: items, full: true, cursorMode: 'batch', limit: 1000, since });
-        await step('after-sdk-page');
-        count += page.count;
-        if (count > 10000)
-            throw new AgentContextError('unavailable', 'Selected history exceeds the 10000-event scan bound. Narrow the publisher-selected items or ask an operator to review retention before reorienting.', 503);
-        for (const event of page.events)
-            result.get(event.item_id)?.push(event);
-        if (!page.has_more)
-            break;
-        if (!page.next_cursor || page.next_cursor === since)
-            return reorient();
-        since = page.next_cursor;
-    } while (true);
-    for (const item of result.keys()) {
+    let bytes = 0;
+    for (const item of items) {
         await step('before-authoritative-read');
         await authorize();
-        const authoritative = await readHistoryEntries(getHistoryPath(pmRoot, item), item);
+        const snapshot = await source.history(item);
         await step('after-authoritative-read');
-        // The SDK index is disposable. Verify exact authoritative entries before certifying its prefix.
-        // A racing append is included by physical version even if its timestamp is behind the SDK cursor.
-        result.set(item, authoritative.map((entry, i) => ({ item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op, patch_count: entry.patch.length, entry })));
-        if ([...result.values()].reduce((sum, entries) => sum + entries.length, 0) > 10000)
-            throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to keep retained history within 10000 events, then retry.', 503);
+        count += snapshot.entries.length;
+        bytes += snapshot.bytes;
+        if (count > 10000 || bytes > PROJECT_HISTORY_MAX_BYTES)
+            throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
+        result.set(item, snapshot.entries.map((entry, i) => ({
+            item_id: item, version: i + 1, ts: entry.ts, author: entry.author, type: entry.op,
+            patch_count: entry.patch.length, entry,
+        })));
     }
     return result;
 }
@@ -87,7 +77,7 @@ function measure(packet) {
  * Only returned rows advance the encrypted frontier. Replaying an old cursor returns stable event keys,
  * while advancing the accepted cursor delivers each immutable event once, including backdated appends.
  */
-export async function buildResumePacket(pmRoot, binding, options, authorize, step = async () => { }) {
+export async function buildResumePacketFromHistory(history, binding, options, authorize, step = async () => { }) {
     await step('before-authorization');
     const scope = await authorize();
     await step('after-authorization');
@@ -99,11 +89,11 @@ export async function buildResumePacket(pmRoot, binding, options, authorize, ste
     const budget = options.budget ?? 12288;
     if (!Number.isSafeInteger(budget) || budget < 2048 || budget > 16384)
         throw new AgentContextError('invalid_input', 'Supply a UTF-8 JSON budget from 2048 to 16384 bytes.', 400);
-    const identity = digest([binding, items, scope.question]);
+    const identity = digest([history.scope, binding, items, scope.question]);
     const previous = options.cursor === undefined ? undefined : open(options.cursor);
     if (previous && (previous.binding !== identity || previous.streams.length !== items.length || previous.streams.some((row, i) => row.item !== items[i])))
         return reorient();
-    const source = await streams(pmRoot, items, step, authorize);
+    const source = await streams(history, items, step, authorize);
     const frontier = items.map((item, i) => {
         const rows = source.get(item);
         if (!rows.length && !previous)
@@ -145,5 +135,60 @@ export async function buildResumePacket(pmRoot, binding, options, authorize, ste
         return reorient();
     // Authorization above is the read's linearization point; no asynchronous work follows it.
     return packet;
+}
+/** Compatibility entry point for a caller that already authorizes access to one explicit tracker. */
+export async function buildResumePacket(pmRoot, binding, options, authorize, step) {
+    const scope = await authorize();
+    if (scope.id !== binding.id || scope.revision !== binding.revision)
+        return reorient();
+    // Explicit-root callers need not use the canonical directory name.
+    const source = await bindExplicitResumeRoot(pmRoot);
+    const result = await buildResumePacketFromHistory(source, binding, options, authorize, step);
+    await source.assertCurrent();
+    const current = await authorize();
+    if (current.id !== binding.id || current.revision !== binding.revision)
+        return reorient();
+    source.assertIdentity();
+    return result;
+}
+/** Preserve the SDK's explicit-directory entry point without rediscovering a caller's workspace from cwd. */
+async function bindExplicitResumeRoot(root) {
+    await assertInitializedTracker(root);
+    /** Revalidation checks only physical directory identity. The SDK owns all tracker contents. */
+    async function identity() {
+        const tracker = await realpath(root);
+        const { dev, ino } = await stat(tracker, { bigint: true });
+        return { tracker, device: dev.toString(), inode: ino.toString() };
+    }
+    const admitted = await identity();
+    const scope = digest(['sdk-directory/v1', admitted]);
+    /** Detect a replaced tracker before reading or releasing a resume result. */
+    async function assertCurrent() {
+        const current = await identity().catch(() => undefined);
+        if (!current || digest(['sdk-directory/v1', current]) !== scope)
+            return reorient();
+        await assertInitializedTracker(admitted.tracker);
+    }
+    return {
+        scope,
+        assertCurrent,
+        /** Recheck only directory metadata after the caller's final authorization await. */
+        assertIdentity() {
+            try {
+                const tracker = realpathSync(root);
+                const { dev, ino } = statSync(tracker, { bigint: true });
+                if (tracker === admitted.tracker && dev.toString() === admitted.device && ino.toString() === admitted.inode)
+                    return;
+            }
+            catch {
+                // A vanished or unreadable directory no longer matches the admitted scope.
+            }
+            return reorient();
+        },
+        async history(item) {
+            await assertCurrent();
+            return readDirectoryHistory(admitted.tracker, item);
+        },
+    };
 }
 //# sourceMappingURL=resume-packets.js.map

@@ -1,6 +1,5 @@
-import path from 'node:path';
-import { getProjectDir } from '../services/pm-runner.js';
-import { buildResumePacket } from '../services/resume-packets.js';
+import { ProjectReadError, readAuthorizedProject } from '../services/authorized-project-reads.js';
+import { buildResumePacketFromHistory } from '../services/resume-packets.js';
 import { verifyProjectAccess } from './projects.js';
 import { routeParam } from './route-params.js';
 import { AgentContextError } from '../agent-context.js';
@@ -23,18 +22,31 @@ async function contextRoute(req, res, action) {
         if (action === 'publish' && access.permission !== 'edit')
             throw new AgentContextError('view_only', 'Ask a project editor to publish a consented packet.', 403);
         const body = req.body;
-        const result = action === 'resume' ? await buildResumePacket(path.join(getProjectDir(access.ownerUserId, access.slug), '.agents', 'pm'), { project, principal, id: uuid(routeParam(req, 'packetId')), revision: uuid(req.query.revision) }, { ...(req.query.cursor === undefined ? {} : { cursor: typeof req.query.cursor === 'string' ? req.query.cursor : '' }), budget: req.query.budget === undefined ? 12288 : Number(req.query.budget) }, async () => {
-            if (!await verifyProjectAccess(principal, project))
-                hiddenContext();
-            return getAgentContext(project, principal, uuid(routeParam(req, 'packetId')), uuid(req.query.revision));
-        }) : action === 'list' ? await listAgentContexts(project, principal, req.query.offset === undefined ? 0 : typeof req.query.offset === 'string' && /^\d+$/.test(req.query.offset) ? Number(req.query.offset) : Number.NaN)
+        if (action === 'resume') {
+            const id = uuid(routeParam(req, 'packetId'));
+            const revision = uuid(req.query.revision);
+            // Preserve the typed stale-revision refusal before opening a bound provider.
+            await getAgentContext(project, principal, id, revision);
+            const result = await readAuthorizedProject(principal, project, reader => buildResumePacketFromHistory(reader, { project, principal, id, revision }, {
+                ...(req.query.cursor === undefined ? {} : { cursor: typeof req.query.cursor === 'string' ? req.query.cursor : '' }),
+                budget: req.query.budget === undefined ? 12288 : Number(req.query.budget),
+            }, () => getAgentContext(project, principal, id, revision)), undefined, { exact: true, packet: { id, revision } });
+            res.json(result);
+            return;
+        }
+        const result = action === 'list' ? await listAgentContexts(project, principal, req.query.offset === undefined ? 0 : typeof req.query.offset === 'string' && /^\d+$/.test(req.query.offset) ? Number(req.query.offset) : Number.NaN)
             : action === 'get' ? await getAgentContext(project, principal, uuid(routeParam(req, 'packetId')), uuid(req.query.revision))
                 : action === 'revoke' ? await revokeAgentContext(project, principal, uuid(routeParam(req, 'packetId')), uuid(body?.revision))
                     : await publishAgentContext(project, principal, body, body?.id === undefined && body?.revision === undefined ? undefined : { id: uuid(body?.id), revision: uuid(body?.revision) });
         res.status(action === 'publish' ? 201 : 200).json(result);
     }
     catch (error) {
-        const refusal = error instanceof AgentContextError ? error : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
+        const refusal = error instanceof AgentContextError ? error
+            : error instanceof ProjectReadError && error.status === 404
+                ? new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404)
+                : error instanceof ProjectReadError
+                    ? new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', 409)
+                    : new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
         res.status(refusal.status).json({ error: refusal.message, code: refusal.code, remedy: refusal.remedy });
     }
 }

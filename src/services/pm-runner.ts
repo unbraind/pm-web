@@ -308,6 +308,20 @@ async function runPinnedProcess(
   return runProcess(storage.workspace, args, { ...options, pmPath: storage.tracker });
 }
 
+/** These report commands have no equivalent public read result in the pinned SDK. */
+export async function runPinnedProjectReport(storage: PinnedProjectStorage, report: "comments-audit" | "dedupe-audit"): Promise<unknown> {
+  if (report === "dedupe-audit") {
+    const { settings } = await readSettingsWithMetadata(storage.tracker);
+    const { effective } = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
+    if (!effective.some(extension => extension.name === "builtin-governance-audit")) {
+      return { duplicates: [], available: false, code: "provider_unavailable" };
+    }
+  }
+  const result = await runPinnedProcess(storage, ["--json", report]);
+  if (!result.ok) throw new Error("Project report unavailable");
+  return JSON.parse(result.stdout) as unknown;
+}
+
 /** Resolve aliases and dangling targets; unresolvable paths retain a non-throwing lexical identity. */
 async function physicalWorkspacePath(workspace: string): Promise<string> {
   const absolute = path.resolve(workspace);
@@ -1148,21 +1162,7 @@ export async function readCompletePmItems(
       const result = noExtensions
         ? await readObservationalCompleteList(storage, includeBody)
         : await readCompletePinnedItems(storage, includeBody);
-      if (sourceOrder) {
-        // Only identifiers/order come from this light scan; heavy collections stay in certified rows.
-        await assertPhysicalProjectStorage(storage);
-        const sourceItems = await listAllItemMetadataLight(storage.tracker);
-        const certifiedById = new Map(result.items.map((item) => [item.id, item]));
-        const items = sourceItems.map((item) => {
-          const certified = certifiedById.get(item.id);
-          if (!certified) throw new Error("Graph source changed during the certified read");
-          certifiedById.delete(item.id);
-          return certified;
-        });
-        if (certifiedById.size > 0) throw new Error("Graph source changed during the certified read");
-        return { ok: true, result: { ...result, items } };
-      }
-      return { ok: true, result };
+      return { ok: true, result: sourceOrder ? await orderCertifiedProjectItems(storage, result) : result };
     } catch (error) {
       const stderr = error instanceof Error ? error.message : String(error);
       if (error instanceof PmCliError || isPmCliExpectedError(error)) {
@@ -1173,17 +1173,19 @@ export async function readCompletePmItems(
   }, onStoragePinned);
 }
 
-/**
- * Read a workspace's parsed `settings.json` for the search-tuning resolvers.
- * Returns `{}` when absent so resolvers fall back to their built-in defaults.
- */
-export async function readPmSettings(userId: string, slug: string): Promise<unknown> {
-  const settingsPath = path.join(getProjectDir(userId, slug), ".agents", "pm", "settings.json");
-  try {
-    return JSON.parse(await fs.promises.readFile(settingsPath, "utf8"));
-  } catch {
-    return {};
-  }
+/** Preserve SDK store order for the graph without using light rows as authoritative content. */
+export async function orderCertifiedProjectItems(storage: PinnedProjectStorage, result: PmCompleteListResult): Promise<PmCompleteListResult> {
+  await assertPhysicalProjectStorage(storage);
+  const sourceItems = await listAllItemMetadataLight(storage.tracker);
+  const certifiedById = new Map(result.items.map(item => [item.id, item]));
+  const items = sourceItems.map(item => {
+    const certified = certifiedById.get(item.id);
+    if (!certified) throw new Error("Graph source changed during the certified read");
+    certifiedById.delete(item.id);
+    return certified;
+  });
+  if (certifiedById.size > 0) throw new Error("Graph source changed during the certified read");
+  return { ...result, items };
 }
 
 /**

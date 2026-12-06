@@ -1,4 +1,4 @@
-import { type PmRunResult } from './pm-runner.ts';
+import { type ProjectHistorySnapshot } from './project-history.ts';
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
     index: number;
@@ -29,14 +29,8 @@ export declare class ItemHistoryError extends Error {
 export declare function normalizeItemHistory(value: unknown): ItemHistoryRow[];
 /** Require the documented page size before any host read. */
 export declare function itemHistoryLimit(value: unknown): number;
-/**
- * Read latest entries with a limit and page backwards by physical stream index.
- * Supported hosts have no backwards history cursor: older pages re-read only
- * the required latest suffix. The HTTP response always has at most limit rows
- * with bounded strings and no patches. A head probe only sizes the suffix:
- * the suffix itself must prove complete coverage of the requested interval.
- */
-export declare function readItemHistoryPage(run: (args: string[]) => Promise<PmRunResult>, itemId: string, projectId: string, query: {
+/** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
+export declare function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: {
     limit?: unknown;
     cursor?: unknown;
 }): Promise<ItemHistoryPage>;

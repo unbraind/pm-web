@@ -68,6 +68,8 @@ export declare function getProjectDir(userId: string, slug: string): string;
  * therefore means "the row is absent", which is safe to cache.
  */
 export declare function resolveProjectDir(projectId: string): Promise<string | null>;
+/** These report commands have no equivalent public read result in the pinned SDK. */
+export declare function runPinnedProjectReport(storage: PinnedProjectStorage, report: "comments-audit" | "dedupe-audit"): Promise<unknown>;
 /** Exact filesystem object identity; decimal strings preserve 64-bit inode values in serializable pins. */
 interface StorageEntryStamp {
     readonly device: string;
@@ -374,11 +376,8 @@ export declare function readObservationalCompleteList(storage: PinnedProjectStor
  * @returns A discriminated success result with certified rows, or a failure.
  */
 export declare function readCompletePmItems(userId: string, slug: string, includeBody?: boolean, noExtensions?: boolean, sourceOrder?: boolean, onStoragePinned?: () => void): Promise<PmCompleteListRunResult>;
-/**
- * Read a workspace's parsed `settings.json` for the search-tuning resolvers.
- * Returns `{}` when absent so resolvers fall back to their built-in defaults.
- */
-export declare function readPmSettings(userId: string, slug: string): Promise<unknown>;
+/** Preserve SDK store order for the graph without using light rows as authoritative content. */
+export declare function orderCertifiedProjectItems(storage: PinnedProjectStorage, result: PmCompleteListResult): Promise<PmCompleteListResult>;
 /**
  * Run a pm command against a project workspace.
  *

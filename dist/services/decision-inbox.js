@@ -126,7 +126,11 @@ async function readPlan(pmRoot, id) {
 }
 /** Capture pending requests once through the SDK; aggregates must consume this instead of refreshing offset pages. */
 export async function readDecisionInboxSnapshot(pmRoot) {
-    const corpus = await listAllComplete({}, { pmRoot, noExtensions: true }).catch(() => {
+    return await decisionInboxSnapshot(() => listAllComplete({}, { pmRoot, noExtensions: true }));
+}
+/** Project pending records from the caller's certified, scope-bound SDK capability. */
+async function decisionInboxSnapshot(read) {
+    const corpus = await read().catch(() => {
         throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
     });
     const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))
@@ -135,10 +139,14 @@ export async function readDecisionInboxSnapshot(pmRoot) {
 }
 /** Render a bounded live page from one captured corpus without changing the aggregate source. */
 export async function listDecisionInbox(pmRoot, options = {}) {
+    return listDecisionInboxFrom(() => listAllComplete({}, { pmRoot, noExtensions: true }), options);
+}
+/** Render a pending page without taking a directory path from the browser route. */
+export async function listDecisionInboxFrom(read, options = {}) {
     const limit = options.limit ?? 20, offset = options.offset ?? 0;
     if (!Number.isInteger(limit) || limit < 1 || limit > 50 || !Number.isSafeInteger(offset) || offset < 0)
         invalid();
-    const requests = await readDecisionInboxSnapshot(pmRoot);
+    const requests = await decisionInboxSnapshot(read);
     const page = [];
     let bytes = 256;
     for (const request of requests.slice(offset, offset + limit)) {

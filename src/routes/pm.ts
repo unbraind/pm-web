@@ -2,13 +2,13 @@ import { registerEvidenceInspectionRoutes } from './evidence-inspection.ts';
 import { registerPermissionImpactRoutes } from './permission-impact.ts';
 import { registerContractExplorerRoutes } from './contract-explorer.ts';
 import { registerAgentContextRoutes } from './agent-context.ts';
-import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision, type DecisionActor, type DecisionRequestInput, type DecisionResponseInput } from '../services/decision-inbox.ts';
+import { DecisionInboxError, decisionInboxNumber, listDecisionInboxFrom, requestDecision, respondToDecision, type DecisionActor, type DecisionRequestInput, type DecisionResponseInput } from '../services/decision-inbox.ts';
 import { readMaintenanceCapabilities, type MaintenanceAction } from "../services/maintenance-providers.ts";
 import { logError, logEvent } from "../observability.ts";
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { readProjectGraph, type ProjectGraph } from "../services/project-graph.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
-import { ensureGraphExtension, getProjectDir, runPm, projectExists, readPmSettings, PmCliError, isPmCliExpectedError, EXIT_CODE, type PmRunResult } from "../services/pm-runner.ts";
+import { ensureGraphExtension, getProjectDir, runPm, PmCliError, isPmCliExpectedError, EXIT_CODE, type PmRunResult } from "../services/pm-runner.ts";
 // The search-tuning resolvers live only on the narrow sdk/query entrypoint — the
 // aggregate sdk barrel documents itself as re-exporting every supported export but
 // omits 45 of them, these three included (upstream: unbraind/pm-cli#740).
@@ -17,15 +17,15 @@ import {
   resolveSearchScoreThreshold,
   resolveHybridSemanticWeight,
 } from "@unbrained/pm-cli/sdk/query";
-import { QUERY_CURSOR_CONTRACT, runWithAgentSessionContext, type AgentSessionContext } from "@unbrained/pm-cli/sdk";
+import { WORKSPACE_HISTORY_ID, runWithAgentSessionContext, type AgentSessionContext } from "@unbrained/pm-cli/sdk";
 import { boardColumns, filterItemsByQuery } from "../board.ts";
 import { buildIcsCalendar, type CalendarItem } from "../ical.ts";
 import { verifyProjectAccess } from "./projects.ts";
 import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView, getProjectPresence, canResumeFanout, heartbeatFanout, mutationEventIdentity, type SSEEvent } from "../services/sse.ts";
-import { singleFlightMutationPage } from "../services/history-read-gate.ts";
-import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, type ProjectItemReader } from '../services/authorized-project-reads.ts';
+import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, type ProjectItemReader, type ProjectReadAction } from '../services/authorized-project-reads.ts';
+import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.ts";
 import type { ProjectAccess } from '../services/project-access.ts';
-import { ItemHistoryError, readItemHistoryPage } from '../services/item-history.ts';
+import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
@@ -97,9 +97,9 @@ const BASE64URL_CURSOR_PATTERN = /^[A-Za-z0-9_-]+$/;
 function validateCursor(raw: unknown): { cursor?: string; error?: string } {
   if (raw === undefined || raw === null || raw === "") return {};
   const cursor = String(raw);
-  if (cursor.length > QUERY_CURSOR_CONTRACT.max_length) {
+  if (cursor.length > PROJECT_CURSOR_MAX_LENGTH) {
     return {
-      error: `Pagination cursor exceeds the maximum length of ${QUERY_CURSOR_CONTRACT.max_length} characters.`,
+      error: `Pagination cursor exceeds the maximum length of ${PROJECT_CURSOR_MAX_LENGTH} characters.`,
     };
   }
   if (!BASE64URL_CURSOR_PATTERN.test(cursor)) {
@@ -312,8 +312,7 @@ async function syncGraphToNeo4j(
 /** Validate graph configuration before assembling a project graph or provisioning its extension. */
 async function syncProjectGraph(project: ProjectRef): Promise<{ syncedNodes: number; syncedRelationships: number }> {
   requireNeo4jCredentials();
-  const extensionGraph = await pmGraphExtensionGraphForProject(project);
-  const graph = extensionGraph.graph ?? (await readProjectGraph(project.ownerUserId, project.slug)).graph;
+  const { graph } = await readProjectGraph(project.ownerUserId, project.slug);
   return syncGraphToNeo4j(graph, graphProjectKey(project));
 }
 
@@ -399,41 +398,7 @@ function itemsFromCompleteList(parsed: unknown): PmItem[] {
   return ((((parsed as { items?: PmItem[] } | undefined)?.items) ?? []) as PmItem[]);
 }
 
-/**
- * Fetch a project graph from the `pm-graph` extension, when installed.
- *
- * Used only by edit-protected graph sync. Provisions the extension if needed,
- * then runs `pm-graph export --json` and parses its output. Returns
- * `{ graph }` when the extension produced valid JSON with a graph, otherwise an
- * `{ error }` so the caller can fall back to a pm-web-built graph.
- *
- * @param project - The owner/slug/prefix reference.
- * @returns The extension graph, or an error reason.
- */
-async function pmGraphExtensionGraphForProject(project: ProjectRef): Promise<{ graph?: ProjectGraph; error?: string }> {
-  const provision = await ensureGraphExtension(project.ownerUserId, project.slug);
-  if (!provision.ok) return { error: provision.error };
 
-  const extensionResult = await projectPm(project, ["pm-graph", "export", "--json"], false);
-  let extensionData: { graph?: ProjectGraph } | undefined;
-  if (extensionResult.ok && extensionResult.stdout) {
-    try {
-      extensionData = JSON.parse(extensionResult.stdout) as { graph?: ProjectGraph };
-    } catch {
-      return { error: "pm-graph export returned invalid JSON." };
-    }
-  }
-  if (extensionResult.ok && extensionData?.graph) {
-    return {
-      graph: {
-        ...extensionData.graph,
-        source: "pm-graph",
-      },
-    };
-  }
-
-  return { error: extensionResult.stderr || extensionResult.stdout || "pm-graph export did not return a graph." };
-}
 
 // Verify project access (owner or shared) and return slug + ownerUserId for pm-runner
 function verifyProject(
@@ -471,6 +436,7 @@ async function requireProject(req: AuthRequest, res: Response): Promise<ProjectR
  * @internal
  */
 export function projectReadFailure(error: unknown): { status: number; body: { error: string } } | undefined {
+  if (error instanceof ProjectQueryCursorError) return { status: 400, body: { error: error.message } };
   if (error instanceof ProjectReadError) return { status: error.status, body: { error: error.message } };
   if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.NOT_FOUND) return { status: 404, body: { error: 'Item not found' } };
   if ((error instanceof PmCliError || isPmCliExpectedError(error)) && error.exitCode === EXIT_CODE.USAGE) return { status: 400, body: { error: 'Invalid item id or historical reference' } };
@@ -516,45 +482,26 @@ function projectPm(project: ProjectRef, args: string[], jsonOutput?: boolean, ag
   });
 }
 
-/**
- * Shared body of the cursor-paginated list endpoints.
- *
- * Copies the base arguments, appends each filter flag whose query value is
- * present, validates the `after` cursor (sending the shared 400 body when it
- * is malformed), and maps a USAGE exit to a 400. Returns the command result
- * so the caller can send its success or failure payload, or `undefined`
- * after an error response has already been sent.
- *
- * @param res - Response used for the cursor and USAGE error bodies.
- * @param project - Verified project that owns the workspace.
- * @param baseArgs - Command and fixed arguments; copied, never mutated.
- * @param flags - Ordered `[flag, value]` pairs appended when `value` is present.
- * @param after - Raw `after` query value to validate as a pagination cursor.
- * @returns The pm result, or `undefined` after an error response was sent.
- */
-async function runCursorList(
-  res: Response,
-  project: ProjectRef,
-  baseArgs: string[],
-  flags: ReadonlyArray<readonly [flag: string, value: string | undefined]>,
-  after: string | undefined,
-): Promise<PmRunResult | undefined> {
-  const args = [...baseArgs];
-  for (const [flag, value] of flags) {
-    if (value) args.push(flag, value);
+/** Forward fixed list filters and scoped cursor through the authorized SDK provider. */
+async function sendCursorList(req: AuthRequest, res: Response, action: Parameters<ProjectItemReader["list"]>[0], filters: readonly string[], all = false): Promise<void> {
+  const cursor = validateCursor(req.query["after"]);
+  if (cursor.error) {
+    res.status(400).json({ error: cursor.error, items: [] });
+    return;
   }
-  const cursorResult = validateCursor(after);
-  if (cursorResult.error) {
-    res.status(400).json({ error: cursorResult.error, items: [] });
-    return undefined;
+  const options: Record<string, string | boolean> = all ? { all: true } : {};
+  for (const key of filters) {
+    const value = req.query[key];
+    if (typeof value === "string" && value) options[key] = value;
   }
-  if (cursorResult.cursor) args.push("--after", cursorResult.cursor);
-  const result = await projectPm(project, args, true);
-  if (!result.ok && result.exitCode === EXIT_CODE.USAGE) {
-    res.status(400).json({ error: result.stderr, items: [] });
-    return undefined;
-  }
-  return result;
+  const result = await projectItemRead(req, res, reader => reader.list(action, options, cursor.cursor));
+  if (result) res.json(result.value);
+}
+
+/** Send an observational native action using only route-owned options. */
+async function sendProjectRead(req: AuthRequest, res: Response, action: ProjectReadAction, options?: Record<string, string>): Promise<void> {
+  const result = await projectItemRead(req, res, reader => reader.command(action, options));
+  if (result) res.json(result.value);
 }
 
 /**
@@ -619,21 +566,23 @@ async function emitItemEvent(
   const projectId = routeParam(req, "projectId");
   signalMutationRead(projectId);
   try {
-    const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), ".agents", "pm");
-    let since = result.mutationSince;
-    for (;;) {
-      const page = await singleFlightMutationPage({ pmRoot, item: itemId, since, limit: 1000, full: true });
-      for (const event of page.events) {
-        if (!result.mutationEpisodeId || event.entry?.agent_episode?.id !== result.mutationEpisodeId) continue;
-        broadcastProjectEvent(projectId, {
-          id: mutationEventIdentity(event), type,
-          data: { itemId, userId: req.user!.userId, author, surface: "pm-web" },
-        });
+    const events = await readAuthorizedProject(req.user!.userId, projectId, async (reader, access) => {
+      if (access.permission !== "edit" || access.ownerUserId !== project.ownerUserId || access.slug !== project.slug) return [];
+      const receipts: SSEEvent[] = [];
+      let since = result.mutationSince;
+      for (;;) {
+        const page = await reader.mutationPage(itemId, since);
+        for (const event of page.events) {
+          if (!result.mutationEpisodeId || event.entry?.agent_episode?.id !== result.mutationEpisodeId) continue;
+          receipts.push({ id: mutationEventIdentity(event), type,
+            data: { itemId, userId: req.user!.userId, author, surface: "pm-web" } });
+        }
+        if (!page.has_more) return receipts;
+        if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
+        since = page.next_cursor;
       }
-      if (!page.has_more) break;
-      if (!page.next_cursor || page.next_cursor === since) throw new Error("Mutation announcement pagination made no progress");
-      since = page.next_cursor;
-    }
+    });
+    for (const event of events) broadcastProjectEvent(projectId, event);
   } catch (error) {
     // The durable follower retries committed facts; a read failure must neither
     // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
@@ -772,12 +721,9 @@ function pushTitleDescArgs(args: string[], body: Record<string, string>): void {
 // Returns runtime types/statuses from `pm contracts --json` so the frontend
 // stays in sync with whatever pm CLI version + extensions are installed.
 router.get("/schema", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["contracts", "--json"], true);
-  const contracts = result.ok && result.parsed ? (result.parsed as Record<string, unknown>) : null;
-  const rt = contracts?.["runtime_schema"] as Record<string, unknown> | undefined;
+  const result = await projectItemRead(req, res, reader => reader.contracts());
+  if (!result) return;
+  const rt = result.value.runtime_schema;
   res.json({
     types: Array.isArray(rt?.["types"]) ? rt["types"] : [],
     statuses: Array.isArray(rt?.["statuses"]) ? rt["statuses"] : [],
@@ -896,21 +842,10 @@ router.post("/items/:itemId/history-repair", async (req: AuthRequest, res) => {
 
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
-for (const route of [
-  { path: "/list", args: ["list"], filters: ["status", "type", "limit", "priority", "sprint", "release", "assignee"] },
-  { path: "/list-all", args: ["list", "--all"], filters: ["type", "limit"] },
-]) {
-  router.get(route.path, async (req: AuthRequest, res) => {
-    const project = await requireProject(req, res);
-    if (!project) return;
-
-    const query = req.query as Record<string, string>;
-    const flags = route.filters.map((key): [string, string | undefined] => [`--${key}`, query[key]]);
-    const result = await runCursorList(res, project, route.args, flags, query.after);
-    if (!result) return;
-    res.json(result.ok ? (result.parsed || {}) : { error: result.stderr, items: [] });
-  });
-}
+router.get("/list", (req: AuthRequest, res) =>
+  sendCursorList(req, res, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
+router.get("/list-all", (req: AuthRequest, res) =>
+  sendCursorList(req, res, "list", ["type", "limit"], true));
 
 // GET /api/projects/:projectId/pm/board
 // Kanban board: items grouped into columns by the workspace's runtime statuses
@@ -1100,21 +1035,12 @@ router.post("/comments/:itemId", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/comments/:itemId
-router.get("/comments/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["comments", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { comments: [] });
-});
+router.get("/comments/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "comments", { id: routeParam(req, "itemId") }));
 
 // GET /api/projects/:projectId/pm/notes/:itemId
-router.get("/notes/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["notes", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { notes: [] });
-});
+router.get("/notes/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "notes", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/notes/:itemId
 router.post("/notes/:itemId", async (req: AuthRequest, res) => {
@@ -1127,107 +1053,46 @@ router.post("/notes/:itemId", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/context
-router.get("/context", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const { depth } = req.query as Record<string, string>;
-  const validDepths = ["brief", "standard", "deep"];
-  const resolvedDepth = validDepths.includes(depth) ? depth : "standard";
-
-  const result = await projectPm(project, ["context", "--depth", resolvedDepth], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
+router.get("/context", (req: AuthRequest, res) => {
+  const depth = String(req.query["depth"] ?? "");
+  return sendProjectRead(req, res, "context", { depth: ["brief", "standard", "deep"].includes(depth) ? depth : "standard" });
 });
 
 // GET /api/projects/:projectId/pm/activity
-router.get("/activity", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const { limit } = req.query as Record<string, string>;
-  const args = ["activity"];
-  if (limit) args.push("--limit", limit);
-
-  const result = await projectPm(project, args, true);
-  res.json(result.ok ? (result.parsed || {}) : { activity: [] });
+router.get("/activity", (req: AuthRequest, res) => {
+  const limit = req.query["limit"];
+  return sendProjectRead(req, res, "activity", typeof limit === "string" ? { limit } : {});
 });
 
 // GET /api/projects/:projectId/pm/stats
-router.get("/stats", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["stats"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+router.get("/stats", (req: AuthRequest, res) => sendProjectRead(req, res, "stats"));
 
 // GET /api/projects/:projectId/pm/aggregate
-router.get("/aggregate", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["aggregate"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+router.get("/aggregate", (req: AuthRequest, res) => sendProjectRead(req, res, "aggregate"));
 
 // POST /api/projects/:projectId/pm/search
 router.post("/search", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const body = req.body as Record<string, unknown>;
-  const query = typeof body["query"] === "string" ? body["query"] : "";
-  const mode = typeof body["mode"] === "string" ? body["mode"] : "";
-  if (!query?.trim()) { res.status(400).json({ error: "Search query is required" }); return; }
-
-  const validModes = ["keyword", "semantic", "hybrid"];
-  const safeMode = validModes.includes(mode) ? mode : "hybrid";
-
-  // Adopt the sdk/query search-tuning resolvers: read the workspace settings and
-  // resolve the bounded max-results, score threshold, and hybrid semantic weight
-  // from the same defaults the pm CLI applies. Explicit per-request overrides
-  // (limit / minScore / semanticWeight) win over the workspace defaults so the
-  // browser can still narrow a page.
-  const settings = (await readPmSettings(project.ownerUserId, project.slug));
-  const resolvedLimit = boundedNumber(
-    body["limit"],
-    resolveSearchMaxResults(settings),
-    1,
-    500,
-    true,
-  );
-  const resolvedMinScore = boundedNumber(
-    body["minScore"],
-    resolveSearchScoreThreshold(settings),
-    0,
-    1_000_000,
-  );
-  const resolvedSemanticWeight = boundedNumber(
-    body["semanticWeight"],
-    resolveHybridSemanticWeight(settings),
-    0,
-    1,
-  );
-
-  const cursorResult = validateCursor(body["after"]);
-  if (cursorResult.error) {
-    res.status(400).json({ error: cursorResult.error, results: [] });
+  const body = req.body as Record<string, unknown> | undefined;
+  const query = typeof body?.["query"] === "string" ? body["query"].trim() : "";
+  if (!query) { res.status(400).json({ error: "Search query is required" }); return; }
+  const mode = typeof body?.["mode"] === "string" ? body["mode"] : "";
+  const safeMode = ["keyword", "semantic", "hybrid"].includes(mode) ? mode : "hybrid";
+  const cursor = validateCursor(body?.["after"]);
+  if (cursor.error) {
+    res.status(400).json({ error: cursor.error, results: [] });
     return;
   }
-
-  const args = ["search", "--mode", safeMode, "--limit", String(resolvedLimit), "--min-score", String(resolvedMinScore), "--semantic-weight", String(resolvedSemanticWeight)];
-  if (cursorResult.cursor) args.push("--after", cursorResult.cursor);
-  args.push("--", ...query.trim().split(/\s+/));
-
-  const result = await projectPm(project, args, true);
-  if (!result.ok) {
-    res.status(pmErrorStatus(result)).json({
-      error: result.stderr || "Search failed. Check that Ollama is reachable and the configured embedding model is available.",
-      results: [],
-    });
-    return;
-  }
-  res.json(result.parsed || {});
+  const result = await projectItemRead(req, res, async (reader, access) => {
+    if (access.permission !== "edit") throw new ProjectReadError(403);
+    const settings = await reader.settings();
+    return reader.search(query, {
+      mode: safeMode,
+      limit: String(boundedNumber(body?.["limit"], resolveSearchMaxResults(settings), 1, 500, true)),
+      minScore: boundedNumber(body?.["minScore"], resolveSearchScoreThreshold(settings), 0, 1_000_000),
+      semanticWeight: boundedNumber(body?.["semanticWeight"], resolveHybridSemanticWeight(settings), 0, 1),
+    }, cursor.cursor);
+  });
+  if (result) res.json(result.value);
 });
 
 // GET /api/projects/:projectId/pm/calendar
@@ -1273,13 +1138,7 @@ router.get("/calendar.ics", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/health
-router.get("/health", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["health"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+router.get("/health", (req: AuthRequest, res) => sendProjectRead(req, res, "health"));
 
 // POST /api/projects/:projectId/pm/append/:itemId
 router.post("/append/:itemId", async (req: AuthRequest, res) => {
@@ -1294,28 +1153,31 @@ router.post("/append/:itemId", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/history/:itemId
 router.get("/history/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
+  res.setHeader("Cache-Control", "no-store, private");
+  const itemId = routeParam(req, "itemId");
   try {
-    res.json(await readItemHistoryPage(args => projectPm(project, args, true), routeParam(req, 'itemId'), routeParam(req, 'projectId'), req.query));
+    const result = await readAuthorizedProject(req.user!.userId, routeParam(req, "projectId"), reader =>
+      readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query), undefined, { exact: itemId.trim() === WORKSPACE_HISTORY_ID });
+    res.json(result);
   } catch (error) {
     if (error instanceof ItemHistoryError) {
       res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
       return;
     }
-    res.status(503).json({ error: 'Item history is temporarily unavailable.', code: 'history_unavailable', remedy: 'Retry after checking tracker availability and history integrity.' });
+    const mapped = projectReadFailure(error);
+    if (mapped) {
+      if (mapped.status === 404 && !(error instanceof ProjectReadError)) {
+        res.status(404).json({ error: "The item history was not found.", code: "history_not_found", remedy: "Refresh the item list and select an existing item." });
+      } else res.status(mapped.status).json(mapped.body);
+      return;
+    }
+    res.status(503).json({ error: "Item history is temporarily unavailable.", code: "history_unavailable", remedy: "Retry after checking tracker availability and history integrity." });
   }
 });
 
 // GET /api/projects/:projectId/pm/deps/:itemId
-router.get("/deps/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["deps", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { deps: [] });
-});
+router.get("/deps/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "deps", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/deps/:itemId
 router.post("/deps/:itemId", async (req: AuthRequest, res) => {
@@ -1373,18 +1235,11 @@ router.delete("/rel", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/graph
 router.get("/graph", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  try {
-    res.json({
-      ok: true,
-      canProvision: project.permission === "edit",
-      ...await readProjectGraph(project.ownerUserId, project.slug),
-    });
-  } catch (err: unknown) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
+  const result = await projectItemRead(req, res, async (reader, access) => {
+    const { graph, extensionAvailable } = await reader.graph();
+    return { ok: true, canProvision: access.permission === "edit", graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
+  });
+  if (result) res.json(result.value);
 });
 
 // POST /api/projects/:projectId/pm/graph/provision
@@ -1434,19 +1289,14 @@ router.post("/graph/sync", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/graph/neighbors/:nodeId
 router.get("/graph/neighbors/:nodeId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
   const nodeId = routeParam(req, "nodeId");
   if (!nodeId) { res.status(400).json({ error: "nodeId is required" }); return; }
-
-  try {
-    const { graph, extensionAvailable } = await readProjectGraph(project.ownerUserId, project.slug);
+  const result = await projectItemRead(req, res, async reader => {
+    const { graph, extensionAvailable } = await reader.graph();
     const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
     const center = nodesById.get(nodeId);
     if (!center) {
-      res.json({ ok: true, center: null, neighbors: [], extensionAvailable, source: graph.source, message: `No node found with id "${nodeId}".` });
-      return;
+      return ({ ok: true, center: null, neighbors: [], extensionAvailable, source: graph.source, message: `No node found with id "${nodeId}".` });
     }
     const neighbors = graph.relationships
       .filter((edge) => edge.from === nodeId || edge.to === nodeId)
@@ -1461,10 +1311,9 @@ router.get("/graph/neighbors/:nodeId", async (req: AuthRequest, res) => {
           },
         };
       });
-    res.json({ ok: true, center: { ...center.properties, _labels: center.labels, ...center }, neighbors, extensionAvailable, source: graph.source });
-  } catch (err: unknown) {
-    res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
-  }
+    return ({ ok: true, center: { ...center.properties, _labels: center.labels, ...center }, neighbors, extensionAvailable, source: graph.source });
+  });
+  if (result) res.json(result.value);
 });
 
 // POST /api/projects/:projectId/pm/graph/query
@@ -1491,13 +1340,8 @@ router.post("/graph/query", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/learnings/:itemId
-router.get("/learnings/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["learnings", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { learnings: [] });
-});
+router.get("/learnings/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "learnings", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/learnings/:itemId
 router.post("/learnings/:itemId", async (req: AuthRequest, res) => {
@@ -1554,13 +1398,8 @@ router.post("/pause-task/:itemId", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/tests/:itemId
-router.get("/tests/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["test", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { tests: [] });
-});
+router.get("/tests/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "test", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/tests/:itemId
 router.post("/tests/:itemId", async (req: AuthRequest, res) => {
@@ -1584,20 +1423,10 @@ router.post("/tests/:itemId", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/dedupe-audit
-router.get("/dedupe-audit", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["dedupe-audit"], true);
-  res.json(result.ok ? (result.parsed || {}) : { duplicates: [] });
-});
+router.get("/dedupe-audit", (req: AuthRequest, res) => sendProjectRead(req, res, "dedupe-audit"));
 
 // GET /api/projects/:projectId/pm/validate
-router.get("/validate", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["validate"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+router.get("/validate", (req: AuthRequest, res) => sendProjectRead(req, res, "validate"));
 
 // POST /api/projects/:projectId/pm/restore/:itemId
 router.post("/restore/:itemId", async (req: AuthRequest, res) => {
@@ -1653,7 +1482,7 @@ router.post("/reindex", async (req: AuthRequest, res) => {
 });
 
 /** Execute a provider-backed report with a non-success status on dispatch failure. */
-async function runMaintenanceReport(req: AuthRequest, res: Response, action: "normalize" | "comments-audit"): Promise<void> {
+async function runMaintenanceReport(req: AuthRequest, res: Response, action: "normalize"): Promise<void> {
   const project = await requireProject(req, res);
   if (!project || !await requireMaintenanceProvider(req, res, project, action)) return;
   const result = await projectPm(project, [action], true);
@@ -1667,7 +1496,9 @@ router.post("/normalize", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/comments-audit
 router.get("/comments-audit", async (req: AuthRequest, res) => {
-  await runMaintenanceReport(req, res, "comments-audit");
+  const project = await requireProject(req, res);
+  if (!project || !await requireMaintenanceProvider(req, res, project, "comments-audit")) return;
+  await sendProjectRead(req, res, "comments-audit");
 });
 
 // POST /api/projects/:projectId/pm/files/:itemId
@@ -1686,37 +1517,23 @@ router.post("/files/:itemId", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/files/:itemId
-router.get("/files/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["files", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { files: [] });
-});
+router.get("/files/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "files", { id: routeParam(req, "itemId") }));
 
 // GET /api/projects/:projectId/pm/guide — list guide topics
-router.get("/guide", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
+router.get("/guide", (req: AuthRequest, res) => sendProjectRead(req, res, "guide"));
 
-  const result = await projectPm(project, ["guide"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
-
-// GET /api/projects/:projectId/pm/guide/:topicId — get single guide topic
+// GET /api/projects/:projectId/pm/guide/:topicId
 router.get("/guide/:topicId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["guide", routeParam(req, "topicId")], true);
-  if (!result.ok) { res.status(404).json({ error: result.stderr || "Topic not found" }); return; }
-  res.json(result.parsed || {});
+  const result = await projectItemRead(req, res, async reader => {
+    try { return await reader.command("guide", { topic: routeParam(req, "topicId") }); }
+    catch (error) {
+      if (isPmCliExpectedError(error) && error.exitCode === EXIT_CODE.USAGE) throw new PmCliError("Guide topic not found", EXIT_CODE.NOT_FOUND);
+      throw error;
+    }
+  });
+  if (result) res.json(result.value);
 });
-
-// ─────────────────────────────────────────────────────────
-// New routes: export, import, update-many, docs, test-all,
-// test-runs, gc, templates, config, list-status-shortcuts,
-// SSE endpoint
-// ─────────────────────────────────────────────────────────
 
 // GET /api/projects/:projectId/pm/export?format=json|csv|yaml
 router.get("/export", async (req: AuthRequest, res) => {
@@ -1997,12 +1814,8 @@ router.post("/close-many", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/docs/:itemId
-router.get("/docs/:itemId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["docs", routeParam(req, "itemId")], true);
-  res.json(result.ok ? (result.parsed || {}) : { docs: [] });
-});
+router.get("/docs/:itemId", (req: AuthRequest, res) =>
+  sendProjectRead(req, res, "docs", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/docs/:itemId
 router.post("/docs/:itemId", async (req: AuthRequest, res) => {
@@ -2050,15 +1863,12 @@ router.post("/test-all", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/test-runs
-router.get("/test-runs", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const { status, limit } = req.query as Record<string, string>;
-  const args = ["test-runs", "list"];
-  if (status) args.push("--status", status);
-  if (limit) args.push("--limit", limit);
-  const result = await projectPm(project, args, true);
-  res.json(result.ok ? (result.parsed || {}) : { runs: [] });
+router.get("/test-runs", (req: AuthRequest, res) => {
+  const { status, limit } = req.query;
+  return sendProjectRead(req, res, "test-runs", {
+    ...(typeof status === "string" ? { status } : {}),
+    ...(typeof limit === "string" ? { limit } : {}),
+  });
 });
 
 // POST /api/projects/:projectId/pm/gc
@@ -2070,36 +1880,30 @@ router.post("/gc", async (req: AuthRequest, res) => {
 });
 
 // GET /api/projects/:projectId/pm/templates
-router.get("/templates", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["templates", "list"], true);
-  res.json(result.ok ? (result.parsed || {}) : { templates: [] });
-});
+router.get("/templates", (req: AuthRequest, res) => sendProjectRead(req, res, "templates"));
 
 // GET /api/projects/:projectId/pm/templates/:name
 router.get("/templates/:name", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["templates", "show", routeParam(req, "name")], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
+  const result = await projectItemRead(req, res, async reader => {
+    try { return await reader.command("templates", { name: routeParam(req, "name") }); }
+    catch (error) {
+      if (isPmCliExpectedError(error) && error.exitCode === EXIT_CODE.NOT_FOUND) return { error: "Template not found" };
+      throw error;
+    }
+  });
+  if (result) res.json(result.value);
 });
 
 // GET /api/projects/:projectId/pm/config
 router.get("/config", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const result = await projectPm(project, ["config", "project", "list"], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
+  const result = await projectItemRead(req, res, reader => reader.config());
+  if (result) res.json(result.value);
 });
 
 // GET /api/projects/:projectId/pm/config/:key
 router.get("/config/:key", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const key = routeParam(req, "key");
-  const result = await projectPm(project, ["config", "project", "get", key], true);
-  res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
+  const result = await projectItemRead(req, res, reader => reader.config(routeParam(req, "key")));
+  if (result) res.json(result.value);
 });
 
 // PATCH /api/projects/:projectId/pm/config/:key
@@ -2118,39 +1922,11 @@ router.patch("/config/:key", async (req: AuthRequest, res) => {
 
 // ─── List status shortcut routes ───
 // These wrap pm list-draft, list-open, etc.
-/**
- * Build an Express handler for a fixed list-shortcut command (e.g. `list-open`).
- *
- * Returns a route that verifies the project, forwards the supported list query
- * filters (`type`, `limit`, `offset`, `tag`, `priority`, `assignee`, `sprint`,
- * `release`) and the validated `after` cursor to `pm <pmCommand> --json`, and
- * responds with the parsed result. A USAGE failure becomes a 400; any other
- * failure yields an empty `items` array rather than an error.
- *
- * @param pmCommand - The pm list subcommand to invoke.
- * @returns An async Express route handler.
- */
-function buildListShortcutRoute(pmCommand: string) {
-  return async (req: AuthRequest, res: Response) => {
-    const project = await requireProject(req, res);
-    if (!project) return;
-    const { type, limit, offset, tag, priority, assignee, sprint, release, after } = req.query as Record<string, string>;
-    const result = await runCursorList(res, project, [pmCommand], [
-      ["--type", type],
-      ["--limit", limit],
-      ["--offset", offset],
-      ["--tag", tag],
-      ["--priority", priority],
-      ["--assignee", assignee],
-      ["--sprint", sprint],
-      ["--release", release],
-    ], after);
-    if (!result) return;
-    res.json(result.ok ? (result.parsed || {}) : { items: [] });
-  };
+/** Bind each list shortcut to the SDK's own status and dependency semantics. */
+function buildListShortcutRoute(action: Parameters<ProjectItemReader["list"]>[0]) {
+  return (req: AuthRequest, res: Response) =>
+    sendCursorList(req, res, action, ["type", "limit", "offset", "tag", "priority", "assignee", "sprint", "release"]);
 }
-
-import type { Response } from "express";
 
 router.get("/list-draft", buildListShortcutRoute("list-draft"));
 router.get("/list-open", buildListShortcutRoute("list-open"));
@@ -2165,20 +1941,25 @@ router.get("/list-canceled", buildListShortcutRoute("list-canceled"));
 
 /** Read or mutate the inbox after resolving the caller's current project capability. */
 async function decisionRoute(req: AuthRequest, res: Response, action: 'list' | 'request' | 'respond'): Promise<void> {
-  const project = await requireProject(req, res);
-  if (!project) return;
-  const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), '.agents', 'pm');
-  const actor: DecisionActor = { author: req.user!.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
   try {
-    const result = action === 'list'
-      ? await listDecisionInbox(pmRoot, { limit: decisionInboxNumber(req.query.limit, 20), offset: decisionInboxNumber(req.query.offset, 0) })
-      : action === 'request'
-        ? await requestDecision(pmRoot, actor, req.body as DecisionRequestInput)
-        : await respondToDecision(pmRoot, actor, req.body as DecisionResponseInput);
-    if (action !== 'list') broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: actor.author } });
+    if (action === 'list') {
+      res.setHeader('Cache-Control', 'no-store, private');
+      const result = await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), reader =>
+        listDecisionInboxFrom(() => reader.complete(), { limit: decisionInboxNumber(req.query.limit, 20), offset: decisionInboxNumber(req.query.offset, 0) }));
+      res.json(result);
+      return;
+    }
+    const project = await requireProject(req, res);
+    if (!project) return;
+    const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), '.agents', 'pm');
+    const actor: DecisionActor = { author: req.user!.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
+    const result = action === 'request' ? await requestDecision(pmRoot, actor, req.body as DecisionRequestInput)
+      : await respondToDecision(pmRoot, actor, req.body as DecisionResponseInput);
+    broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: actor.author } });
     res.status(action === 'request' ? 201 : 200).json(result);
   } catch (error) {
     if (error instanceof DecisionInboxError) { res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy }); return; }
+    if (error instanceof ProjectReadError) { res.status(error.status).json({ error: error.message }); return; }
     logError('decision_inbox_failed', error);
     res.status(503).json({ code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.' });
   }
@@ -2218,12 +1999,8 @@ router.post("/plan", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/plan/:planId
 router.get("/plan/:planId", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["plan", "show", routeParam(req, "planId"), "--depth", "standard"], true);
-  if (!result.ok) { res.status(404).json({ error: result.stderr || "Plan not found" }); return; }
-  res.json(result.parsed || {});
+  const result = await projectItemRead(req, res, reader => reader.plan(routeParam(req, "planId")));
+  if (result) res.json(result.value);
 });
 
 // PATCH /api/projects/:projectId/pm/plan/:planId
@@ -2390,13 +2167,7 @@ router.delete("/plan/:planId/link", async (req: AuthRequest, res) => {
 // Returns a dry-run preview of what upgrade would do (safe, read-only).
 // POST /api/projects/:projectId/pm/upgrade
 // Runs pm upgrade --packages-only (never upgrades the CLI itself via the web UI).
-router.get("/upgrade", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const result = await projectPm(project, ["upgrade", "--dry-run", "--packages-only"], true);
-  res.json(result.ok ? (result.parsed || { dryRun: true }) : { error: result.stderr });
-});
+router.get("/upgrade", (req: AuthRequest, res) => sendProjectRead(req, res, "upgrade-preview"));
 
 router.post("/upgrade", async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);

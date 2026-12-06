@@ -188,7 +188,9 @@ test("built GET/HEAD and neighbor reads preserve exports for viewers without run
   const response = await authedFetch(server, viewer, url);
   assert.equal(response.status, 200);
   const body = await response.json() as { graph: ProjectGraph; extensionAvailable: boolean };
-  assertExportParity(exported, body.graph, readStarted);
+  assert.equal(body.graph.workspace, project.slug, "browser graph omits the physical workspace");
+  assert.equal(body.graph.projectKey, project.id);
+  assertExportParity({ ...exported, workspace: project.slug, projectKey: project.id }, body.graph, readStarted);
   assert.equal(body.extensionAvailable, true);
   assert.equal((await authedFetch(server, viewer, url, { method: "HEAD" })).status, 200);
   assert.equal((await authedFetch(server, outsider, url)).status, 404);

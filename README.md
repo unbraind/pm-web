@@ -285,7 +285,7 @@ disclosure itself, so pm-web keeps just one supplemental check: it refuses an
 `output_budget_exceeded` disclosure, which the SDK still accepts even though it
 means the rows may be short of the whole corpus. The public `/pm/list-all`
 HTTP compatibility route remains deliberately paginated for interactive clients,
-but invokes canonical `list --all` internally; consumers that need the whole
+but uses the canonical SDK list action with all statuses and a scoped cursor; consumers that need the whole
 workspace must use a complete-read endpoint rather than assembling a page as if
 it were the corpus. The standalone server exact-pins its pm CLI/SDK in
 `package.json`. The extension manifest declares a separate supported-host minimum;
@@ -338,27 +338,17 @@ and its cursor to the latest page.
 `next_cursor` back as `cursor` to read an older page; stop when `has_more` is
 false. Each response has at most `limit` patch-free rows, with timestamp strings
 bounded to 64 characters, operation/author strings to 128 characters each and
-messages to 512 characters. The route requests `history --full --diff --limit N`
-explicitly through the existing authorized project runner, then converts it to
-the browser row shape without patches or diff values. The same-snapshot diff
-supplies physical indices on older hosts while full entries preserve messages. Upstream
-`order` is honored; older hosts without it are treated as oldest first. No
-projection or display order depends on pm defaults.
+messages to 512 characters. Each page uses one exact SDK stream snapshot and verifies the
+retained history prefix before admitting the requested physical positions.
+Later appends do not change a retained page. A changed or lost prefix returns
+409 and asks the caller to restart. The payload is bounded, but the SDK currently
+materializes the full stream. Every page rechecks live project membership and
+works in a plain tracker without Git. For backend and I/O limits, see
+[authorized project reads](docs/authorized-project-reads.md).
 
-Supported pm versions do not expose a backwards cursor on the item-history
-query. Older API pages therefore re-read the necessary latest suffix with pm's
-limit before returning only the selected bounded page. Appends preserve the
-cursor boundary. Every older page proves the complete physical interval from
-the same suffix response, rather than trusting a separate head probe.
-Compaction, a changed boundary, or concurrent appends that push required rows
-out of that suffix return 409 and ask the caller to restart. An incomplete
-read never reports the end of history. This bounds the HTTP payload; it does
-not promise constant tracker read cost for deep pages. Existing project membership checks apply to
-every page, and these reads work in a plain tracker without git.
-
-History refusals include `error`, `code` and `remedy`: invalid limits/cursors
-return 400, missing history returns 404, a stale cursor returns 409, unsupported
-host output returns 502, and unavailable history returns 503. Existing missing
+History refusals include `error`, `code` and `remedy`: invalid limits and
+cursors return 400, missing history returns 404, stale cursors return 409 and
+unavailable history returns 503. Existing missing
 project/access responses retain their authorization behavior. The panel shows
 read failures with recovery guidance rather than an empty-history success.
 
