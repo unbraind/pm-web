@@ -543,6 +543,15 @@ test('observational reads refuse extension-defined item folders without activati
     assert.equal(head.status, 503, endpoint);
     assert.equal(existsSync(marker), false, 'the viewer must not activate code to discover its schema');
   }
+  const historyUrl = `/api/projects/${project.id}/pm/history/${hidden.item.id}`;
+  const history = await authedFetch(server, viewer, historyUrl);
+  assert.equal(history.status, 200, 'exact item history must not require corpus-wide folder certification');
+  assert.deepEqual((await history.json()).history.map((row: { action: string }) => row.action), ['create']);
+  assert.equal(existsSync(marker), false, 'exact history must not activate extension code');
+  await change('revoke', project.id, viewer.id);
+  assert.equal((await authedFetch(server, viewer, historyUrl)).status, 404);
+  await seedUserShare(project.id, viewer.id, 'view');
+
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });

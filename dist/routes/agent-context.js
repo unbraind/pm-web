@@ -46,7 +46,7 @@ async function contextRoute(req, res, action) {
             const result = await readAuthorizedProject(principal, project, reader => buildResumePacketFromHistory(reader, { project, principal, id, revision }, {
                 ...(req.query.cursor === undefined ? {} : { cursor: typeof req.query.cursor === 'string' ? req.query.cursor : '' }),
                 budget: req.query.budget === undefined ? 12288 : Number(req.query.budget),
-            }, () => getAgentContext(project, principal, id, revision)), undefined, { exact: true, packet: { id, revision } });
+            }, () => getAgentContext(project, principal, id, revision)), undefined, { kind: 'resume', packet: { id, revision } });
             res.json(result);
             return;
         }

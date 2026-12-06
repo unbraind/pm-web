@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { appendFile, cp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { createServer } from 'node:http';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { test, type TestContext } from 'node:test';
 import { getHistoryPath, readHistorySnapshot, readSettings, writeSettings } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
@@ -10,6 +12,7 @@ import { buildResumePacketFromHistory } from '../src/services/resume-packets.ts'
 import { getAgentContext, publishAgentContext } from '../src/services/agent-context.ts';
 import { authedFetch, ensureSchema, ProjectFixtureResources, seedProject, seedUserShare } from './helpers/pg-harness.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
+import { deferred } from './helpers/deferred.ts';
 
 /** Seed literal data exclusively under a disposable non-Git SDK workspace. */
 async function setup(t: TestContext) {
@@ -28,14 +31,14 @@ async function setup(t: TestContext) {
   const other = await createPlainContractTracker(path.join(root, owner.id, second.slug));
   const { item } = await client.create({ type: 'Task', title: 'Synthetic orchid alpha' });
   await client.create({ type: 'Task', title: 'Synthetic orchid beta' });
-  await other.client.create({ type: 'Task', title: 'Unrelated private-project fixture' });
+  const secondItem = (await other.client.create({ type: 'Task', title: 'Synthetic magnolia fixture' })).item;
   const server = await resources.server();
-  return { owner, viewer, outsider, project, second, cwd, pmRoot, client, item, server };
+  return { owner, viewer, outsider, project, second, secondItem, cwd, pmRoot, client, item, server };
 }
 
 /** Submit HTTP JSON through the real authentication and CSRF fixture. */
-async function search(f: Awaited<ReturnType<typeof setup>>, input: Record<string, unknown>, user = f.owner) {
-  return authedFetch(f.server, user, `/api/projects/${f.project.id}/pm/search`, {
+async function search(f: Awaited<ReturnType<typeof setup>>, input: Record<string, unknown>, user = f.owner, project = f.project.id) {
+  return authedFetch(f.server, user, `/api/projects/${project}/pm/search`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query: 'orchid', mode: 'keyword', ...input }),
   });
@@ -84,6 +87,69 @@ test('native SDK list and POST search bind continuations to project, principal, 
   await cp(previous, f.cwd, { recursive: true });
   assert.equal((await list(f.owner, f.project.id, ownerCursor)).status, 400, 'byte-identical replacement is not the former provider');
   assert.equal((await search(f, { after: hit.next_cursor })).status, 400);
+});
+
+/** Hold only the real SDK's loopback embedding request, not the server, SDK API, or tracker. */
+test('a slow ranked SDK search does not serialize another project', { timeout: 25_000 }, async t => {
+  const f = await setup(t);
+  const started = deferred<void>();
+  const release = deferred<void>();
+  const events: string[] = [];
+  const backend = createServer(async (req, res) => {
+    req.resume();
+    res.setHeader('content-type', 'application/json');
+    const endpoint = req.url ?? '';
+    events.push(endpoint);
+    if (endpoint === '/api/embed') {
+      started.resolve();
+      await release.promise;
+      res.end(JSON.stringify({ embeddings: [[1, 0]] }));
+    } else {
+      res.end(JSON.stringify({ status: 'ok', result: [] }));
+    }
+  });
+  await new Promise<void>(resolve => { backend.listen(0, '127.0.0.1', resolve); });
+  t.after(() => new Promise<void>(resolve => { backend.close(() => resolve()); }));
+  const address = backend.address();
+  assert.ok(address && typeof address !== 'string');
+  const loopback = `http://127.0.0.1:${address.port}`;
+  const settings = await readSettings(f.pmRoot);
+  await writeSettings(f.pmRoot, {
+    ...settings,
+    search: { ...settings.search, provider: 'ollama', embedding_timeout_ms: 15_000 },
+    providers: { ollama: { base_url: loopback, model: 'synthetic-embedding' }, openai: { base_url: '', api_key: '', model: '' } },
+    vector_store: { ...settings.vector_store, adapter: 'qdrant', qdrant: { url: loopback, api_key: '' }, lancedb: { path: '' } },
+  });
+
+  const slow = search(f, { mode: 'hybrid' });
+  let fast: Promise<void> | undefined;
+  const timers = new AbortController();
+  /** Bound scheduling without letting a timeout driver outlive the fixture. */
+  const deadline = (ms: number, message: string) => sleep(ms, undefined, { signal: timers.signal }).then(() => assert.fail(message));
+  try {
+    await Promise.race([
+      started.promise,
+      slow.then(async result => assert.fail(`Ranked search ended before invoking the embedding provider: ${result.status} ${await result.clone().text()} (${events.join(', ')})`)),
+      deadline(8_000, 'SDK did not reach the synthetic embedding provider'),
+    ]);
+    fast = (async () => {
+      const [ranked, detail] = await Promise.all([
+        search(f, { query: 'magnolia' }, f.owner, f.second.id),
+        authedFetch(f.server, f.viewer, `/api/projects/${f.second.id}/pm/get/${f.secondItem.id}`),
+      ]);
+      assert.equal(ranked.status, 200, await ranked.clone().text());
+      assert.equal((await ranked.json()).count, 1);
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).item.title, 'Synthetic magnolia fixture');
+    })();
+    await Promise.race([fast, deadline(3_000, 'another project exceeded its 3 s budget while the embedding query was pending')]);
+  } finally {
+    timers.abort();
+    release.resolve();
+    await Promise.allSettled([slow, fast]);
+  }
+  const response = await slow;
+  assert.equal(response.status, 200, await response.clone().text());
 });
 
 test('one-row history uses physical SDK positions, refuses a rewritten prefix, missing stream and oversized resume', async t => {

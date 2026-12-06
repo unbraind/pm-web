@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#380","github_author:unbraind"
 created_at: "2026-12-01T04:28:03Z"
-updated_at: "2026-12-06T20:39:51.297Z"
+updated_at: "2026-12-06T22:40:21.090Z"
 author: pm-github
-comments[10]{created_at,author,text}:
+comments[14]{created_at,author,text}:
   "2026-12-06T18:59:11.129Z",codex-sol,"Starting from current main. Inventory project reads and the public SDK/graph capabilities, keep authorization around provider operations, and verify with synthetic filesystem fixtures. Track absent native or bounded history capabilities upstream without substituting web metadata or tracker file reads."
   "2026-12-06T19:15:44.606Z",codex-sol,"The directory implementation uses scoped SDK list, search, settings, history, graph, contract and other read capabilities. Isolated package probes on SDK 2026.12.2 and 2026.12.6 refuse a no-tracker list with tracker_root_missing and materialize an exact 10001-event, 10911091-byte stream. Filed unbraind/pm-cli#1830 for bounded selected-stream admission. Native database binding stays behind the existing seam pending unbraind/pm-cli#1587 and #1588. No hosted data or configuration was used."
   "2026-12-06T19:22:34.550Z",codex-sol,"Seven isolated revert proofs failed their intended assertions: remove cursor scope, hash only the history boundary row, omit final project authorization, omit final packet consent, expose a physical browser graph coordinate, omit the per-operation grant check, or omit final explicit-root identity. Restored provider/history/trace controls pass. Browser proofs pass at 1440 and 390 pixels for history pagination/live-copy and agent-context/resume revocation. No frontend assets changed."
@@ -19,9 +19,14 @@ comments[10]{created_at,author,text}:
   "2026-12-06T20:36:08.270Z",codex-sol,"Node 26 CI on 0edca67 passed the emitted-output check but stopped at the zero-duplication gate, which found the matching scoped-refusal response blocks in routes/pm.ts. Extracting a single HTTP sender without changing the existing mapping or envelopes. Rechecking the affected routes only."
   "2026-12-06T20:37:19.522Z",codex-sol,"The shared scoped refusal sender now serves both the history and decision inbox routes. The final linked four-file run passed 27 of 27, including all four review regressions with unchanged response contracts. Build, test compilation, lint and typecheck passed. CI will recertify the package gates at the new head."
   "2026-12-06T20:39:35.845Z",codex-sol,Node 26 CI on 227109c confirmed 0 clone pairs and matching emitted output. The next gate found missing member docs on ProjectReadError.status and ProjectReadError.reason. Documenting those two public members without changing runtime behavior.
-files[25]{path,scope}:
+  "2026-12-06T22:26:46.915Z",codex-sol,"Class rule before patching: every project read requires a live grant and the pinned initialized provider. Require item-folder certification only when a read enumerates or depends on the item corpus, not for one exact history stream, item-scoped evidence, or SDK history activity. Caps belong to the projection that actually enforces them. Retain the per-project admission gate, but never put remote search inside an SDK-wide write section. Encode the rule once and generate its documentation and test from the policy."
+  "2026-12-06T22:35:25.770Z",codex-sol,"SDK 2026.12.2 and 2026.12.6 still hold the process-wide write gate for an explicit cwd. The public direct search engine uses the process directory for linked sources. Kept SDK search and physical project scoping in an isolated child bounded by time and response size, without activation or the server SDK gate. A loopback-only embedding fixture exercises overlap with another project through the real routes."
+  "2026-12-06T22:37:29.167Z",codex-sol,"Isolated reversions reproduced each review finding: HkW re-enabling inventory changed extension-backed item history from 200 to 503; HkZ restoring cwd-bound PmClient search made an unrelated project exceed 3 seconds under a held loopback embedding request; HkQ misstating the inventory preflight failed the generated doc equality check; HkT falsely putting a 16 MiB snapshot cap on activity failed the same check in a separate revert. With fixes, the extension history 200 becomes 404 on grant revocation and ranked search overlaps unrelated SDK reads. Filed unbraind/pm-cli#1832 for explicit workspace search without ambient cwd."
+  "2026-12-06T22:40:18.936Z",codex-sol,"Final named-file command linked above passed through pm test --run --progress --only-last --full-output: 119 passed, none failed or skipped. Server and test compilation, npm run lint and npm run typecheck passed. Chromium browser cleanup plus item history and Agent Context scripts passed at 1440 and 390 pixels, including history pagination and live copy, packet API/UI parity, and revocation. No frontend assets changed. Native database binding and an SDK-level bounded history producer remain upstream. Leaving the item open for orchestrator verification."
+files[29]{path,scope}:
   scripts/accept-packed.ts,project
   scripts/capacity-trace.ts,project
+  scripts/project-read-policy-doc.ts,project
   src/agent-context.ts,project
   src/contract-explorer.ts,project
   src/routes/agent-context.ts,project
@@ -38,18 +43,22 @@ files[25]{path,scope}:
   src/services/project-history.ts,project
   src/services/project-query-cursor.ts,project
   src/services/project-read-error.ts,project
+  src/services/project-read-policy.ts,project
   src/services/resume-packets.ts,project
+  test/authorized-project-reads.test.ts,project
   test/capacity-trace.test.ts,project
   test/graph-export-fidelity.test.ts,project
   test/item-history-projection.test.ts,project
   test/pm-command-access.test.ts,project
+  test/project-read-policy.test.ts,project
   test/project-sdk-providers.test.ts,project
   test/resume-packets.test.ts,project
-tests[4]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+tests[5]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-sdk-providers.test.ts test/authorized-project-reads.test.ts test/pm-runner.test.ts test/pm-schema-history-routes.test.ts test/pm-route-cli-contracts.test.ts test/pm-command-access.test.ts test/pm-collaboration.test.ts test/item-history-projection.test.ts test/graph-read-only.test.ts test/graph-export-fidelity.test.ts test/graph-no-git.test.ts test/resume-packets.test.ts test/contract-explorer-routes.test.ts test/decision-inbox.test.ts test/evidence-inspection-routes.test.ts test/permission-impact-routes.test.ts,project,1000,codex-sol,"2026-12-06T19:16:13.566Z",local_mutation,feat/pm-web-380-native-project-reads
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/pm-command-access.test.ts test/capacity-trace.test.ts test/project-sdk-providers.test.ts test/resume-packets.test.ts,project,500,codex-sol,"2026-12-06T19:24:59.504Z",local_mutation,feat/pm-web-380-native-project-reads
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-sdk-providers.test.ts test/project-read-failure.test.ts test/authorized-project-reads.test.ts test/decision-inbox.test.ts test/agent-context.test.ts test/resume-packets.test.ts test/item-history-projection.test.ts test/contract-explorer-routes.test.ts test/evidence-inspection-routes.test.ts,project,500,codex-sol,"2026-12-06T20:31:05.476Z",local_mutation,feat/pm-web-380-native-project-reads
   env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-sdk-providers.test.ts test/project-read-failure.test.ts test/item-history-projection.test.ts test/decision-inbox.test.ts,project,500,codex-sol,"2026-12-06T20:36:26.941Z",local_mutation,feat/pm-web-380-native-project-reads
+  env -u NEO4J_URI -u NEO4J_USER -u NEO4J_USERNAME -u NEO4J_PASSWORD -u NEO4J_DATABASE -u PM_CLI_BIN -u PM_PATH -u PROJECTS_ROOT -u DATABASE_URL -u JWT_SECRET -u OLLAMA_HOST -u OLLAMA_BASE_URL -u OPENAI_API_KEY PM_TEST_DEPTH=quick node scripts/with-test-db.ts node --test --test-concurrency=1 test/project-read-policy.test.ts test/project-sdk-providers.test.ts test/authorized-project-reads.test.ts test/pm-runner.test.ts test/pm-command-access.test.ts test/pm-schema-history-routes.test.ts test/item-history-projection.test.ts test/evidence-inspection-routes.test.ts test/contract-explorer-routes.test.ts test/agent-context.test.ts test/resume-packets.test.ts test/graph-read-only.test.ts test/graph-export-fidelity.test.ts,project,500,codex-sol,"2026-12-06T22:35:26.922Z",local_mutation,feat/pm-web-380-native-project-reads
 docs[3]{path,scope}:
   docs/authorized-project-reads.md,project
   docs/resume-packets.md,project

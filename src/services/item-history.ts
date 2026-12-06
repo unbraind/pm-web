@@ -1,6 +1,7 @@
 /** Bounded browser activity summaries over exact SDK history snapshots. */
 import { createHash } from 'node:crypto';
-import { PROJECT_HISTORY_MAX_BYTES, type ProjectHistoryEntry, type ProjectHistorySnapshot } from './project-history.ts';
+import type { ProjectHistoryEntry, ProjectHistorySnapshot } from './project-history.ts';
+import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
 
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
@@ -67,10 +68,11 @@ function digest(value: unknown): string {
 }
 
 /** Require the documented page size before any host read. */
-export function itemHistoryLimit(value: unknown): number {
+export function itemHistoryLimit(value: unknown, kind: 'item-history' | 'workspace-history' = 'item-history'): number {
   if (value === undefined) return 50;
-  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > 100) {
-    throw new ItemHistoryError(400, 'invalid_history_limit', 'History limit must be an integer from 1 to 100.', 'Use limit=50 or another integer from 1 to 100.');
+  const { maxRows } = PROJECT_READ_POLICIES[kind];
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > maxRows) {
+    throw new ItemHistoryError(400, 'invalid_history_limit', `History limit must be an integer from 1 to ${maxRows}.`, `Use limit=50 or another integer from 1 to ${maxRows}.`);
   }
   return Number(value);
 }
@@ -101,12 +103,12 @@ function prefixDigest(entries: ProjectHistoryEntry[], end: number): string {
 }
 
 /** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
-export async function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }): Promise<ItemHistoryPage> {
-  const limit = itemHistoryLimit(query.limit);
+export async function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history' = 'item-history'): Promise<ItemHistoryPage> {
+  const limit = itemHistoryLimit(query.limit, kind);
   const scope = digest([scopeKey, itemId]);
   const cursor = decodeCursor(query.cursor, scope);
   const { entries, bytes } = await read();
-  if (bytes > PROJECT_HISTORY_MAX_BYTES) throw new ItemHistoryError(503, 'history_unavailable', 'Item history exceeds the supported snapshot size.', 'Ask a project operator to review history retention, then retry.');
+  if (bytes > PROJECT_READ_POLICIES[kind].maxBytes) throw new ItemHistoryError(503, 'history_unavailable', 'Item history exceeds the supported snapshot size.', 'Ask a project operator to review history retention, then retry.');
   if (cursor && (!entries[cursor.before - 1] || prefixDigest(entries, cursor.before) !== cursor.anchor)) return staleCursor();
   const end = cursor ? cursor.before - 1 : entries.length;
   const start = Math.max(0, end - limit);

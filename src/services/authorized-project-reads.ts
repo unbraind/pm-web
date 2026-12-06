@@ -8,9 +8,10 @@ import { readDirectoryHistory, type ProjectHistorySnapshot } from './project-his
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.ts';
 import { pool } from '../db.ts';
 import { ProjectReadError } from './project-read-error.ts';
+import { PROJECT_READ_POLICIES, type ProjectReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { readProjectAccess, type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
-import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
 
 /** Fixed, read-only browser command set. Unlisted actions cannot cross this seam. */
 export type ProjectListAction = 'list' | 'list-draft' | 'list-open' | 'list-in-progress' | 'list-blocked' | 'list-closed' | 'list-canceled';
@@ -95,7 +96,7 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       search: async (query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, token?: string) => {
         const identity = ['search', query, options];
         const after = openProjectCursor(key, identity, token);
-        return bindProjectCursor(key, identity, await client.search(query, { ...options, ...(after ? { after } : {}) }));
+        return bindProjectCursor(key, identity, await searchPinnedProject(storage, query, { ...options, ...(after ? { after } : {}) }));
       },
       command: (action: ProjectReadAction, options: Record<string, string> = {}) => {
         const global = { path: storage.tracker, noExtensions: true, json: true } as const;
@@ -133,7 +134,8 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}, options: { exact?: boolean; packet?: ProjectPacketBinding } = {}): Promise<T> {
+export async function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}, options: { kind?: ProjectReadKind; packet?: ProjectPacketBinding } = {}): Promise<T> {
+  const policy = PROJECT_READ_POLICIES[options.kind ?? 'workspace'];
   const access = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
   if (!access) throw new ProjectReadError(404);
   const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
@@ -161,7 +163,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       await withStorageConflict(async () => {
         await assertPhysicalProjectStorage(storage);
         await assertInitializedTracker(storage.tracker);
-        if (!options.exact) await observationalItemFolders(storage);
+        if (policy.preflight === 'inventory') await observationalItemFolders(storage);
       });
     } catch (error) {
       if (error instanceof ProjectReadError) throw error;
@@ -192,7 +194,10 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       calendar: () => invoke(() => cached.calendar()),
       history: (id: string, timeline?: boolean) => invoke(() => cached.history(id, timeline)),
       list: (...args: Parameters<ProjectItemReader['list']>) => invoke(() => cached.list(...args)),
-      search: (...args: Parameters<ProjectItemReader['search']>) => invoke(() => cached.search(...args)),
+      search: (...args: Parameters<ProjectItemReader['search']>) => invoke(() => {
+        if (policy.gate !== 'isolated-sdk') throw new Error('Ranked search requires its own read policy');
+        return cached.search(...args);
+      }),
       command: (...args: Parameters<ProjectItemReader['command']>) => invoke(() => cached.command(...args)),
       config: (key?: string) => invoke(() => cached.config(key)),
       plan: (id: string) => invoke(() => cached.plan(id)),

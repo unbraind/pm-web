@@ -2,7 +2,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { assertInitializedTracker } from '@unbrained/pm-cli/sdk';
 import { realpathSync, statSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { PROJECT_HISTORY_MAX_BYTES, ProjectHistoryMalformedError, readDirectoryHistory } from './project-history.js';
+import { ProjectHistoryMalformedError, readDirectoryHistory } from './project-history.js';
+import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 import { AgentContextError } from '../agent-context.js';
 const fallbackKey = randomBytes(32);
 /** Use the deployment's shared session secret so cursors survive replicas and restarts; rotation requires reorientation. */
@@ -51,7 +52,7 @@ async function streams(source, items, step, authorize) {
         await step('after-authoritative-read');
         count += snapshot.entries.length;
         bytes += snapshot.bytes;
-        if (count > 10000 || bytes > PROJECT_HISTORY_MAX_BYTES)
+        if (count > PROJECT_READ_POLICIES.resume.maxEvents || bytes > PROJECT_READ_POLICIES.resume.maxBytes)
             throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
         result.set(item, snapshot.entries.map((entry, i) => ({
             item_id: item, version: i + 1, entry,

@@ -7,9 +7,10 @@ import { readDirectoryHistory } from './project-history.js';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.js';
 import { pool } from '../db.js';
 import { ProjectReadError } from './project-read-error.js';
+import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
-import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
     reason;
@@ -66,7 +67,7 @@ function directoryReader(storage, key) {
             search: async (query, options, token) => {
                 const identity = ['search', query, options];
                 const after = openProjectCursor(key, identity, token);
-                return bindProjectCursor(key, identity, await client.search(query, { ...options, ...(after ? { after } : {}) }));
+                return bindProjectCursor(key, identity, await searchPinnedProject(storage, query, { ...options, ...(after ? { after } : {}) }));
             },
             command: (action, options = {}) => {
                 const global = { path: storage.tracker, noExtensions: true, json: true };
@@ -115,6 +116,7 @@ function directoryReader(storage, key) {
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
 export async function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }, options = {}) {
+    const policy = PROJECT_READ_POLICIES[options.kind ?? 'workspace'];
     const access = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
     if (!access)
         throw new ProjectReadError(404);
@@ -147,7 +149,7 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             await withStorageConflict(async () => {
                 await assertPhysicalProjectStorage(storage);
                 await assertInitializedTracker(storage.tracker);
-                if (!options.exact)
+                if (policy.preflight === 'inventory')
                     await observationalItemFolders(storage);
             });
         }
@@ -184,7 +186,11 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             calendar: () => invoke(() => cached.calendar()),
             history: (id, timeline) => invoke(() => cached.history(id, timeline)),
             list: (...args) => invoke(() => cached.list(...args)),
-            search: (...args) => invoke(() => cached.search(...args)),
+            search: (...args) => invoke(() => {
+                if (policy.gate !== 'isolated-sdk')
+                    throw new Error('Ranked search requires its own read policy');
+                return cached.search(...args);
+            }),
             command: (...args) => invoke(() => cached.command(...args)),
             config: (key) => invoke(() => cached.config(key)),
             plan: (id) => invoke(() => cached.plan(id)),

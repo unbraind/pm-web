@@ -14,7 +14,7 @@ async function contractRoute(req: AuthRequest, res: Response, review: boolean): 
       return review
         ? reviewContract(adapter, typeof req.body?.action === 'string' ? req.body.action : '', req.body?.input, access.permission)
         : exploreContracts(adapter, { action: req.query.action === undefined ? undefined : typeof req.query.action === 'string' ? req.query.action : '', offset: contractPageNumber(req.query.offset), limit: contractPageNumber(req.query.limit) });
-    }, undefined, { exact: true });
+    }, undefined, { kind: 'contracts' });
     res.json(result);
   } catch (error) {
     const access = projectAccessFailure(error);

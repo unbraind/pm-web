@@ -17,7 +17,7 @@ export function registerEvidenceInspectionRoutes(router: Router): void {
         for (const key of ['offset', 'limit', 'budget']) if (typeof values[key] === 'string' && /^\d+$/.test(values[key])) values[key] = Number(values[key]);
         const input = parseEvidenceInspection(values);
         return reader.evidence(input);
-      }, undefined, { exact: true });
+      }, undefined, { kind: 'evidence' });
       res.json(result);
     } catch (error) {
       const access = projectAccessFailure(error);

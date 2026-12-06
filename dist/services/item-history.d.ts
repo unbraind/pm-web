@@ -1,4 +1,4 @@
-import { type ProjectHistorySnapshot } from './project-history.ts';
+import type { ProjectHistorySnapshot } from './project-history.ts';
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
     index: number;
@@ -28,9 +28,9 @@ export declare class ItemHistoryError extends Error {
 /** Normalize both real compact and full output; legacy output without order is chronological. */
 export declare function normalizeItemHistory(value: unknown): ItemHistoryRow[];
 /** Require the documented page size before any host read. */
-export declare function itemHistoryLimit(value: unknown): number;
+export declare function itemHistoryLimit(value: unknown, kind?: 'item-history' | 'workspace-history'): number;
 /** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
 export declare function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: {
     limit?: unknown;
     cursor?: unknown;
-}): Promise<ItemHistoryPage>;
+}, kind?: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage>;

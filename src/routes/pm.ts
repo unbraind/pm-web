@@ -25,6 +25,7 @@ import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView,
 import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, type ProjectItemReader, type ProjectReadAction } from '../services/authorized-project-reads.ts';
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.ts";
 import type { ProjectAccess } from '../services/project-access.ts';
+import { PROJECT_READ_POLICIES, type ProjectReadKind } from '../services/project-read-policy.ts';
 import { projectAccessFailure } from '../services/project-read-error.ts';
 import { ProjectHistoryMalformedError } from '../services/project-history.ts';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
@@ -455,10 +456,10 @@ function sendProjectAccessRefusal(res: Response, error: unknown): boolean {
 }
 
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
-async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
+async function projectItemRead<T>(req: AuthRequest, res: Response, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, kind: ProjectReadKind = 'workspace'): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
   try {
-    return { value: await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), read) };
+    return { value: await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), read, undefined, { kind }) };
   } catch (error) {
     const mapped = projectReadFailure(error);
     if (mapped) res.status(mapped.status).json(mapped.body);
@@ -511,7 +512,7 @@ async function sendCursorList(req: AuthRequest, res: Response, action: Parameter
 
 /** Send an observational native action using only route-owned options. */
 async function sendProjectRead(req: AuthRequest, res: Response, action: ProjectReadAction, options?: Record<string, string>): Promise<void> {
-  const result = await projectItemRead(req, res, reader => reader.command(action, options));
+  const result = await projectItemRead(req, res, reader => reader.command(action, options), action === 'activity' ? 'activity' : 'workspace');
   if (result) res.json(result.value);
 }
 
@@ -732,7 +733,7 @@ function pushTitleDescArgs(args: string[], body: Record<string, string>): void {
 // Returns runtime types/statuses from `pm contracts --json` so the frontend
 // stays in sync with whatever pm CLI version + extensions are installed.
 router.get("/schema", async (req: AuthRequest, res) => {
-  const result = await projectItemRead(req, res, reader => reader.contracts());
+  const result = await projectItemRead(req, res, reader => reader.contracts(), 'contracts');
   if (!result) return;
   const rt = result.value.runtime_schema;
   res.json({
@@ -878,7 +879,7 @@ router.get("/search", async (req: AuthRequest, res) => {
   const result = await projectItemRead(req, res, async reader => {
     const items = filterItemsByQuery(itemsFromCompleteList(await reader.complete(true)), query);
     return { query, items, count: items.length };
-  });
+  }, 'search-complete');
   if (result) res.json(result.value);
 });
 
@@ -1098,11 +1099,11 @@ router.post("/search", async (req: AuthRequest, res) => {
     const settings = await reader.settings();
     return reader.search(query, {
       mode: safeMode,
-      limit: String(boundedNumber(body?.["limit"], resolveSearchMaxResults(settings), 1, 500, true)),
+      limit: String(boundedNumber(body?.["limit"], resolveSearchMaxResults(settings), 1, PROJECT_READ_POLICIES['search-ranked'].maxRows, true)),
       minScore: boundedNumber(body?.["minScore"], resolveSearchScoreThreshold(settings), 0, 1_000_000),
       semanticWeight: boundedNumber(body?.["semanticWeight"], resolveHybridSemanticWeight(settings), 0, 1),
     }, cursor.cursor);
-  });
+  }, 'search-ranked');
   if (result) res.json(result.value);
 });
 
@@ -1163,9 +1164,10 @@ router.post("/append/:itemId", async (req: AuthRequest, res) => {
 router.get("/history/:itemId", async (req: AuthRequest, res) => {
   res.setHeader("Cache-Control", "no-store, private");
   const itemId = routeParam(req, "itemId");
+  const kind = itemId.trim() === WORKSPACE_HISTORY_ID ? 'workspace-history' : 'item-history';
   try {
     const result = await readAuthorizedProject(req.user!.userId, routeParam(req, "projectId"), reader =>
-      readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query), undefined, { exact: itemId.trim() === WORKSPACE_HISTORY_ID });
+      readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query, kind), undefined, { kind });
     res.json(result);
   } catch (error) {
     if (error instanceof ItemHistoryError) {
@@ -1251,7 +1253,7 @@ router.get("/graph", async (req: AuthRequest, res) => {
   const result = await projectItemRead(req, res, async (reader, access) => {
     const { graph, extensionAvailable } = await reader.graph();
     return { ok: true, canProvision: access.permission === "edit", graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
-  });
+  }, 'graph');
   if (result) res.json(result.value);
 });
 
@@ -1325,7 +1327,7 @@ router.get("/graph/neighbors/:nodeId", async (req: AuthRequest, res) => {
         };
       });
     return ({ ok: true, center: { ...center.properties, _labels: center.labels, ...center }, neighbors, extensionAvailable, source: graph.source });
-  });
+  }, 'graph');
   if (result) res.json(result.value);
 });
 

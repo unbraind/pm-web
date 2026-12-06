@@ -1,0 +1,19 @@
+const historyBudget = { maxRows: 100, maxBytes: 16 * 1024 * 1024 };
+const resumeBudget = { maxEvents: 10_000, maxBytes: 16 * 1024 * 1024 };
+const searchBudget = { maxRows: 500, maxBytes: 32 * 1024 * 1024, timeoutMs: 30_000 };
+const sourceBudget = { maxBytes: 256 * 1024 };
+const historyLimit = `${historyBudget.maxRows} rows per page and ${historyBudget.maxBytes / 1024 ** 2} MiB per materialized snapshot`;
+/** All reads need a live grant and initialized tracker. Only corpus-dependent reads also need folder certification. */
+export const PROJECT_READ_POLICIES = {
+    'item-history': { preflight: 'tracker', exactness: 'exact item stream', ...historyBudget, limit: historyLimit, gate: 'workspace' },
+    'workspace-history': { preflight: 'tracker', exactness: 'exact reserved stream', ...historyBudget, limit: historyLimit, gate: 'workspace' },
+    evidence: { preflight: 'tracker', exactness: 'selected item and approved sources', ...sourceBudget, limit: `${sourceBudget.maxBytes / 1024} KiB per approved source plus evidence page budget`, gate: 'workspace' },
+    activity: { preflight: 'tracker', exactness: 'SDK activity projection', limit: 'SDK row limits only, no 16 MiB history snapshot cap', gate: 'workspace' },
+    'search-complete': { preflight: 'inventory', exactness: 'certified corpus for GET search', limit: 'no web corpus-size cap', gate: 'workspace' },
+    'search-ranked': { preflight: 'inventory', exactness: 'ranked SDK page for POST search', ...searchBudget, limit: `${searchBudget.maxRows} rows and a ${searchBudget.maxBytes / 1024 ** 2} MiB / ${searchBudget.timeoutMs / 1000} s process bound`, gate: 'isolated-sdk' },
+    graph: { preflight: 'inventory', exactness: 'certified corpus and native order', limit: 'no web corpus-size cap', gate: 'workspace' },
+    resume: { preflight: 'tracker', exactness: 'exact publisher-selected streams', ...resumeBudget, limit: `${resumeBudget.maxEvents.toLocaleString('en-US')} events and ${resumeBudget.maxBytes / 1024 ** 2} MiB across materialized snapshots`, gate: 'workspace' },
+    contracts: { preflight: 'tracker', exactness: 'SDK capability discovery', limit: 'contract explorer page limits', gate: 'workspace' },
+    workspace: { preflight: 'inventory', exactness: 'SDK item and workspace projections', limit: 'operation-specific SDK or view limits', gate: 'workspace' },
+};
+//# sourceMappingURL=project-read-policy.js.map

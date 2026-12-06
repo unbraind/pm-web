@@ -18,7 +18,7 @@ export function registerEvidenceInspectionRoutes(router) {
                         values[key] = Number(values[key]);
                 const input = parseEvidenceInspection(values);
                 return reader.evidence(input);
-            }, undefined, { exact: true });
+            }, undefined, { kind: 'evidence' });
             res.json(result);
         }
         catch (error) {

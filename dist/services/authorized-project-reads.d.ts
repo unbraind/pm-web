@@ -4,6 +4,7 @@ import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
 import { readPinnedProjectGraph } from './project-graph.ts';
 import { type ProjectHistorySnapshot } from './project-history.ts';
+import { type ProjectReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 /** Fixed, read-only browser command set. Unlisted actions cannot cross this seam. */
@@ -46,6 +47,6 @@ export declare class ProjectReadUnavailableError extends Error {
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
 export declare function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized?: () => void, options?: {
-    exact?: boolean;
+    kind?: ProjectReadKind;
     packet?: ProjectPacketBinding;
 }): Promise<T>;

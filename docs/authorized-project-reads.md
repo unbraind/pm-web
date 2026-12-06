@@ -18,6 +18,28 @@ permission or to the same-path directory binding returns 409. No scoped reader
 can be used after its callback settles. This is not a cross-store transaction
 or a global snapshot across independently written streams.
 
+## Read policy
+
+Every read below requires a live grant and the pinned initialized provider. Add
+item-folder certification only if the projection depends on the item corpus.
+Only the projection that enforces a size limit carries it. Regenerate this table
+with `node scripts/project-read-policy-doc.ts`.
+
+<!-- project-read-policy:begin -->
+| Read kind | Preflight | Exactness | Size limit | Gate |
+| --- | --- | --- | --- | --- |
+| `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
+| `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
+| `evidence` | Initialized tracker | selected item and approved sources | 256 KiB per approved source plus evidence page budget | Per-workspace |
+| `activity` | Initialized tracker | SDK activity projection | SDK row limits only, no 16 MiB history snapshot cap | Per-workspace |
+| `search-complete` | Initialized tracker + item-folder inventory | certified corpus for GET search | no web corpus-size cap | Per-workspace |
+| `search-ranked` | Initialized tracker + item-folder inventory | ranked SDK page for POST search | 500 rows and a 32 MiB / 30 s process bound | Per-workspace + isolated SDK process |
+| `graph` | Initialized tracker + item-folder inventory | certified corpus and native order | no web corpus-size cap | Per-workspace |
+| `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across materialized snapshots | Per-workspace |
+| `contracts` | Initialized tracker | SDK capability discovery | contract explorer page limits | Per-workspace |
+| `workspace` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
+<!-- project-read-policy:end -->
+
 ## Query and graph contracts
 
 - The immutable reader key includes adapter scope, project, principal,
@@ -25,7 +47,13 @@ or a global snapshot across independently written streams.
   continuations authenticate that key and the normalized query around the SDK's
   own cursor. Restart pagination after upgrading, rotating the session
   signing secret, or changing the binding. Search POST stays edit-gated
-  because semantic modes can invoke a configured provider.
+  because semantic modes can invoke a configured provider. The SDK's explicit
+  working directory holds its process-wide write gate for the full query. Ranked
+  search runs the same SDK in a child rooted at the pinned workspace, so a slow
+  provider cannot hold that gate in the server or in another project's search.
+  The per-workspace admission queue still applies. A process-local SDK API that
+  keeps the same project scoping is tracked in
+  [pm-cli #1832](https://github.com/unbraind/pm-cli/issues/1832).
 - The graph adapts the already-bound certified SDK read to pm-graph's
   `ProjectionSource` callback. Its complete single-project export keeps the
   native item ordering and graph fields. The browser substitutes a project
@@ -34,9 +62,9 @@ or a global snapshot across independently written streams.
   provisioning and optional Neo4j synchronization are separate operations.
 - Observational item reads disable extension activation. If scan folders cannot
   be established without executing an extension, the reader refuses to certify
-  the corpus. File-backed runtime schema remains readable. Exact stream or
-  evidence reads do not need whole-project enumeration. Evidence still uses its
-  separate approved-source policy for project documents. Directory-specific
+  the corpus. Exact reads use the preflights in the table rather than requiring
+  whole-project enumeration. Evidence still uses its separate approved-source
+  policy for project documents. Directory-specific
   optional reports without a matching public SDK result stay on their fixed
   report adapter. Long-lived filesystem watchers are tracked in [#381](https://github.com/unbraind/pm-web/issues/381).
 
@@ -49,9 +77,9 @@ position and contribute no changed fields. A malformed record refuses the read
 with `history_invalid_entry`, even outside the requested page. A missing stream
 never starts repair or initialization. Resume checks grant, packet audience and
 revision together. A stale revision yields a conflict only while the caller
-still has both project access and packet consent. It refuses to admit more than 10,000 selected events or 16 MiB of serialized
-history. Activity also refuses snapshots over 16 MiB. These are admission limits,
-not I/O or allocation bounds. The shipped SDK still materializes the full stream.
+still has both project access and packet consent. The history page and resume
+snapshot limits above are admission limits, not I/O or allocation bounds. The
+shipped SDK still materializes the full stream.
 A synthetic 10,001-entry stream of about 10.75 MB was consumed for both a
 one-row page and an oversized resume refusal. The bounded producer work is
 tracked in [pm-cli #1830](https://github.com/unbraind/pm-cli/issues/1830) and

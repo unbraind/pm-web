@@ -1,6 +1,4 @@
 import { EXIT_CODE, getHistoryPath, getWorkspaceHistoryPath, locateItem, normalizeItemId, PmCliError, readHistorySnapshot, readSettings, resolveItemTypeRegistry, WORKSPACE_HISTORY_ID } from '@unbrained/pm-cli/sdk';
-/** An admitted page or packet must not cover more serialized history than this. */
-export const PROJECT_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
 /** Malformed authoritative history must never produce a partial page or advance a cursor. */
 export class ProjectHistoryMalformedError extends Error {
     code = 'history_invalid_entry';
@@ -28,11 +26,16 @@ export async function readDirectoryHistory(pmRoot, id, timeline = false) {
     if (timeline && !workspace) {
         const settings = await readSettings(pmRoot);
         const normalized = normalizeItemId(id, settings.id_prefix);
+        const exact = await readExactHistory(pmRoot, normalized);
+        if (exact)
+            return exact;
+        // Resolve only the requested alias and missing-stream policy. A known stream never needs item folders.
         const located = await locateItem(pmRoot, normalized, settings.id_prefix, settings.item_format, resolveItemTypeRegistry(settings, null).type_to_folder);
-        id = located?.id ?? normalized;
-        const snapshot = await readExactHistory(pmRoot, id);
-        if (snapshot)
-            return snapshot;
+        if (located && located.id !== normalized) {
+            const alias = await readExactHistory(pmRoot, located.id);
+            if (alias)
+                return alias;
+        }
         if (located && settings.history.missing_stream !== 'strict_error')
             throw new Error('Project history unavailable');
     }

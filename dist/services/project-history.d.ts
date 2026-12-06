@@ -1,6 +1,4 @@
 import { type HistoryEntry } from '@unbrained/pm-cli/sdk';
-/** An admitted page or packet must not cover more serialized history than this. */
-export declare const PROJECT_HISTORY_MAX_BYTES: number;
 /** Legacy SDK entries retain an omitted patch as an absent property for prefix hashing. */
 export type ProjectHistoryEntry = Omit<HistoryEntry, 'patch'> & {
     patch?: HistoryEntry['patch'];

@@ -68,6 +68,8 @@ export declare function getProjectDir(userId: string, slug: string): string;
  * therefore means "the row is absent", which is safe to cache.
  */
 export declare function resolveProjectDir(projectId: string): Promise<string | null>;
+/** Run the public ranked search SDK in a process rooted at the pinned workspace, outside the server SDK gate. */
+export declare function searchPinnedProject(storage: PinnedProjectStorage, query: string, options: NonNullable<Parameters<PmClient['search']>[1]>): ReturnType<PmClient['search']>;
 /** These report commands have no equivalent public read result in the pinned SDK. */
 export declare function runPinnedProjectReport(storage: PinnedProjectStorage, report: "comments-audit" | "dedupe-audit"): Promise<unknown>;
 /** Exact filesystem object identity; decimal strings preserve 64-bit inode values in serializable pins. */
