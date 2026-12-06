@@ -1,6 +1,8 @@
 /** Safe access refusals contain no backend address or principal identity. */
 export class ProjectReadError extends Error {
+    /** HTTP status preserved by every scoped read route, including packet and storage conflicts. */
     status;
+    /** Distinguish a visible stale packet revision from a grant or provider-binding change. */
     reason;
     /** Retain the distinct revision conflict after a live grant and packet-audience check. */
     constructor(status, reason = 'project_access') {

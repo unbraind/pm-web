@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#380","github_author:unbraind"
 created_at: "2026-12-01T04:28:03Z"
-updated_at: "2026-12-06T20:37:21.265Z"
+updated_at: "2026-12-06T20:39:51.297Z"
 author: pm-github
-comments[9]{created_at,author,text}:
+comments[10]{created_at,author,text}:
   "2026-12-06T18:59:11.129Z",codex-sol,"Starting from current main. Inventory project reads and the public SDK/graph capabilities, keep authorization around provider operations, and verify with synthetic filesystem fixtures. Track absent native or bounded history capabilities upstream without substituting web metadata or tracker file reads."
   "2026-12-06T19:15:44.606Z",codex-sol,"The directory implementation uses scoped SDK list, search, settings, history, graph, contract and other read capabilities. Isolated package probes on SDK 2026.12.2 and 2026.12.6 refuse a no-tracker list with tracker_root_missing and materialize an exact 10001-event, 10911091-byte stream. Filed unbraind/pm-cli#1830 for bounded selected-stream admission. Native database binding stays behind the existing seam pending unbraind/pm-cli#1587 and #1588. No hosted data or configuration was used."
   "2026-12-06T19:22:34.550Z",codex-sol,"Seven isolated revert proofs failed their intended assertions: remove cursor scope, hash only the history boundary row, omit final project authorization, omit final packet consent, expose a physical browser graph coordinate, omit the per-operation grant check, or omit final explicit-root identity. Restored provider/history/trace controls pass. Browser proofs pass at 1440 and 390 pixels for history pagination/live-copy and agent-context/resume revocation. No frontend assets changed."
@@ -18,6 +18,7 @@ comments[9]{created_at,author,text}:
   "2026-12-06T20:33:38.322Z",codex-sol,"Review follow-up passed 84 of 84 through pm test --run --progress --only-last --full-output across nine named files, with no fails or skips. npm run lint, npm run typecheck, and test compilation passed. Browser checks ran through scripts/with-test-db.ts: node --test test/agent-context-browser.acceptance.ts, node scripts/item-history-browser.ts, and node scripts/agent-context-browser.ts. Keep the four review threads untouched and the PR open."
   "2026-12-06T20:36:08.270Z",codex-sol,"Node 26 CI on 0edca67 passed the emitted-output check but stopped at the zero-duplication gate, which found the matching scoped-refusal response blocks in routes/pm.ts. Extracting a single HTTP sender without changing the existing mapping or envelopes. Rechecking the affected routes only."
   "2026-12-06T20:37:19.522Z",codex-sol,"The shared scoped refusal sender now serves both the history and decision inbox routes. The final linked four-file run passed 27 of 27, including all four review regressions with unchanged response contracts. Build, test compilation, lint and typecheck passed. CI will recertify the package gates at the new head."
+  "2026-12-06T20:39:35.845Z",codex-sol,Node 26 CI on 227109c confirmed 0 clone pairs and matching emitted output. The next gate found missing member docs on ProjectReadError.status and ProjectReadError.reason. Documenting those two public members without changing runtime behavior.
 files[25]{path,scope}:
   scripts/accept-packed.ts,project
   scripts/capacity-trace.ts,project
