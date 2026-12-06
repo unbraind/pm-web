@@ -36,6 +36,7 @@ with `node scripts/project-read-policy-doc.ts`.
 | `search-ranked` | Initialized tracker + item-folder inventory | ranked SDK page for POST search | 500 rows and a 32 MiB / 30 s process bound | Per-workspace + isolated SDK process |
 | `graph` | Initialized tracker + item-folder inventory | certified corpus and native order | no web corpus-size cap | Per-workspace |
 | `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across materialized snapshots | Per-workspace |
+| `configuration` | Initialized tracker | SDK project configuration | SDK configuration read; no item corpus | Per-workspace |
 | `contracts` | Initialized tracker | SDK capability discovery | contract explorer page limits | Per-workspace |
 | `workspace` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
 <!-- project-read-policy:end -->

@@ -548,6 +548,12 @@ test('observational reads refuse extension-defined item folders without activati
   assert.equal(history.status, 200, 'exact item history must not require corpus-wide folder certification');
   assert.deepEqual((await history.json()).history.map((row: { action: string }) => row.action), ['create']);
   assert.equal(existsSync(marker), false, 'exact history must not activate extension code');
+  // Configuration does not depend on the item corpus, so the editor must still load.
+  const configuration = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config`);
+  assert.equal(configuration.status, 200, `config: ${await configuration.clone().text()}`);
+  const keyed = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config/id_prefix`);
+  assert.notEqual(keyed.status, 503, `config/id_prefix: ${await keyed.clone().text()}`);
+  assert.equal(existsSync(marker), false, 'configuration reads must not activate extension code');
   await change('revoke', project.id, viewer.id);
   assert.equal((await authedFetch(server, viewer, historyUrl)).status, 404);
   await seedUserShare(project.id, viewer.id, 'view');

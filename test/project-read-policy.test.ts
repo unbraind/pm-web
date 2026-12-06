@@ -14,6 +14,7 @@ const expected = {
   'search-ranked': ['inventory', 'isolated-sdk', 32 * 1024 ** 2, 'ranked SDK page for POST search'],
   graph: ['inventory', 'workspace', undefined, 'certified corpus and native order'],
   resume: ['tracker', 'workspace', 16 * 1024 ** 2, 'exact publisher-selected streams'],
+  configuration: ['tracker', 'workspace', undefined, 'SDK project configuration'],
   contracts: ['tracker', 'workspace', undefined, 'SDK capability discovery'],
   workspace: ['inventory', 'workspace', undefined, 'SDK item and workspace projections'],
 } as const satisfies Record<keyof typeof PROJECT_READ_POLICIES, readonly unknown[]>;

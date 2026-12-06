@@ -15,6 +15,7 @@ export const PROJECT_READ_POLICIES = {
   'search-ranked': { preflight: 'inventory', exactness: 'ranked SDK page for POST search', ...searchBudget, limit: `${searchBudget.maxRows} rows and a ${searchBudget.maxBytes / 1024 ** 2} MiB / ${searchBudget.timeoutMs / 1000} s process bound`, gate: 'isolated-sdk' },
   graph: { preflight: 'inventory', exactness: 'certified corpus and native order', limit: 'no web corpus-size cap', gate: 'workspace' },
   resume: { preflight: 'tracker', exactness: 'exact publisher-selected streams', ...resumeBudget, limit: `${resumeBudget.maxEvents.toLocaleString('en-US')} events and ${resumeBudget.maxBytes / 1024 ** 2} MiB across materialized snapshots`, gate: 'workspace' },
+  configuration: { preflight: 'tracker', exactness: 'SDK project configuration', limit: 'SDK configuration read; no item corpus', gate: 'workspace' },
   contracts: { preflight: 'tracker', exactness: 'SDK capability discovery', limit: 'contract explorer page limits', gate: 'workspace' },
   workspace: { preflight: 'inventory', exactness: 'SDK item and workspace projections', limit: 'operation-specific SDK or view limits', gate: 'workspace' },
 } as const;

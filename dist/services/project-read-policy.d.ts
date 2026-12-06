@@ -58,6 +58,12 @@ export declare const PROJECT_READ_POLICIES: {
         readonly limit: `${string} events and ${number} MiB across materialized snapshots`;
         readonly gate: 'workspace';
     };
+    readonly configuration: {
+        readonly preflight: 'tracker';
+        readonly exactness: 'SDK project configuration';
+        readonly limit: 'SDK configuration read; no item corpus';
+        readonly gate: 'workspace';
+    };
     readonly contracts: {
         readonly preflight: 'tracker';
         readonly exactness: 'SDK capability discovery';

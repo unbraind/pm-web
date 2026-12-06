@@ -1911,13 +1911,13 @@ router.get("/templates/:name", async (req: AuthRequest, res) => {
 
 // GET /api/projects/:projectId/pm/config
 router.get("/config", async (req: AuthRequest, res) => {
-  const result = await projectItemRead(req, res, reader => reader.config());
+  const result = await projectItemRead(req, res, reader => reader.config(), 'configuration');
   if (result) res.json(result.value);
 });
 
 // GET /api/projects/:projectId/pm/config/:key
 router.get("/config/:key", async (req: AuthRequest, res) => {
-  const result = await projectItemRead(req, res, reader => reader.config(routeParam(req, "key")));
+  const result = await projectItemRead(req, res, reader => reader.config(routeParam(req, "key")), 'configuration');
   if (result) res.json(result.value);
 });
 
