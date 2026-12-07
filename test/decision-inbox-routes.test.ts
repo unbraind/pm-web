@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { PmClient } from '@unbrained/pm-cli/sdk';
+import { pool } from '../src/db.ts';
 import { authedFetch, ensureSchema, seedUser, seedProject, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import type { DecisionRequest } from '../src/services/decision-inbox.ts';
 import { installFixtureGraph } from './helpers/fixture-graph.ts';
@@ -122,10 +123,27 @@ test('decision inbox admits the graph seed only with a proven item-folder invent
   assert.equal(page.total, 1);
   assert.equal(page.requests[0].planId, f.input.planId);
 
-  // Restore the original copy-and-activate shape without disabling the extension.
-  await copyFile(path.join('node_modules', 'pm-graph', 'manifest.json'), path.join(directory, 'manifest.json'));
+  // Drop the declaration at the provider's grant recheck, after admission but before reading the corpus.
   setLogLevel(t, 'error');
   const logs = captureLogs(t);
+  let grants = 0;
+  const query = t.mock.method(pool, 'query', new Proxy(pool.query, {
+    async apply(target, receiver, args) {
+      const result = await Reflect.apply(target, receiver, args);
+      if (typeof args[0] === 'string' && args[0].includes('WITH principals AS') && ++grants === 4) {
+        await copyFile(path.join('node_modules', 'pm-graph', 'manifest.json'), path.join(directory, 'manifest.json'));
+      }
+      return result;
+    },
+  }));
+  const raced = await authedFetch(f.server, f.owner, f.base).finally(() => query.mock.restore());
+  assert.equal(grants, 4, 'manifest changed after the initial inventory check');
+  assert.equal(raced.status, 503);
+  assert.deepEqual(await raced.json(), {
+    code: 'unavailable', error: 'unavailable', remedy: 'Inspect tracker health and availability before refreshing the inbox.',
+  });
+
+  // The next request meets the original copy-and-activate shape during admission.
   const refused = await authedFetch(f.server, f.owner, f.base);
   assert.equal(refused.status, 503);
   assert.deepEqual(await refused.json(), {
@@ -135,8 +153,8 @@ test('decision inbox admits the graph seed only with a proven item-folder invent
     const { timestamp: _timestamp, ...fields } = JSON.parse(line) as Record<string, unknown>;
     return fields;
   });
-  assert.deepEqual(records, [{
-    level: 'error', event: 'decision_inbox_failed', request_id: refused.headers.get('x-request-id'),
+  assert.deepEqual(records, [raced, refused].map(response => ({
+    level: 'error', event: 'decision_inbox_failed', request_id: response.headers.get('x-request-id'),
     reason: 'inventory_extension_types_unavailable',
-  }]);
+  })));
 });

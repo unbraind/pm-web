@@ -26,7 +26,7 @@ import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, t
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.ts";
 import type { ProjectAccess } from '../services/project-access.ts';
 import { PROJECT_READ_POLICIES, type TrackerReadKind } from '../services/project-read-policy.ts';
-import { projectAccessFailure } from '../services/project-read-error.ts';
+import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.ts';
 import { ProjectHistoryMalformedError } from '../services/project-history.ts';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
 import { projectEventViewers } from "../services/sse-access.ts";
@@ -456,6 +456,12 @@ function sendProjectAccessRefusal(res: Response, error: unknown): boolean {
   return true;
 }
 
+/** Match a safe provider refusal to its HTTP request without logging the project or error object. */
+function logReadUnavailable(res: Response, event: 'project_read_unavailable' | 'decision_inbox_failed', reason: string): void {
+  const requestId = res.getHeader('X-Request-Id');
+  logEvent(event, { request_id: typeof requestId === 'string' ? requestId : null, reason }, 'error');
+}
+
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead<T>(req: AuthRequest, res: Response, kind: TrackerReadKind, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
@@ -465,11 +471,9 @@ async function projectItemRead<T>(req: AuthRequest, res: Response, kind: Tracker
     const mapped = projectReadFailure(error);
     if (mapped) res.status(mapped.status).json(mapped.body);
     else {
-      const requestId = res.getHeader('X-Request-Id');
-      logEvent('project_read_unavailable', {
-        request_id: typeof requestId === 'string' ? requestId : null,
-        reason: error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed',
-      }, 'error');
+      const reason = error instanceof ProjectReadUnavailableError ? error.reason
+        : error instanceof ProjectInventoryPreflightError ? error.code : 'sdk_read_failed';
+      logReadUnavailable(res, 'project_read_unavailable', reason);
       res.status(503).json({ error: 'Project items are temporarily unavailable', code: 'project_read_unavailable' });
     }
     return undefined;
@@ -1979,14 +1983,13 @@ async function decisionRoute(req: AuthRequest, res: Response, input: { action: '
     res.status(action === 'request' ? 201 : 200).json(result);
   } catch (error) {
     if (sendProjectAccessRefusal(res, error)) return;
-    if (error instanceof DecisionInboxError) { res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy }); return; }
-    if (error instanceof ProjectReadUnavailableError) {
-      const requestId = res.getHeader('X-Request-Id');
-      logEvent('decision_inbox_failed', {
-        request_id: typeof requestId === 'string' ? requestId : null,
-        reason: error.reason,
-      }, 'error');
-    } else logError('decision_inbox_failed', error);
+    if (error instanceof DecisionInboxError) {
+      if (error.preflightReason) logReadUnavailable(res, 'decision_inbox_failed', error.preflightReason);
+      res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
+      return;
+    }
+    if (error instanceof ProjectReadUnavailableError) logReadUnavailable(res, 'decision_inbox_failed', error.reason);
+    else logError('decision_inbox_failed', error);
     res.status(503).json({ code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.' });
   }
 }
