@@ -131,14 +131,14 @@ test('normalizer validates refusals and retains older full and compact data, inc
       assert.throws(() => normalizeItemHistory(bad), ItemHistoryError);
     }
     assert.deepEqual(normalizeItemHistory({ history: [] }), []);
-    assert.equal(itemHistoryLimit(undefined), 50); assert.equal(itemHistoryLimit('100'), 100);
-    for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid), ItemHistoryError);
+    assert.equal(itemHistoryLimit(undefined, 'item-history'), 50); assert.equal(itemHistoryLimit('100', 'item-history'), 100);
+    for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid, 'item-history'), ItemHistoryError);
     const read = () => readDirectoryHistory(h.pmRoot, h.itemId, true);
-    const limited = await readNativeItemHistoryPage(read, h.project, h.itemId, { limit: '2' });
+    const limited = await readNativeItemHistoryPage(read, h.project, h.itemId, { limit: '2' }, 'item-history');
     assert.ok(limited.next_cursor);
     const cursor = JSON.parse(Buffer.from(limited.next_cursor, 'base64url').toString()) as { anchor: string; before: number };
     for (const changed of [{ ...cursor, anchor: 'f'.repeat(64) }, { ...cursor, before: 100 }]) {
-      await assert.rejects(readNativeItemHistoryPage(read, h.project, h.itemId, { cursor: Buffer.from(JSON.stringify(changed)).toString('base64url') }), (error: unknown) => error instanceof ItemHistoryError && error.code === 'history_cursor_stale');
+      await assert.rejects(readNativeItemHistoryPage(read, h.project, h.itemId, { cursor: Buffer.from(JSON.stringify(changed)).toString('base64url') }, 'item-history'), (error: unknown) => error instanceof ItemHistoryError && error.code === 'history_cursor_stale');
     }
     assert.ok((await readFile(path.join(h.pmRoot, 'history', `${h.itemId}.jsonl`), 'utf8')).split('\n').length >= 4);
   } finally { await h.cleanup(); }
@@ -154,7 +154,7 @@ test('every page uses one exact SDK snapshot even when native writes race the re
       const read = () => history(h.pmRoot, h.itemId, true);
       for (const limit of [2, 1, 3]) {
         for (const appends of [2, 1, 3, 4, 0]) {
-          const latest = await readPage(read, h.project, h.itemId, { limit: String(limit) });
+          const latest = await readPage(read, h.project, h.itemId, { limit: String(limit) }, 'item-history');
           assert.ok(latest.next_cursor);
           const before = latest.history[0].index;
           // Independent oracle from the fixture's physical JSONL positions.
@@ -166,7 +166,7 @@ test('every page uses one exact SDK snapshot even when native writes race the re
             const snapshot = await read();
             for (let append = 0; append < appends; append++) await h.client.update(h.itemId, { title: `Schedule ${schedules}, append ${append}` });
             return snapshot;
-          }, h.project, h.itemId, { limit: String(limit), cursor: latest.next_cursor });
+          }, h.project, h.itemId, { limit: String(limit), cursor: latest.next_cursor }, 'item-history');
           assert.deepEqual(page.history.map(row => row.index), expected);
           assert.equal(page.has_more, expected[0] > 1);
           assert.equal(Boolean(page.next_cursor), page.has_more);
@@ -175,10 +175,10 @@ test('every page uses one exact SDK snapshot even when native writes race the re
         }
       }
       const seen: number[] = [];
-      let page = await readPage(read, h.project, h.itemId, { limit: '10' });
+      let page = await readPage(read, h.project, h.itemId, { limit: '10' }, 'item-history');
       seen.unshift(...page.history.map(row => row.index));
       while (page.has_more) {
-        page = await readPage(read, h.project, h.itemId, { limit: '10', cursor: page.next_cursor });
+        page = await readPage(read, h.project, h.itemId, { limit: '10', cursor: page.next_cursor }, 'item-history');
         seen.unshift(...page.history.map(row => row.index));
       }
       assert.equal(seen.length, (await read()).entries.length);

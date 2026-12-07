@@ -293,10 +293,10 @@ try {
       const { readNativeItemHistoryPage } = await import("@unbrained/pm-web/dist/services/item-history.js");
       const history = await readDirectoryHistory(pmRoot, plan.item.id, true);
       assert.ok(history.bytes > 0 && history.entries.length > 1);
-      const activity = await readNativeItemHistoryPage(() => readDirectoryHistory(pmRoot, plan.item.id, true), "packed-scope", plan.item.id, { limit: "1" });
+      const activity = await readNativeItemHistoryPage(() => readDirectoryHistory(pmRoot, plan.item.id, true), "packed-scope", plan.item.id, { limit: "1" }, "item-history");
       assert.equal(activity.history[0].index, history.entries.length);
       assert.ok(activity.next_cursor);
-      const prior = await readNativeItemHistoryPage(() => readDirectoryHistory(pmRoot, plan.item.id, true), "packed-scope", plan.item.id, { limit: "1", cursor: activity.next_cursor });
+      const prior = await readNativeItemHistoryPage(() => readDirectoryHistory(pmRoot, plan.item.id, true), "packed-scope", plan.item.id, { limit: "1", cursor: activity.next_cursor }, "item-history");
       assert.equal(prior.history[0].index, history.entries.length - 1);
       const evidenceClient = new EvidenceClient({ cwd: process.cwd(), pmRoot, noExtensions: true, author });
       const evidenceItem = await evidenceClient.create({ type: "Task", title: "Packed source authorization", unset: ["parent", "assignee", "goal", "objective", "sprint", "release"] });

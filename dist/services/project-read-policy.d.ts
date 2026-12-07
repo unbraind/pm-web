@@ -1,4 +1,4 @@
-/** All reads need a live grant and initialized tracker. Only corpus-dependent reads also need folder certification. */
+/** All reads need a live grant. Tracker reads require initialization, with folder certification only for folder-dependent reads. */
 export declare const PROJECT_READ_POLICIES: {
     readonly 'item-history': {
         readonly maxRows: 100;
@@ -24,8 +24,8 @@ export declare const PROJECT_READ_POLICIES: {
         readonly gate: 'workspace';
     };
     readonly activity: {
-        readonly preflight: 'tracker';
-        readonly exactness: 'SDK activity projection';
+        readonly preflight: 'inventory';
+        readonly exactness: 'SDK history with item metadata';
         readonly limit: 'SDK row limits only, no 16 MiB history snapshot cap';
         readonly gate: 'workspace';
     };
@@ -70,7 +70,25 @@ export declare const PROJECT_READ_POLICIES: {
         readonly limit: 'contract explorer page limits';
         readonly gate: 'workspace';
     };
-    readonly workspace: {
+    readonly reference: {
+        readonly preflight: 'tracker';
+        readonly exactness: 'SDK guide topics and templates';
+        readonly limit: 'guide and template output';
+        readonly gate: 'workspace';
+    };
+    readonly 'tracker-artifacts': {
+        readonly preflight: 'tracker';
+        readonly exactness: 'SDK test-run receipts, package preview, or mutation history';
+        readonly limit: 'operation-specific SDK limits';
+        readonly gate: 'workspace';
+    };
+    readonly 'project-metadata': {
+        readonly preflight: 'grant';
+        readonly exactness: 'consented packets or realtime session metadata';
+        readonly limit: 'operation-specific page and session limits';
+        readonly gate: 'service';
+    };
+    readonly 'item-folders': {
         readonly preflight: 'inventory';
         readonly exactness: 'SDK item and workspace projections';
         readonly limit: 'operation-specific SDK or view limits';
@@ -79,3 +97,5 @@ export declare const PROJECT_READ_POLICIES: {
 };
 /** A route chooses its read kind, never a caller-controlled preflight flag. */
 export type ProjectReadKind = keyof typeof PROJECT_READ_POLICIES;
+/** A tracker-backed capability always opens an initialized provider, unlike project metadata routes. */
+export type TrackerReadKind = Exclude<ProjectReadKind, 'project-metadata'>;

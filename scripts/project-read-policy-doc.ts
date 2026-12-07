@@ -1,5 +1,7 @@
 /** Regenerate the authorized-read policy table without editing its surrounding documentation. */
 import { readFile, writeFile } from 'node:fs/promises';
+import { pmRouter } from '../src/routes/pm.ts';
+import { listProjectReadRoutes } from '../src/routes/project-read-routes.ts';
 import { PROJECT_READ_POLICIES } from '../src/services/project-read-policy.ts';
 import { isMainInvocation } from './main-invocation.ts';
 
@@ -9,12 +11,15 @@ const end = '<!-- project-read-policy:end -->';
 
 /** Render the runtime table in a stable order with human-readable admission and gate names. */
 export function renderProjectReadPolicyDoc(): string {
-  const preflights = { tracker: 'Initialized tracker', inventory: 'Initialized tracker + item-folder inventory' };
-  const gates = { workspace: 'Per-workspace', 'isolated-sdk': 'Per-workspace + isolated SDK process' };
+  const preflights = { grant: 'Project access or consent only', tracker: 'Initialized tracker', inventory: 'Initialized tracker + item-folder inventory' };
+  const gates = { service: 'Project service admission', workspace: 'Per-workspace', 'isolated-sdk': 'Per-workspace + isolated SDK process' };
   const rows = Object.entries(PROJECT_READ_POLICIES).map(([kind, { preflight, exactness, limit, gate }]) =>
     `| \`${kind}\` | ${preflights[preflight]} | ${exactness} | ${limit} | ${gates[gate]} |`);
+  const routes = listProjectReadRoutes(pmRouter).map(({ path, methods, kind }) =>
+    `| ${methods.join(', ')} | \`${path}\` | \`${kind}\` | ${preflights[PROJECT_READ_POLICIES[kind].preflight]} |`);
   return [begin, '| Read kind | Preflight | Exactness | Size limit | Gate |',
-    '| --- | --- | --- | --- | --- |', ...rows, end].join('\n');
+    '| --- | --- | --- | --- | --- |', ...rows, '', '### Routes under `/api/projects/:projectId/pm`', '',
+    '| Methods | Route | Read kind | Preflight |', '| --- | --- | --- | --- |', ...routes, end].join('\n');
 }
 
 /** Refuse missing markers rather than silently updating the wrong portion of the document. */

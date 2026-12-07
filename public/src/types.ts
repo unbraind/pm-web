@@ -206,6 +206,8 @@ export interface ItemFilters {
 
 export interface ProjectSchema {
   types: string[];
+  /** A schema-capable extension has no declarative type inventory. */
+  extension_types_unavailable?: true;
   statuses: string[];
   openStatus: string;
   closeStatus: string;

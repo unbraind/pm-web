@@ -31,6 +31,7 @@ import path from "node:path";
 import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
 import { createHash, randomUUID } from "node:crypto";
+import { registerProjectRead } from './project-read-routes.js';
 import { routeParam, requireUuidParams } from "./route-params.js";
 import { pool } from "../db.js";
 // Singleton Neo4j driver — reused across sync calls to avoid per-call connection overhead.
@@ -373,10 +374,10 @@ function sendProjectAccessRefusal(res, error) {
     return true;
 }
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
-async function projectItemRead(req, res, read, kind = 'workspace') {
+async function projectItemRead(req, res, kind, read) {
     res.setHeader('Cache-Control', 'no-store, private');
     try {
-        return { value: await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), read, undefined, { kind }) };
+        return { value: await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), kind, read) };
     }
     catch (error) {
         const mapped = projectReadFailure(error);
@@ -412,7 +413,7 @@ function projectPm(project, args, jsonOutput, agentSession) {
     });
 }
 /** Forward fixed list filters and scoped cursor through the authorized SDK provider. */
-async function sendCursorList(req, res, action, filters, all = false) {
+async function sendCursorList(req, res, kind, action, filters, all = false) {
     const cursor = validateCursor(req.query["after"]);
     if (cursor.error) {
         res.status(400).json({ error: cursor.error, items: [] });
@@ -424,13 +425,13 @@ async function sendCursorList(req, res, action, filters, all = false) {
         if (typeof value === "string" && value)
             options[key] = value;
     }
-    const result = await projectItemRead(req, res, reader => reader.list(action, options, cursor.cursor));
+    const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
     if (result)
         res.json(result.value);
 }
 /** Send an observational native action using only route-owned options. */
-async function sendProjectRead(req, res, action, options) {
-    const result = await projectItemRead(req, res, reader => reader.command(action, options), action === 'activity' ? 'activity' : 'workspace');
+async function sendProjectRead(req, res, kind, action, options) {
+    const result = await projectItemRead(req, res, kind, reader => reader.command(action, options));
     if (result)
         res.json(result.value);
 }
@@ -484,7 +485,7 @@ async function emitItemEvent(req, project, type, result, itemId = routeParam(req
     const projectId = routeParam(req, "projectId");
     signalMutationRead(projectId);
     try {
-        const events = await readAuthorizedProject(req.user.userId, projectId, async (reader, access) => {
+        const events = await readAuthorizedProject(req.user.userId, projectId, 'tracker-artifacts', async (reader, access) => {
             if (access.permission !== "edit" || access.ownerUserId !== project.ownerUserId || access.slug !== project.slug)
                 return [];
             const receipts = [];
@@ -617,15 +618,15 @@ function pushTitleDescArgs(args, body) {
         args.push("--description", body.description);
 }
 // GET /api/projects/:projectId/pm/schema
-// Returns runtime types/statuses from `pm contracts --json` so the frontend
-// stays in sync with whatever pm CLI version + extensions are installed.
-router.get("/schema", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.contracts(), 'contracts');
+// Returns base runtime schema plus effective declarative extension types without activating code.
+registerProjectRead(router, "/schema", 'contracts', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.schema());
     if (!result)
         return;
-    const rt = result.value.runtime_schema;
+    const { runtime: rt, types, extension_types_unavailable } = result.value;
     res.json({
-        types: Array.isArray(rt?.["types"]) ? rt["types"] : [],
+        types,
+        ...(extension_types_unavailable ? { extension_types_unavailable } : {}),
         statuses: Array.isArray(rt?.["statuses"]) ? rt["statuses"] : [],
         openStatus: typeof rt?.["open_status"] === "string" ? rt["open_status"] : "open",
         closeStatus: typeof rt?.["close_status"] === "string" ? rt["close_status"] : "closed",
@@ -755,13 +756,13 @@ router.post("/items/:itemId/history-repair", async (req, res) => {
 });
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
-router.get("/list", (req, res) => sendCursorList(req, res, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
-router.get("/list-all", (req, res) => sendCursorList(req, res, "list", ["type", "limit"], true));
+registerProjectRead(router, "/list", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
+registerProjectRead(router, "/list-all", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["type", "limit"], true));
 // GET /api/projects/:projectId/pm/board
 // Kanban board: items grouped into columns by the workspace's runtime statuses
 // (read live from `pm contracts`) so the board matches the installed CLI.
-router.get("/board", async (req, res) => {
-    const result = await projectItemRead(req, res, async (reader) => {
+registerProjectRead(router, "/board", 'item-folders', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, async (reader) => {
         const contracts = await reader.contracts();
         const statuses = contracts.runtime_schema?.statuses ?? [];
         const items = itemsFromCompleteList(await reader.complete());
@@ -772,12 +773,12 @@ router.get("/board", async (req, res) => {
 });
 // GET /api/projects/:projectId/pm/search?q=...
 // Full-text search over id/title/tags/body via one certified complete read.
-router.get("/search", async (req, res) => {
+registerProjectRead(router, "/search", 'search-complete', async (req, res, kind) => {
     const query = String(req.query["q"] ?? "");
-    const result = await projectItemRead(req, res, async (reader) => {
+    const result = await projectItemRead(req, res, kind, async (reader) => {
         const items = filterItemsByQuery(itemsFromCompleteList(await reader.complete(true)), query);
         return { query, items, count: items.length };
-    }, 'search-complete');
+    });
     if (result)
         res.json(result.value);
 });
@@ -868,8 +869,8 @@ router.post("/create", async (req, res) => {
     res.status(201).json(result.parsed || {});
 });
 // GET /api/projects/:projectId/pm/get/:itemId
-router.get("/get/:itemId", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.get(routeParam(req, "itemId")));
+registerProjectRead(router, "/get/:itemId", 'item-folders', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.get(routeParam(req, "itemId")));
     if (result)
         res.json(result.value);
 });
@@ -882,8 +883,8 @@ router.get("/get/:itemId", async (req, res) => {
 //   200 — reconstructed item state at the requested ref
 //   400 — invalid ref, or version/timestamp outside the available history range
 //   404 — unknown item, or item with no recorded history
-router.get("/at/:itemId/:ref", async (req, res) => {
-    const read = await projectItemRead(req, res, reader => reader.at(routeParam(req, "itemId"), routeParam(req, "ref")));
+registerProjectRead(router, "/at/:itemId/:ref", 'item-folders', async (req, res, kind) => {
+    const read = await projectItemRead(req, res, kind, reader => reader.at(routeParam(req, "itemId"), routeParam(req, "ref")));
     if (!read)
         return;
     const result = read.value;
@@ -971,9 +972,9 @@ router.post("/comments/:itemId", async (req, res) => {
     res.status(201).json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/comments/:itemId
-router.get("/comments/:itemId", (req, res) => sendProjectRead(req, res, "comments", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/comments/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "comments", { id: routeParam(req, "itemId") }));
 // GET /api/projects/:projectId/pm/notes/:itemId
-router.get("/notes/:itemId", (req, res) => sendProjectRead(req, res, "notes", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/notes/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "notes", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/notes/:itemId
 router.post("/notes/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -985,19 +986,19 @@ router.post("/notes/:itemId", async (req, res) => {
     res.status(201).json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/context
-router.get("/context", (req, res) => {
+registerProjectRead(router, "/context", 'item-folders', (req, res, kind) => {
     const depth = String(req.query["depth"] ?? "");
-    return sendProjectRead(req, res, "context", { depth: ["brief", "standard", "deep"].includes(depth) ? depth : "standard" });
+    return sendProjectRead(req, res, kind, "context", { depth: ["brief", "standard", "deep"].includes(depth) ? depth : "standard" });
 });
 // GET /api/projects/:projectId/pm/activity
-router.get("/activity", (req, res) => {
+registerProjectRead(router, "/activity", 'activity', (req, res, kind) => {
     const limit = req.query["limit"];
-    return sendProjectRead(req, res, "activity", typeof limit === "string" ? { limit } : {});
+    return sendProjectRead(req, res, kind, "activity", typeof limit === "string" ? { limit } : {});
 });
 // GET /api/projects/:projectId/pm/stats
-router.get("/stats", (req, res) => sendProjectRead(req, res, "stats"));
+registerProjectRead(router, "/stats", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "stats"));
 // GET /api/projects/:projectId/pm/aggregate
-router.get("/aggregate", (req, res) => sendProjectRead(req, res, "aggregate"));
+registerProjectRead(router, "/aggregate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "aggregate"));
 // POST /api/projects/:projectId/pm/search
 router.post("/search", async (req, res) => {
     const body = req.body;
@@ -1013,7 +1014,7 @@ router.post("/search", async (req, res) => {
         res.status(400).json({ error: cursor.error, results: [] });
         return;
     }
-    const result = await projectItemRead(req, res, async (reader, access) => {
+    const result = await projectItemRead(req, res, 'search-ranked', async (reader, access) => {
         if (access.permission !== "edit")
             throw new ProjectReadError(403);
         const settings = await reader.settings();
@@ -1023,13 +1024,13 @@ router.post("/search", async (req, res) => {
             minScore: boundedNumber(body?.["minScore"], resolveSearchScoreThreshold(settings), 0, 1_000_000),
             semanticWeight: boundedNumber(body?.["semanticWeight"], resolveHybridSemanticWeight(settings), 0, 1),
         }, cursor.cursor);
-    }, 'search-ranked');
+    });
     if (result)
         res.json(result.value);
 });
 // GET /api/projects/:projectId/pm/calendar
-router.get("/calendar", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.calendar());
+registerProjectRead(router, "/calendar", 'item-folders', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.calendar());
     if (result)
         res.json(result.value);
 });
@@ -1038,8 +1039,8 @@ router.get("/calendar", async (req, res) => {
 // Calendar / Outlook / Apple Calendar. Reads one certified complete corpus.
 // Auth works via the usual token (header/cookie) or a
 // `?token=` query param, since calendar clients cannot send cookies.
-router.get("/calendar.ics", async (req, res) => {
-    const read = await projectItemRead(req, res, async (reader, project) => ({ listed: await reader.complete(), project }));
+registerProjectRead(router, "/calendar.ics", 'item-folders', async (req, res, kind) => {
+    const read = await projectItemRead(req, res, kind, async (reader, project) => ({ listed: await reader.complete(), project }));
     if (!read)
         return;
     const { listed, project } = read.value;
@@ -1064,7 +1065,7 @@ router.get("/calendar.ics", async (req, res) => {
     res.send(ics);
 });
 // GET /api/projects/:projectId/pm/health
-router.get("/health", (req, res) => sendProjectRead(req, res, "health"));
+registerProjectRead(router, "/health", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "health"));
 // POST /api/projects/:projectId/pm/append/:itemId
 router.post("/append/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1077,12 +1078,14 @@ router.post("/append/:itemId", async (req, res) => {
     res.json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/history/:itemId
-router.get("/history/:itemId", async (req, res) => {
+registerProjectRead(router, `/history/${WORKSPACE_HISTORY_ID}`, 'workspace-history', sendItemHistory);
+registerProjectRead(router, "/history/:itemId", 'item-history', sendItemHistory);
+/** Project a single exact SDK stream and keep its specific HTTP error envelope. */
+async function sendItemHistory(req, res, kind) {
     res.setHeader("Cache-Control", "no-store, private");
-    const itemId = routeParam(req, "itemId");
-    const kind = itemId.trim() === WORKSPACE_HISTORY_ID ? 'workspace-history' : 'item-history';
+    const itemId = kind === 'workspace-history' ? WORKSPACE_HISTORY_ID : routeParam(req, "itemId");
     try {
-        const result = await readAuthorizedProject(req.user.userId, routeParam(req, "projectId"), reader => readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query, kind), undefined, { kind });
+        const result = await readAuthorizedProject(req.user.userId, routeParam(req, "projectId"), kind, reader => readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query, kind));
         res.json(result);
     }
     catch (error) {
@@ -1107,9 +1110,9 @@ router.get("/history/:itemId", async (req, res) => {
         }
         res.status(503).json({ error: "Item history is temporarily unavailable.", code: "history_unavailable", remedy: "Retry after checking tracker availability and history integrity." });
     }
-});
+}
 // GET /api/projects/:projectId/pm/deps/:itemId
-router.get("/deps/:itemId", (req, res) => sendProjectRead(req, res, "deps", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/deps/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "deps", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/deps/:itemId
 router.post("/deps/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1169,11 +1172,11 @@ router.delete("/rel", async (req, res) => {
     res.json({ ok: true, from: rel.from, to: rel.to, type: rel.depRel, result: result.parsed || null });
 });
 // GET /api/projects/:projectId/pm/graph
-router.get("/graph", async (req, res) => {
-    const result = await projectItemRead(req, res, async (reader, access) => {
+registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, async (reader, access) => {
         const { graph, extensionAvailable } = await reader.graph();
         return { ok: true, canProvision: access.permission === "edit", graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
-    }, 'graph');
+    });
     if (result)
         res.json(result.value);
 });
@@ -1224,13 +1227,13 @@ router.post("/graph/sync", async (req, res) => {
     }
 });
 // GET /api/projects/:projectId/pm/graph/neighbors/:nodeId
-router.get("/graph/neighbors/:nodeId", async (req, res) => {
+registerProjectRead(router, "/graph/neighbors/:nodeId", 'graph', async (req, res, kind) => {
     const nodeId = routeParam(req, "nodeId");
     if (!nodeId) {
         res.status(400).json({ error: "nodeId is required" });
         return;
     }
-    const result = await projectItemRead(req, res, async (reader) => {
+    const result = await projectItemRead(req, res, kind, async (reader) => {
         const { graph, extensionAvailable } = await reader.graph();
         const nodesById = new Map(graph.nodes.map((node) => [node.id, node]));
         const center = nodesById.get(nodeId);
@@ -1251,7 +1254,7 @@ router.get("/graph/neighbors/:nodeId", async (req, res) => {
             };
         });
         return ({ ok: true, center: { ...center.properties, _labels: center.labels, ...center }, neighbors, extensionAvailable, source: graph.source });
-    }, 'graph');
+    });
     if (result)
         res.json(result.value);
 });
@@ -1279,7 +1282,7 @@ router.post("/graph/query", async (req, res) => {
     }
 });
 // GET /api/projects/:projectId/pm/learnings/:itemId
-router.get("/learnings/:itemId", (req, res) => sendProjectRead(req, res, "learnings", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/learnings/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "learnings", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/learnings/:itemId
 router.post("/learnings/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1335,7 +1338,7 @@ router.post("/pause-task/:itemId", async (req, res) => {
     res.json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/tests/:itemId
-router.get("/tests/:itemId", (req, res) => sendProjectRead(req, res, "test", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/tests/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "test", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/tests/:itemId
 router.post("/tests/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1359,9 +1362,9 @@ router.post("/tests/:itemId", async (req, res) => {
     res.status(201).json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/dedupe-audit
-router.get("/dedupe-audit", (req, res) => sendProjectRead(req, res, "dedupe-audit"));
+registerProjectRead(router, "/dedupe-audit", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "dedupe-audit"));
 // GET /api/projects/:projectId/pm/validate
-router.get("/validate", (req, res) => sendProjectRead(req, res, "validate"));
+registerProjectRead(router, "/validate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "validate"));
 // POST /api/projects/:projectId/pm/restore/:itemId
 router.post("/restore/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1434,11 +1437,11 @@ router.post("/normalize", async (req, res) => {
     await runMaintenanceReport(req, res, "normalize");
 });
 // GET /api/projects/:projectId/pm/comments-audit
-router.get("/comments-audit", async (req, res) => {
+registerProjectRead(router, "/comments-audit", 'item-folders', async (req, res, kind) => {
     const project = await requireProject(req, res);
     if (!project || !await requireMaintenanceProvider(req, res, project, "comments-audit"))
         return;
-    await sendProjectRead(req, res, "comments-audit");
+    await sendProjectRead(req, res, kind, "comments-audit");
 });
 // POST /api/projects/:projectId/pm/files/:itemId
 router.post("/files/:itemId", async (req, res) => {
@@ -1461,12 +1464,12 @@ router.post("/files/:itemId", async (req, res) => {
     res.status(201).json(result.parsed || { ok: true });
 });
 // GET /api/projects/:projectId/pm/files/:itemId
-router.get("/files/:itemId", (req, res) => sendProjectRead(req, res, "files", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/files/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "files", { id: routeParam(req, "itemId") }));
 // GET /api/projects/:projectId/pm/guide — list guide topics
-router.get("/guide", (req, res) => sendProjectRead(req, res, "guide"));
+registerProjectRead(router, "/guide", 'reference', (req, res, kind) => sendProjectRead(req, res, kind, "guide"));
 // GET /api/projects/:projectId/pm/guide/:topicId
-router.get("/guide/:topicId", async (req, res) => {
-    const result = await projectItemRead(req, res, async (reader) => {
+registerProjectRead(router, "/guide/:topicId", 'reference', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, async (reader) => {
         try {
             return await reader.command("guide", { topic: routeParam(req, "topicId") });
         }
@@ -1480,8 +1483,8 @@ router.get("/guide/:topicId", async (req, res) => {
         res.json(result.value);
 });
 // GET /api/projects/:projectId/pm/export?format=json|csv|yaml
-router.get("/export", async (req, res) => {
-    const read = await projectItemRead(req, res, async (reader, project) => ({ data: await reader.complete(true), project }));
+registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) => {
+    const read = await projectItemRead(req, res, kind, async (reader, project) => ({ data: await reader.complete(true), project }));
     if (!read)
         return;
     const { data, project } = read.value;
@@ -1769,7 +1772,7 @@ router.post("/close-many", async (req, res) => {
     });
 });
 // GET /api/projects/:projectId/pm/docs/:itemId
-router.get("/docs/:itemId", (req, res) => sendProjectRead(req, res, "docs", { id: routeParam(req, "itemId") }));
+registerProjectRead(router, "/docs/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "docs", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/docs/:itemId
 router.post("/docs/:itemId", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1824,9 +1827,9 @@ router.post("/test-all", async (req, res) => {
     res.json(result.parsed || {});
 });
 // GET /api/projects/:projectId/pm/test-runs
-router.get("/test-runs", (req, res) => {
+registerProjectRead(router, "/test-runs", 'tracker-artifacts', (req, res, kind) => {
     const { status, limit } = req.query;
-    return sendProjectRead(req, res, "test-runs", {
+    return sendProjectRead(req, res, kind, "test-runs", {
         ...(typeof status === "string" ? { status } : {}),
         ...(typeof limit === "string" ? { limit } : {}),
     });
@@ -1840,10 +1843,10 @@ router.post("/gc", async (req, res) => {
     res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
 });
 // GET /api/projects/:projectId/pm/templates
-router.get("/templates", (req, res) => sendProjectRead(req, res, "templates"));
+registerProjectRead(router, "/templates", 'reference', (req, res, kind) => sendProjectRead(req, res, kind, "templates"));
 // GET /api/projects/:projectId/pm/templates/:name
-router.get("/templates/:name", async (req, res) => {
-    const result = await projectItemRead(req, res, async (reader) => {
+registerProjectRead(router, "/templates/:name", 'reference', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, async (reader) => {
         try {
             return await reader.command("templates", { name: routeParam(req, "name") });
         }
@@ -1857,14 +1860,14 @@ router.get("/templates/:name", async (req, res) => {
         res.json(result.value);
 });
 // GET /api/projects/:projectId/pm/config
-router.get("/config", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.config(), 'configuration');
+registerProjectRead(router, "/config", 'configuration', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.config());
     if (result)
         res.json(result.value);
 });
 // GET /api/projects/:projectId/pm/config/:key
-router.get("/config/:key", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.config(routeParam(req, "key")), 'configuration');
+registerProjectRead(router, "/config/:key", 'configuration', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.config(routeParam(req, "key")));
     if (result)
         res.json(result.value);
 });
@@ -1889,23 +1892,24 @@ router.patch("/config/:key", async (req, res) => {
 // These wrap pm list-draft, list-open, etc.
 /** Bind each list shortcut to the SDK's own status and dependency semantics. */
 function buildListShortcutRoute(action) {
-    return (req, res) => sendCursorList(req, res, action, ["type", "limit", "offset", "tag", "priority", "assignee", "sprint", "release"]);
+    return (req, res, kind) => sendCursorList(req, res, kind, action, ["type", "limit", "offset", "tag", "priority", "assignee", "sprint", "release"]);
 }
-router.get("/list-draft", buildListShortcutRoute("list-draft"));
-router.get("/list-open", buildListShortcutRoute("list-open"));
-router.get("/list-in-progress", buildListShortcutRoute("list-in-progress"));
-router.get("/list-blocked", buildListShortcutRoute("list-blocked"));
-router.get("/list-closed", buildListShortcutRoute("list-closed"));
-router.get("/list-canceled", buildListShortcutRoute("list-canceled"));
+registerProjectRead(router, "/list-draft", 'item-folders', buildListShortcutRoute("list-draft"));
+registerProjectRead(router, "/list-open", 'item-folders', buildListShortcutRoute("list-open"));
+registerProjectRead(router, "/list-in-progress", 'item-folders', buildListShortcutRoute("list-in-progress"));
+registerProjectRead(router, "/list-blocked", 'item-folders', buildListShortcutRoute("list-blocked"));
+registerProjectRead(router, "/list-closed", 'item-folders', buildListShortcutRoute("list-closed"));
+registerProjectRead(router, "/list-canceled", 'item-folders', buildListShortcutRoute("list-canceled"));
 // ─────────────────────────────────────────────────────────
 // Plan routes
 // ─────────────────────────────────────────────────────────
 /** Read or mutate the inbox after resolving the caller's current project capability. */
-async function decisionRoute(req, res, action) {
+async function decisionRoute(req, res, input) {
+    const { action } = input;
     try {
         if (action === 'list') {
             res.setHeader('Cache-Control', 'no-store, private');
-            const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), reader => listDecisionInboxFrom(() => reader.complete(), { limit: decisionInboxNumber(req.query.limit, 20), offset: decisionInboxNumber(req.query.offset, 0) }));
+            const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), input.kind, reader => listDecisionInboxFrom(() => reader.complete(), { limit: decisionInboxNumber(req.query.limit, 20), offset: decisionInboxNumber(req.query.offset, 0) }));
             res.json(result);
             return;
         }
@@ -1930,9 +1934,9 @@ async function decisionRoute(req, res, action) {
         res.status(503).json({ code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.' });
     }
 }
-router.get('/decision-inbox', (req, res) => decisionRoute(req, res, 'list'));
-router.post('/decision-inbox/requests', (req, res) => decisionRoute(req, res, 'request'));
-router.post('/decision-inbox/responses', (req, res) => decisionRoute(req, res, 'respond'));
+registerProjectRead(router, "/decision-inbox", 'item-folders', (req, res, kind) => decisionRoute(req, res, { action: 'list', kind }));
+router.post('/decision-inbox/requests', (req, res) => decisionRoute(req, res, { action: 'request' }));
+router.post('/decision-inbox/responses', (req, res) => decisionRoute(req, res, { action: 'respond' }));
 // POST /api/projects/:projectId/pm/plan
 router.post("/plan", async (req, res) => {
     const project = await requireProject(req, res);
@@ -1966,8 +1970,8 @@ router.post("/plan", async (req, res) => {
     res.status(201).json(result.parsed || {});
 });
 // GET /api/projects/:projectId/pm/plan/:planId
-router.get("/plan/:planId", async (req, res) => {
-    const result = await projectItemRead(req, res, reader => reader.plan(routeParam(req, "planId")));
+registerProjectRead(router, "/plan/:planId", 'item-folders', async (req, res, kind) => {
+    const result = await projectItemRead(req, res, kind, reader => reader.plan(routeParam(req, "planId")));
     if (result)
         res.json(result.value);
 });
@@ -2139,7 +2143,7 @@ router.delete("/plan/:planId/link", async (req, res) => {
 // Returns a dry-run preview of what upgrade would do (safe, read-only).
 // POST /api/projects/:projectId/pm/upgrade
 // Runs pm upgrade --packages-only (never upgrades the CLI itself via the web UI).
-router.get("/upgrade", (req, res) => sendProjectRead(req, res, "upgrade-preview"));
+registerProjectRead(router, "/upgrade", 'tracker-artifacts', (req, res, kind) => sendProjectRead(req, res, kind, "upgrade-preview"));
 router.post("/upgrade", async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
@@ -2235,7 +2239,7 @@ async function connectProjectEvents(req, res) {
         unsubscribe();
     });
 }
-router.get("/events", async (req, res) => {
+registerProjectRead(router, "/events", 'project-metadata', async (req, res) => {
     const release = await admitEvents(res);
     if (!release)
         return;
@@ -2248,7 +2252,7 @@ router.get("/events", async (req, res) => {
 });
 // ─── Presence endpoint ───
 // GET /api/projects/:projectId/pm/presence
-router.get("/presence", async (req, res) => {
+registerProjectRead(router, "/presence", 'project-metadata', async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;

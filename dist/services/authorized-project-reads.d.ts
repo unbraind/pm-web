@@ -4,7 +4,7 @@ import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
 import { readPinnedProjectGraph } from './project-graph.ts';
 import { type ProjectHistorySnapshot } from './project-history.ts';
-import { type ProjectReadKind } from './project-read-policy.ts';
+import { type TrackerReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 /** Fixed, read-only browser command set. Unlisted actions cannot cross this seam. */
@@ -16,6 +16,12 @@ export interface ProjectItemReader {
     get(id: string): Promise<GetResult>;
     complete(includeBody?: boolean): Promise<PmCompleteListResult>;
     at(id: string, ref: string): Promise<GetItemAtResult>;
+    /** Read base runtime schema and manifest declarations without importing project code. */
+    schema(): Promise<{
+        runtime: ContractsResult['runtime_schema'];
+        types: string[];
+        extension_types_unavailable?: true;
+    }>;
     contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;
     settings(): Promise<PmSettings>;
     graph(): ReturnType<typeof readPinnedProjectGraph>;
@@ -46,7 +52,6 @@ export declare class ProjectReadUnavailableError extends Error {
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export declare function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized?: () => void, options?: {
-    kind?: ProjectReadKind;
+export declare function readAuthorizedProject<T>(principal: string, projectId: string, kind: TrackerReadKind, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized?: () => void, options?: {
     packet?: ProjectPacketBinding;
 }): Promise<T>;

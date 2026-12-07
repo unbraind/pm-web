@@ -1,17 +1,18 @@
 import { projectAccessFailure } from '../services/project-read-error.js';
 import { readAuthorizedProject } from '../services/authorized-project-reads.js';
+import { registerProjectRead } from './project-read-routes.js';
 import { routeParam } from './route-params.js';
 import { ContractExplorerError, contractPageNumber, exploreContracts, reviewContract } from '../contract-explorer.js';
 /** Reauthorize every inspection and preview; never pass request data to a command dispatcher. */
-async function contractRoute(req, res, review) {
+async function contractRoute(req, res, kind, review) {
     res.setHeader('Cache-Control', 'no-store, private');
     try {
-        const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), async (reader, access) => {
+        const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), kind, async (reader, access) => {
             const adapter = { kind: 'directory', describe: reader.contracts };
             return review
                 ? reviewContract(adapter, typeof req.body?.action === 'string' ? req.body.action : '', req.body?.input, access.permission)
                 : exploreContracts(adapter, { action: req.query.action === undefined ? undefined : typeof req.query.action === 'string' ? req.query.action : '', offset: contractPageNumber(req.query.offset), limit: contractPageNumber(req.query.limit) });
-        }, undefined, { kind: 'contracts' });
+        });
         res.json(result);
     }
     catch (error) {
@@ -24,7 +25,7 @@ async function contractRoute(req, res, review) {
 }
 /** Mount scoped inspection and review endpoints under the authenticated pm router. */
 export function registerContractExplorerRoutes(router) {
-    router.get('/contracts', (req, res) => contractRoute(req, res, false));
-    router.post('/contracts/review', (req, res) => contractRoute(req, res, true));
+    registerProjectRead(router, '/contracts', 'contracts', (req, res, kind) => contractRoute(req, res, kind, false));
+    router.post('/contracts/review', (req, res) => contractRoute(req, res, 'contracts', true));
 }
 //# sourceMappingURL=contract-explorer.js.map

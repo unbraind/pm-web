@@ -47,7 +47,7 @@ function digest(value) {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 /** Require the documented page size before any host read. */
-export function itemHistoryLimit(value, kind = 'item-history') {
+export function itemHistoryLimit(value, kind) {
     if (value === undefined)
         return 50;
     const { maxRows } = PROJECT_READ_POLICIES[kind];
@@ -84,7 +84,7 @@ function prefixDigest(entries, end) {
     return hash.digest('hex');
 }
 /** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
-export async function readNativeItemHistoryPage(read, scopeKey, itemId, query, kind = 'item-history') {
+export async function readNativeItemHistoryPage(read, scopeKey, itemId, query, kind) {
     const limit = itemHistoryLimit(query.limit, kind);
     const scope = digest([scopeKey, itemId]);
     const cursor = decodeCursor(query.cursor, scope);

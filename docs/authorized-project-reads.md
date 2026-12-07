@@ -20,9 +20,11 @@ or a global snapshot across independently written streams.
 
 ## Read policy
 
-Every read below requires a live grant and the pinned initialized provider. Add
-item-folder certification only if the projection depends on the item corpus.
-Only the projection that enforces a size limit carries it. Regenerate this table
+Every read requires a live grant. Tracker reads also require a pinned
+initialized provider, with item-folder certification only when the projection
+depends on the item corpus or resolves an item through those folders. Packet
+metadata, SSE admission and presence do not read tracker storage. Only the
+projection that enforces a size limit carries it. Regenerate these tables
 with `node scripts/project-read-policy-doc.ts`.
 
 <!-- project-read-policy:begin -->
@@ -31,14 +33,74 @@ with `node scripts/project-read-policy-doc.ts`.
 | `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
 | `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
 | `evidence` | Initialized tracker | selected item and approved sources | 256 KiB per approved source plus evidence page budget | Per-workspace |
-| `activity` | Initialized tracker | SDK activity projection | SDK row limits only, no 16 MiB history snapshot cap | Per-workspace |
+| `activity` | Initialized tracker + item-folder inventory | SDK history with item metadata | SDK row limits only, no 16 MiB history snapshot cap | Per-workspace |
 | `search-complete` | Initialized tracker + item-folder inventory | certified corpus for GET search | no web corpus-size cap | Per-workspace |
 | `search-ranked` | Initialized tracker + item-folder inventory | ranked SDK page for POST search | 500 rows and a 32 MiB / 30 s process bound | Per-workspace + isolated SDK process |
 | `graph` | Initialized tracker + item-folder inventory | certified corpus and native order | no web corpus-size cap | Per-workspace |
 | `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across materialized snapshots | Per-workspace |
 | `configuration` | Initialized tracker | SDK project configuration | SDK configuration read; no item corpus | Per-workspace |
 | `contracts` | Initialized tracker | SDK capability discovery | contract explorer page limits | Per-workspace |
-| `workspace` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
+| `reference` | Initialized tracker | SDK guide topics and templates | guide and template output | Per-workspace |
+| `tracker-artifacts` | Initialized tracker | SDK test-run receipts, package preview, or mutation history | operation-specific SDK limits | Per-workspace |
+| `project-metadata` | Project access or consent only | consented packets or realtime session metadata | operation-specific page and session limits | Project service admission |
+| `item-folders` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
+
+### Routes under `/api/projects/:projectId/pm`
+
+| Methods | Route | Read kind | Preflight |
+| --- | --- | --- | --- |
+| GET, HEAD | `/activity` | `activity` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/agent-context` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/agent-context/:packetId` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/agent-context/:packetId/resume` | `resume` | Initialized tracker |
+| GET, HEAD | `/aggregate` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/at/:itemId/:ref` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/board` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/calendar` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/calendar.ics` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/comments-audit` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/comments/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/config` | `configuration` | Initialized tracker |
+| GET, HEAD | `/config/:key` | `configuration` | Initialized tracker |
+| GET, HEAD | `/context` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/contracts` | `contracts` | Initialized tracker |
+| GET, HEAD | `/decision-inbox` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/dedupe-audit` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/deps/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/docs/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/events` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/evidence/:item` | `evidence` | Initialized tracker |
+| GET, HEAD | `/export` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/files/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/get/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/graph` | `graph` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/graph/neighbors/:nodeId` | `graph` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/guide` | `reference` | Initialized tracker |
+| GET, HEAD | `/guide/:topicId` | `reference` | Initialized tracker |
+| GET, HEAD | `/health` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/history/_workspace` | `workspace-history` | Initialized tracker |
+| GET, HEAD | `/history/:itemId` | `item-history` | Initialized tracker |
+| GET, HEAD | `/learnings/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-all` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-blocked` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-canceled` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-closed` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-draft` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-in-progress` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-open` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/notes/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/plan/:planId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/presence` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/schema` | `contracts` | Initialized tracker |
+| GET, HEAD | `/search` | `search-complete` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/stats` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/templates` | `reference` | Initialized tracker |
+| GET, HEAD | `/templates/:name` | `reference` | Initialized tracker |
+| GET, HEAD | `/test-runs` | `tracker-artifacts` | Initialized tracker |
+| GET, HEAD | `/tests/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/upgrade` | `tracker-artifacts` | Initialized tracker |
+| GET, HEAD | `/validate` | `item-folders` | Initialized tracker + item-folder inventory |
 <!-- project-read-policy:end -->
 
 ## Query and graph contracts
@@ -64,8 +126,13 @@ with `node scripts/project-read-policy-doc.ts`.
 - Observational item reads disable extension activation. If scan folders cannot
   be established without executing an extension, the reader refuses to certify
   the corpus. Exact reads use the preflights in the table rather than requiring
-  whole-project enumeration. Evidence still uses its separate approved-source
-  policy for project documents. Directory-specific
+  whole-project enumeration. Schema adds declared type names from the SDK's
+  effective manifest inventory to the non-activating runtime schema. It does not
+  present declarations as proof of activation. A schema-capable extension with
+  no declarative type inventory sets `extension_types_unavailable: true`.
+  Activity uses the corpus to attach item metadata to history events. Evidence
+  inspects a single SDK-resolved item with its own approved-source policy, and
+  does not certify the item corpus. Directory-specific
   optional reports without a matching public SDK result stay on their fixed
   report adapter. Long-lived filesystem watchers are tracked in [#381](https://github.com/unbraind/pm-web/issues/381).
 

@@ -68,7 +68,7 @@ test('deletion admission with a two-connection pool and realtime', async t => {
     const { owner, project, cwd, item, server, request } = await deletionFixture(t);
     const stop = await startRealtimeBus();
     const entered = deferred<void>(), release = deferred<void>();
-    const read = readAuthorizedProject(owner.id, project.id, async reader => {
+    const read = readAuthorizedProject(owner.id, project.id, 'item-folders', async reader => {
       entered.resolve(); await release.promise; return (await reader.get(item.id)).item.id;
     });
     const observed = read.then(value => ({ value }), error => ({ error }));

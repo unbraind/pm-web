@@ -1,13 +1,14 @@
 import { projectAccessFailure } from '../services/project-read-error.js';
 import { readAuthorizedProject } from '../services/authorized-project-reads.js';
+import { registerProjectRead } from './project-read-routes.js';
 import { EvidenceInspectionError, parseEvidenceInspection } from '../evidence-inspection.js';
 import { routeParam } from './route-params.js';
 /** Mount live read-only inspection before generic mutation dispatch; authorization is refreshed per call. */
 export function registerEvidenceInspectionRoutes(router) {
-    router.all('/evidence/:item', async (req, res) => {
+    registerProjectRead(router, '/evidence/:item', 'evidence', async (req, res, kind) => {
         res.setHeader('Cache-Control', 'no-store, private');
         try {
-            const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), reader => {
+            const result = await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), kind, reader => {
                 if (req.method !== 'GET' && req.method !== 'HEAD')
                     throw new EvidenceInspectionError('unsupported', 'This backend exposes read-only evidence inspection. Use pm-evidence with an authorized editor for mutations.', 405);
                 if (Object.hasOwn(req.query, 'item'))
@@ -18,7 +19,7 @@ export function registerEvidenceInspectionRoutes(router) {
                         values[key] = Number(values[key]);
                 const input = parseEvidenceInspection(values);
                 return reader.evidence(input);
-            }, undefined, { kind: 'evidence' });
+            });
             res.json(result);
         }
         catch (error) {
@@ -28,6 +29,6 @@ export function registerEvidenceInspectionRoutes(router) {
                     : new EvidenceInspectionError('unavailable', 'Check project access and tracker availability, then refresh.', 503);
             res.status(refusal.status).json({ code: refusal.code, error: refusal.message, remedy: refusal.remedy });
         }
-    });
+    }, 'all');
 }
 //# sourceMappingURL=evidence-inspection.js.map

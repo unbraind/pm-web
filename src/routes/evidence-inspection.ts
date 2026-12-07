@@ -1,23 +1,23 @@
 import { projectAccessFailure } from '../services/project-read-error.ts';
 import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
 import type { Router } from 'express';
-import type { AuthRequest } from '../middleware/auth.ts';
+import { registerProjectRead } from './project-read-routes.ts';
 import { EvidenceInspectionError, parseEvidenceInspection } from '../evidence-inspection.ts';
 import { routeParam } from './route-params.ts';
 
 /** Mount live read-only inspection before generic mutation dispatch; authorization is refreshed per call. */
 export function registerEvidenceInspectionRoutes(router: Router): void {
-  router.all('/evidence/:item', async (req: AuthRequest, res) => {
+  registerProjectRead(router, '/evidence/:item', 'evidence', async (req, res, kind) => {
     res.setHeader('Cache-Control', 'no-store, private');
     try {
-      const result = await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), reader => {
+      const result = await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), kind, reader => {
         if (req.method !== 'GET' && req.method !== 'HEAD') throw new EvidenceInspectionError('unsupported', 'This backend exposes read-only evidence inspection. Use pm-evidence with an authorized editor for mutations.', 405);
         if (Object.hasOwn(req.query, 'item')) throw new EvidenceInspectionError('invalid_input', 'Select the item through the route and use only offset, limit and budget query fields.');
         const values: Record<string, unknown> = { ...req.query, item: routeParam(req, 'item') };
         for (const key of ['offset', 'limit', 'budget']) if (typeof values[key] === 'string' && /^\d+$/.test(values[key])) values[key] = Number(values[key]);
         const input = parseEvidenceInspection(values);
         return reader.evidence(input);
-      }, undefined, { kind: 'evidence' });
+      });
       res.json(result);
     } catch (error) {
       const access = projectAccessFailure(error);
@@ -27,5 +27,5 @@ export function registerEvidenceInspectionRoutes(router: Router): void {
           : new EvidenceInspectionError('unavailable', 'Check project access and tracker availability, then refresh.', 503);
       res.status(refusal.status).json({ code: refusal.code, error: refusal.message, remedy: refusal.remedy });
     }
-  });
+  }, 'all');
 }

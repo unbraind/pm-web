@@ -68,7 +68,7 @@ function digest(value: unknown): string {
 }
 
 /** Require the documented page size before any host read. */
-export function itemHistoryLimit(value: unknown, kind: 'item-history' | 'workspace-history' = 'item-history'): number {
+export function itemHistoryLimit(value: unknown, kind: 'item-history' | 'workspace-history'): number {
   if (value === undefined) return 50;
   const { maxRows } = PROJECT_READ_POLICIES[kind];
   if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > maxRows) {
@@ -103,7 +103,7 @@ function prefixDigest(entries: ProjectHistoryEntry[], end: number): string {
 }
 
 /** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
-export async function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history' = 'item-history'): Promise<ItemHistoryPage> {
+export async function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage> {
   const limit = itemHistoryLimit(query.limit, kind);
   const scope = digest([scopeKey, itemId]);
   const cursor = decodeCursor(query.cursor, scope);

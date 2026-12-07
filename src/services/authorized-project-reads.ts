@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
@@ -8,7 +8,7 @@ import { readDirectoryHistory, type ProjectHistorySnapshot } from './project-his
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.ts';
 import { pool } from '../db.ts';
 import { ProjectReadError } from './project-read-error.ts';
-import { PROJECT_READ_POLICIES, type ProjectReadKind } from './project-read-policy.ts';
+import { PROJECT_READ_POLICIES, type TrackerReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { readProjectAccess, type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
@@ -25,6 +25,8 @@ export interface ProjectItemReader {
   get(id: string): Promise<GetResult>;
   complete(includeBody?: boolean): Promise<PmCompleteListResult>;
   at(id: string, ref: string): Promise<GetItemAtResult>;
+  /** Read base runtime schema and manifest declarations without importing project code. */
+  schema(): Promise<{ runtime: ContractsResult['runtime_schema']; types: string[]; extension_types_unavailable?: true }>;
   contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;
   settings(): Promise<PmSettings>;
   graph(): ReturnType<typeof readPinnedProjectGraph>;
@@ -83,6 +85,15 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
       at: (id: string, ref: string) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => getContracts({ ...options, ...selection, runtimeOnly: true }),
+      schema: async () => {
+        const { runtime_schema: runtime } = await getContracts({ ...options, runtimeOnly: true });
+        const settings = await readSettings(storage.tracker);
+        const { effective } = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
+        const base = Array.isArray(runtime?.types) ? runtime.types : [];
+        const types = [...new Set([...base, ...effective.flatMap(extension => extension.contributions?.item_types ?? [])])];
+        const unavailable = effective.some(extension => extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined);
+        return { runtime, types, ...(unavailable ? { extension_types_unavailable: true as const } : {}) };
+      },
       settings: () => readSettings(storage.tracker),
       graph: () => readPinnedProjectGraph(storage),
       calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
@@ -134,8 +145,8 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject<T>(principal: string, projectId: string, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}, options: { kind?: ProjectReadKind; packet?: ProjectPacketBinding } = {}): Promise<T> {
-  const policy = PROJECT_READ_POLICIES[options.kind ?? 'workspace'];
+export async function readAuthorizedProject<T>(principal: string, projectId: string, kind: TrackerReadKind, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>, onAuthorized: () => void = () => {}, options: { packet?: ProjectPacketBinding } = {}): Promise<T> {
+  const policy = PROJECT_READ_POLICIES[kind];
   const access = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
   if (!access) throw new ProjectReadError(404);
   const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
@@ -189,6 +200,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
       at: (id: string, ref: string) => invoke(() => cached.at(id, ref)),
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => invoke(() => cached.contracts(selection)),
+      schema: () => invoke(() => cached.schema()),
       settings: () => invoke(() => cached.settings()),
       graph: () => invoke(() => cached.graph()),
       calendar: () => invoke(() => cached.calendar()),

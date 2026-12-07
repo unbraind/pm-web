@@ -2,6 +2,7 @@ import { readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { projectAccessFailure } from '../services/project-read-error.js';
 import { buildResumePacketFromHistory } from '../services/resume-packets.js';
 import { verifyProjectAccess } from './projects.js';
+import { registerProjectRead } from './project-read-routes.js';
 import { routeParam } from './route-params.js';
 import { AgentContextError } from '../agent-context.js';
 import { getAgentContext, hiddenContext, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.js';
@@ -27,7 +28,8 @@ function contextRefusal(error) {
     return new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', access.status);
 }
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */
-async function contextRoute(req, res, action) {
+async function contextRoute(req, res, input) {
+    const { action } = input;
     res.setHeader('Cache-Control', 'no-store, private');
     try {
         const principal = req.user.userId;
@@ -43,10 +45,10 @@ async function contextRoute(req, res, action) {
             const revision = uuid(req.query.revision);
             // Preserve the typed stale-revision refusal before opening a bound provider.
             await getAgentContext(project, principal, id, revision);
-            const result = await readAuthorizedProject(principal, project, reader => buildResumePacketFromHistory(reader, { project, principal, id, revision }, {
+            const result = await readAuthorizedProject(principal, project, input.kind, reader => buildResumePacketFromHistory(reader, { project, principal, id, revision }, {
                 ...(req.query.cursor === undefined ? {} : { cursor: typeof req.query.cursor === 'string' ? req.query.cursor : '' }),
                 budget: req.query.budget === undefined ? 12288 : Number(req.query.budget),
-            }, () => getAgentContext(project, principal, id, revision)), undefined, { kind: 'resume', packet: { id, revision } });
+            }, () => getAgentContext(project, principal, id, revision)), undefined, { packet: { id, revision } });
             res.json(result);
             return;
         }
@@ -63,10 +65,10 @@ async function contextRoute(req, res, action) {
 }
 /** Install authenticated scope routes before the general tracker command dispatcher. */
 export function registerAgentContextRoutes(router) {
-    router.get('/agent-context', (req, res) => contextRoute(req, res, 'list'));
-    router.get('/agent-context/:packetId/resume', (req, res) => contextRoute(req, res, 'resume'));
-    router.get('/agent-context/:packetId', (req, res) => contextRoute(req, res, 'get'));
-    router.post('/agent-context', (req, res) => contextRoute(req, res, 'publish'));
-    router.delete('/agent-context/:packetId', (req, res) => contextRoute(req, res, 'revoke'));
+    registerProjectRead(router, '/agent-context', 'project-metadata', (req, res) => contextRoute(req, res, { action: 'list' }));
+    registerProjectRead(router, '/agent-context/:packetId/resume', 'resume', (req, res, kind) => contextRoute(req, res, { action: 'resume', kind }));
+    registerProjectRead(router, '/agent-context/:packetId', 'project-metadata', (req, res) => contextRoute(req, res, { action: 'get' }));
+    router.post('/agent-context', (req, res) => contextRoute(req, res, { action: 'publish' }));
+    router.delete('/agent-context/:packetId', (req, res) => contextRoute(req, res, { action: 'revoke' }));
 }
 //# sourceMappingURL=agent-context.js.map

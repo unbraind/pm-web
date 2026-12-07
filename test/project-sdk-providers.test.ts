@@ -200,7 +200,7 @@ test('graph and packet data cannot escape after live admission changes', async t
   });
   const binding = { project: f.project.id, principal: f.viewer.id, id: packet.id, revision: packet.revision };
   const authorize = () => getAgentContext(binding.project, binding.principal, binding.id, binding.revision);
-  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, async reader => {
+  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, 'graph', async reader => {
     const { graph } = await reader.graph();
     assert.ok(graph.nodes.some(node => node.id === f.item.id));
     await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [f.project.id, f.viewer.id]);
@@ -208,14 +208,14 @@ test('graph and packet data cannot escape after live admission changes', async t
   }), error => error instanceof ProjectReadError && error.status === 404);
   await seedUserShare(f.project.id, f.viewer.id, 'view');
   const consent = { id: packet.id, revision: packet.revision };
-  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, async reader => {
+  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, 'resume', async reader => {
     const resume = await buildResumePacketFromHistory(reader, binding, {}, authorize);
     assert.equal(resume.receipt.baselineEvents, 1);
     // Revoke only the audience after the packet builder's final consent check.
     await pool.query("UPDATE pm_agent_context SET viewers='{}' WHERE id=$1", [packet.id]);
     return resume;
   }, undefined, { packet: consent }), error => error instanceof ProjectReadError && error.status === 404);
-  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, async reader => {
+  await assert.rejects(readAuthorizedProject(f.viewer.id, f.project.id, 'item-folders', async reader => {
     assert.equal((await reader.get(f.item.id)).item.id, f.item.id);
     await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [f.project.id, f.viewer.id]);
     // The following provider call would fail on the missing SDK settings rather than the grant.
@@ -260,7 +260,7 @@ test('legacy patch-less history remains exact and malformed records are typed re
   const activity = await authedFetch(f.server, f.viewer, timeline);
   assert.equal(activity.status, 200, await activity.clone().text());
   assert.deepEqual((await activity.json()).history, [{ index: 2, timestamp: ts, action: 'create', author: 'fixture' }]);
-  const exact = await readAuthorizedProject(f.viewer.id, f.project.id, reader => reader.history(f.item.id));
+  const exact = await readAuthorizedProject(f.viewer.id, f.project.id, 'item-history', reader => reader.history(f.item.id));
   assert.deepEqual(exact.entries[1], legacy, 'must not normalize an omitted patch into an empty property');
   const delta = await authedFetch(f.server, f.viewer, `${resume}&cursor=${baseline.cursor}`);
   assert.equal(delta.status, 200, await delta.clone().text());

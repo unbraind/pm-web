@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { inspectEvidence } from './evidence-inspection.js';
 import { singleFlightMutationPage } from './history-read-gate.js';
 import { readPinnedProjectGraph } from './project-graph.js';
@@ -54,6 +54,15 @@ function directoryReader(storage, key) {
             complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
             at: (id, ref) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
             contracts: (selection) => getContracts({ ...options, ...selection, runtimeOnly: true }),
+            schema: async () => {
+                const { runtime_schema: runtime } = await getContracts({ ...options, runtimeOnly: true });
+                const settings = await readSettings(storage.tracker);
+                const { effective } = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
+                const base = Array.isArray(runtime?.types) ? runtime.types : [];
+                const types = [...new Set([...base, ...effective.flatMap(extension => extension.contributions?.item_types ?? [])])];
+                const unavailable = effective.some(extension => extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined);
+                return { runtime, types, ...(unavailable ? { extension_types_unavailable: true } : {}) };
+            },
             settings: () => readSettings(storage.tracker),
             graph: () => readPinnedProjectGraph(storage),
             calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
@@ -115,8 +124,8 @@ function directoryReader(storage, key) {
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }, options = {}) {
-    const policy = PROJECT_READ_POLICIES[options.kind ?? 'workspace'];
+export async function readAuthorizedProject(principal, projectId, kind, read, onAuthorized = () => { }, options = {}) {
+    const policy = PROJECT_READ_POLICIES[kind];
     const access = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
     if (!access)
         throw new ProjectReadError(404);
@@ -181,6 +190,7 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
             at: (id, ref) => invoke(() => cached.at(id, ref)),
             contracts: (selection) => invoke(() => cached.contracts(selection)),
+            schema: () => invoke(() => cached.schema()),
             settings: () => invoke(() => cached.settings()),
             graph: () => invoke(() => cached.graph()),
             calendar: () => invoke(() => cached.calendar()),
