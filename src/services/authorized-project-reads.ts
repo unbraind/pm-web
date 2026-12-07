@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, locateItem, resolveItemTypeRegistry, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
@@ -23,6 +23,8 @@ export type ProjectReadAction = 'comments' | 'notes' | 'context' | 'activity' | 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader {
   get(id: string): Promise<GetResult>;
+  /** Resolve one item through the SDK locator without reading its contents or loading extensions. */
+  resolveItemId(id: string): Promise<string | null>;
   complete(includeBody?: boolean): Promise<PmCompleteListResult>;
   at(id: string, ref: string): Promise<GetItemAtResult>;
   /** Read base runtime schema and manifest declarations without importing project code. */
@@ -82,6 +84,12 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
     reader = Object.freeze({
       scope: key,
       get: (id: string) => client.get(id),
+      resolveItemId: async (id: string) => {
+        const settings = await readSettings(storage.tracker);
+        const folders = resolveItemTypeRegistry(settings, null).type_to_folder;
+        const item = await locateItem(storage.tracker, id, settings.id_prefix, settings.item_format, folders);
+        return item?.id ?? null;
+      },
       complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
       at: (id: string, ref: string) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => getContracts({ ...options, ...selection, runtimeOnly: true }),
@@ -197,6 +205,7 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
     const scoped: ProjectItemReader = Object.freeze({
       scope: key,
       get: (id: string) => invoke(() => cached.get(id)),
+      resolveItemId: (id: string) => invoke(() => cached.resolveItemId(id)),
       complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
       at: (id: string, ref: string) => invoke(() => cached.at(id, ref)),
       contracts: (selection?: Parameters<ProjectItemReader['contracts']>[0]) => invoke(() => cached.contracts(selection)),

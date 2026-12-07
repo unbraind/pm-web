@@ -14,6 +14,8 @@ export type ProjectReadAction = 'comments' | 'notes' | 'context' | 'activity' | 
 /** Narrow SDK read capabilities; neither arbitrary dispatch nor caller-supplied roots cross this boundary. */
 export interface ProjectItemReader {
     get(id: string): Promise<GetResult>;
+    /** Resolve one item through the SDK locator without reading its contents or loading extensions. */
+    resolveItemId(id: string): Promise<string | null>;
     complete(includeBody?: boolean): Promise<PmCompleteListResult>;
     at(id: string, ref: string): Promise<GetItemAtResult>;
     /** Read base runtime schema and manifest declarations without importing project code. */

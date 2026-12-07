@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, locateItem, resolveItemTypeRegistry, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { inspectEvidence } from './evidence-inspection.js';
 import { singleFlightMutationPage } from './history-read-gate.js';
 import { readPinnedProjectGraph } from './project-graph.js';
@@ -51,6 +51,12 @@ function directoryReader(storage, key) {
         reader = Object.freeze({
             scope: key,
             get: (id) => client.get(id),
+            resolveItemId: async (id) => {
+                const settings = await readSettings(storage.tracker);
+                const folders = resolveItemTypeRegistry(settings, null).type_to_folder;
+                const item = await locateItem(storage.tracker, id, settings.id_prefix, settings.item_format, folders);
+                return item?.id ?? null;
+            },
             complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
             at: (id, ref) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
             contracts: (selection) => getContracts({ ...options, ...selection, runtimeOnly: true }),
@@ -187,6 +193,7 @@ export async function readAuthorizedProject(principal, projectId, kind, read, on
         const scoped = Object.freeze({
             scope: key,
             get: (id) => invoke(() => cached.get(id)),
+            resolveItemId: (id) => invoke(() => cached.resolveItemId(id)),
             complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
             at: (id, ref) => invoke(() => cached.at(id, ref)),
             contracts: (selection) => invoke(() => cached.contracts(selection)),

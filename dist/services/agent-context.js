@@ -1,4 +1,3 @@
-import { EXIT_CODE, isPmCliExpectedError } from '@unbrained/pm-cli/sdk';
 import { broadcastProjectEvent } from './sse.js';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
@@ -46,20 +45,15 @@ export async function getAgentContext(project, principal, id, revision) {
 }
 /** Resolve only the requested item IDs in the publishing editor's pinned project. */
 async function resolveSelectedItems(project, principal, requested) {
-    return readAuthorizedProject(principal, project, 'item-folders', async (reader, access) => {
+    return readAuthorizedProject(principal, project, 'item-identity', async (reader, access) => {
         if (access.permission !== 'edit')
             throw new ProjectReadError(403);
         const items = [];
         for (const id of requested) {
-            try {
-                items.push((await reader.get(id)).item.id);
-            }
-            catch (error) {
-                if (isPmCliExpectedError(error) && error.exitCode === EXIT_CODE.NOT_FOUND) {
-                    throw new AgentContextError('invalid_input', 'Select only existing items from this project, then publish again.', 400);
-                }
-                throw error;
-            }
+            const canonical = await reader.resolveItemId(id);
+            if (!canonical)
+                throw new AgentContextError('invalid_input', 'Select only existing items from this project that can be resolved without activating extensions, then publish again.', 400);
+            items.push(canonical);
         }
         return items;
     });

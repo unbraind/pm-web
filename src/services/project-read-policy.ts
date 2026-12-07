@@ -7,6 +7,7 @@ const historyLimit = `${historyBudget.maxRows} rows per page and ${historyBudget
 
 /** All reads need a live grant. Tracker reads require initialization, with folder certification only for folder-dependent reads. */
 export const PROJECT_READ_POLICIES = {
+  'item-identity': { preflight: 'tracker', exactness: 'SDK-resolved selected item identities without extension activation', limit: 'up to 20 selected IDs per publication', gate: 'workspace' },
   'item-history': { preflight: 'tracker', exactness: 'exact item stream', ...historyBudget, limit: historyLimit, gate: 'workspace' },
   'workspace-history': { preflight: 'tracker', exactness: 'exact reserved stream', ...historyBudget, limit: historyLimit, gate: 'workspace' },
   evidence: { preflight: 'tracker', exactness: 'selected item and approved sources', ...sourceBudget, limit: `${sourceBudget.maxBytes / 1024} KiB per approved source plus evidence page budget`, gate: 'workspace' },
