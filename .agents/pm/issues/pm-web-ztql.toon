@@ -1,0 +1,66 @@
+id: pm-web-ztql
+title: Resolve shorthand item IDs before Agent Context resume
+description: Publish canonical SDK item IDs so resume can read the selected history streams. Refuse unknown IDs with a typed error.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-web#405"
+created_at: "2026-12-07T07:30:32.900Z"
+updated_at: "2026-12-07T07:40:27.702Z"
+author: codex-sol
+comments[6]{created_at,author,text}:
+  "2026-12-07T07:30:44.622Z",codex-sol,"Read issue #405 in full. At origin/main 8396e092, publication stores selected IDs literally and resume reads the exact history stream. Will reproduce via synthetic HTTP and SDK fixtures, resolve selected IDs via a scoped tracker read at publish, and verify typed refusal for an unknown selection."
+  "2026-12-07T07:32:39.902Z",codex-sol,"Synthetic HTTP baseline on origin/main: shorthand 1 resolved through the SDK to resume-1, whose stream had one event; literal stream 1 had none. Baseline admission returned reorientation_required (409). A packet selecting an unknown item was accepted (201). Use the existing item-folders read kind inside publish; keep resume on exact stored streams."
+  "2026-12-07T07:33:57.708Z",codex-sol,"Two named regressions passed on the fix. Replacing only the implementation with origin/main made both fail again: shorthand resume returned reorientation_required, and unknown publication did not reject. Restored the fix. Validated successful canonical publication, persisted retrieval and delta, duplicate-alias refusal, and no new or replaced packet for an unknown selection."
+  "2026-12-07T07:35:56.118Z",codex-sol,"Provider compatibility suite passed 8/8 with real synthetic SDK and PostgreSQL fixtures, including oversized exact history, malformed history handling, and in-flight packet or authorization changes. Regenerated the tracked runtime output with npm run build."
+  "2026-12-07T07:38:23.034Z",codex-sol,"Revert command: node scripts/with-test-db.ts node --test --test-name-pattern='publishing (shorthand|an unknown)' test/resume-packets.test.ts. Used the original service only; new tests and synthetic fixtures stayed in place."
+  "2026-12-07T07:40:25.080Z",codex-sol,"All four affected test files passed (42 tests, zero skips) via pm test. Build, lint, typecheck, and changelog:check passed. Changelog regeneration restores the existing Unreleased dependency entry for #404. Existing packets stored with shorthand must be republished for a new baseline. Returning the tracker item to open and releasing the claim for review."
+files[5]{path,scope}:
+  CHANGELOG.md,project
+  dist/services/agent-context.js,project
+  dist/services/agent-context.js.map,project
+  src/services/agent-context.ts,project
+  test/resume-packets.test.ts,project
+tests[5]:
+  - command: node scripts/with-test-db.ts node --test --test-concurrency=2 test/agent-context.test.ts test/project-read-policy.test.ts test/resume-packets.test.ts
+    scope: project
+    timeout_seconds: 1000
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T07:33:36.064Z"
+      source_kind: local_mutation
+      source_ref: fix/agent-context-item-id-405
+  - command: npm run lint
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T07:33:39.224Z"
+      source_kind: local_mutation
+      source_ref: fix/agent-context-item-id-405
+  - command: npm run typecheck
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T07:33:41.198Z"
+      source_kind: local_mutation
+      source_ref: fix/agent-context-item-id-405
+  - command: "npm run changelog:check"
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T07:33:42.254Z"
+      source_kind: local_mutation
+      source_ref: fix/agent-context-item-id-405
+  - command: node scripts/with-test-db.ts node --test test/project-sdk-providers.test.ts
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T07:35:53.944Z"
+      source_kind: local_mutation
+      source_ref: fix/agent-context-item-id-405
+docs[2]{path,scope}:
+  docs/agent-context.md,project
+  docs/authorized-project-reads.md,project
+github_number: 405
+github_url: "https://github.com/unbraind/pm-web/issues/405"
+body: ""

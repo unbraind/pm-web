@@ -1,6 +1,8 @@
+import { EXIT_CODE, isPmCliExpectedError } from '@unbrained/pm-cli/sdk';
 import { broadcastProjectEvent } from './sse.js';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
+import { readAuthorizedProject, ProjectReadError } from './authorized-project-reads.js';
 import { AgentContextError } from '../agent-context.js';
 /** Require bounded text and reject blank values before they enter the packet store. */
 function text(value, max = 1000) { return typeof value === 'string' && value.trim().length > 0 && value.length <= max; }
@@ -42,9 +44,33 @@ export async function getAgentContext(project, principal, id, revision) {
         throw packetRevisionConflict();
     return packet;
 }
+/** Resolve only the requested item IDs in the publishing editor's pinned project. */
+async function resolveSelectedItems(project, principal, requested) {
+    return readAuthorizedProject(principal, project, 'item-folders', async (reader, access) => {
+        if (access.permission !== 'edit')
+            throw new ProjectReadError(403);
+        const items = [];
+        for (const id of requested) {
+            try {
+                items.push((await reader.get(id)).item.id);
+            }
+            catch (error) {
+                if (isPmCliExpectedError(error) && error.exitCode === EXIT_CODE.NOT_FOUND) {
+                    throw new AgentContextError('invalid_input', 'Select only existing items from this project, then publish again.', 400);
+                }
+                throw error;
+            }
+        }
+        return items;
+    });
+}
 /** Publish or replace an owned snapshot using one atomic compare-and-swap; revisions bind audience and evidence. */
 export async function publishAgentContext(project, principal, input, binding) {
-    const data = validateAgentContext(input);
+    const submitted = validateAgentContext(input);
+    // Check the canonical envelope too, including duplicate aliases and the byte limit.
+    const data = submitted.items
+        ? validateAgentContext({ ...submitted, items: await resolveSelectedItems(project, principal, submitted.items) })
+        : submitted;
     const packet = { ...data, id: binding?.id ?? randomUUID(), revision: randomUUID(), publisher: principal, updatedAt: new Date().toISOString() };
     if (binding) {
         const result = await pool.query('UPDATE pm_agent_context SET viewers=$1,packet=$2,updated_at=NOW() WHERE project_id=$3 AND id=$4 AND publisher=$5 AND revision=$6 RETURNING id', [data.viewers, packet, project, binding.id, principal, binding.revision]);

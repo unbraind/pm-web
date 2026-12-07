@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the dependencies group across 1 directory with 5 updates ([#404](https://github.com/unbraind/pm-web/pull/404))
+
 ## 2026.12.6 - 2026-12-06
 
 ### Dependencies

@@ -103,6 +103,10 @@ with `node scripts/project-read-policy-doc.ts`.
 | GET, HEAD | `/validate` | `item-folders` | Initialized tracker + item-folder inventory |
 <!-- project-read-policy:end -->
 
+Agent Context publication (`POST /agent-context`) declares `item-folders` for
+SDK resolution of the publisher's selections. Packets without selected items
+do not read the tracker. Resume still reads only the stored canonical history streams.
+
 ## Query and graph contracts
 
 - The immutable reader key includes adapter scope, project, principal,
