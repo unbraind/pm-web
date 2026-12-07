@@ -1,42 +1,35 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { discoverExtensions, readSettings } from "@unbrained/pm-cli/sdk";
 import { graphFromItems } from "pm-graph";
-import { getProjectDir, readCompletePmItems, readPmSettings } from "./pm-runner.js";
-/**
- * Read the complete project graph without invoking extension hooks or commands.
- * Both installed and built-in reads use the exact-pinned public pm-graph pure
- * builder, retaining every export field and the builder's insertion ordering.
- * A readable project-local pm-graph manifest plus enabled configuration selects
- * the installed export model; it says nothing about Neo4j availability. No project code runs.
- * Invalid or absent manifests select the same builder as a built-in read.
- * Uncertified item reads fail instead of returning a partial graph.
- */
-export async function readProjectGraph(ownerUserId, slug) {
-    const itemsResult = await readCompletePmItems(ownerUserId, slug, false, true, true);
-    if (!itemsResult.ok)
-        throw new Error(itemsResult.stderr || "Failed to load items for graph");
-    const workspace = path.resolve(getProjectDir(ownerUserId, slug));
-    let extensionAvailable = false;
-    try {
-        const manifest = JSON.parse(await readFile(path.join(workspace, ".agents", "pm", "extensions", "pm-graph", "manifest.json"), "utf8"));
-        const settings = (await readPmSettings(ownerUserId, slug));
-        const enabled = settings.extensions?.enabled ?? [];
-        const disabled = settings.extensions?.disabled ?? [];
-        extensionAvailable = Array.isArray(enabled) && Array.isArray(disabled)
-            && !disabled.includes("pm-graph") && (enabled.length === 0 || enabled.includes("pm-graph"))
-            && manifest !== null && typeof manifest === "object"
-            && "name" in manifest && manifest.name === "pm-graph"
-            && "entry" in manifest && typeof manifest.entry === "string";
-    }
-    catch {
-        // Manifest inspection is optional and never loads project extension code.
-    }
+import { assertProjectStorage, getProjectDir, orderCertifiedProjectItems, pinProjectStorage, readObservationalCompleteList, runOnPinnedStorage } from "./pm-runner.js";
+/** Build the full single-project export. The cross-workspace projector intentionally drops export fields. */
+async function projectGraph(source, workspace, extensionAvailable) {
+    const corpus = await source.read();
     return {
         graph: {
-            ...graphFromItems(itemsResult.result.items, workspace, new Map()),
+            ...graphFromItems(corpus.items, workspace, new Map()),
             source: extensionAvailable ? "pm-graph" : "pm-web",
         },
         extensionAvailable,
     };
+}
+/** Adapt the pinned directory SDK to the graph package's certified-read capability without activating project code. */
+export async function readPinnedProjectGraph(storage) {
+    const { tracker: pmRoot, workspace: cwd } = storage;
+    const settings = await readSettings(pmRoot);
+    const { effective } = await discoverExtensions({ pmRoot, cwd, settings });
+    const extensionAvailable = effective.some(extension => extension.name === "pm-graph" && extension.layer === "project");
+    return projectGraph({
+        read: async () => orderCertifiedProjectItems(storage, await readObservationalCompleteList(storage)),
+    }, cwd, extensionAvailable);
+}
+/** Internal graph sync uses the same SDK projection with a physical pin and no browser grant. */
+export async function readProjectGraph(ownerUserId, slug) {
+    const storage = await pinProjectStorage(getProjectDir(ownerUserId, slug));
+    return runOnPinnedStorage(storage, async () => {
+        await assertProjectStorage(storage);
+        const result = await readPinnedProjectGraph(storage);
+        await assertProjectStorage(storage);
+        return result;
+    });
 }
 //# sourceMappingURL=project-graph.js.map

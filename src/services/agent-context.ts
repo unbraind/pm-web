@@ -32,12 +32,17 @@ export async function listAgentContexts(project: string, principal: string, offs
   return { returned: Math.min(20, rows.rows.length), nextOffset: rows.rows.length > 20 ? offset + 20 : null, packets: rows.rows.slice(0, 20).map(({ packet }) => ({ id: packet.id, revision: packet.revision, agent: packet.agent, updatedAt: packet.updatedAt })) };
 }
 
+/** Use the same safe stale-revision remedy for direct reads and scoped provider admission. */
+export function packetRevisionConflict(status = 409): AgentContextError {
+  return new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', status);
+}
+
 /** Retrieve only a currently consented packet in the authenticated principal's project and audience. */
 export async function getAgentContext(project: string, principal: string, id: string, revision: string): Promise<AgentContextPacket> {
   const rows = await pool.query<{ packet: AgentContextPacket }>(`SELECT packet FROM pm_agent_context WHERE project_id=$1 AND id=$2 AND ${contextAudience('$3')}`, [project, id, [principal]]);
   const packet = rows.rows[0]?.packet;
   if (!packet) hiddenContext();
-  if (packet.revision !== revision) throw new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', 409);
+  if (packet.revision !== revision) throw packetRevisionConflict();
   return packet;
 }
 

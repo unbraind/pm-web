@@ -2,7 +2,7 @@ import { testTime } from "../scripts/test-time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { mkdtemp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, rename, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -130,6 +130,22 @@ test('revocation and revision replacement win at every asynchronous transition b
   }
   // No shared checkpoint, claim, lease or outbox was created or deleted by either reader.
   assert.deepEqual((await f.pm.get(f.foreign, { depth: 'full' })).item.title, 'Unselected');
+});
+
+test('standalone exact resume refuses a byte-identical tracker replacement during final consent', async t => {
+  const f = await fixture(t);
+  let finishing = false;
+  let finalChecks = 0;
+  await assert.rejects(buildResumePacket(f.pmRoot, f.binding, {}, async () => {
+    const packet = await f.authorize();
+    if (finishing && ++finalChecks === 2) {
+      const previous = `${f.pmRoot}-previous`;
+      await rename(f.pmRoot, previous);
+      await cp(previous, f.pmRoot, { recursive: true });
+    }
+    return packet;
+  }, async step => { if (step === 'before-final-authorization') finishing = true; }), refusal('reorientation_required'));
+  assert.equal(finalChecks, 2);
 });
 
 test('seeded model sequences round-trip resume state, older inputs, native whitespace and relationships through SDK reads', { timeout: testTime(900000) }, async t => {

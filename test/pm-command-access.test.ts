@@ -272,6 +272,7 @@ test("maintenance and static command routes operate on the real workspace and re
     const body = await response.json() as Record<string, unknown>;
     assert.ok(!("error" in body), `${route}: ${JSON.stringify(body)}`);
     assert.ok(Object.keys(body).length > 0, route);
+    if (route === "dedupe-audit") assert.deepEqual(body, { duplicates: [], available: false, code: "provider_unavailable" });
   }
   const missingTopic = await f.request(f.owner, "guide/absent-command-topic");
   assert.equal(missingTopic.status, 404);

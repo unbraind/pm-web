@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE, type PlanCommandResult } from '@unbrained/pm-cli/sdk';
+import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE, type PlanCommandResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
+import { ProjectReadError } from './project-read-error.ts';
 import { getPmClient } from './pm-runner.ts';
 
 /** Explicit alternatives and evidence attached to a core Plan decision log entry. */
@@ -153,7 +154,13 @@ async function readPlan(pmRoot: string, id: string): Promise<PlanCommandResult> 
 
 /** Capture pending requests once through the SDK; aggregates must consume this instead of refreshing offset pages. */
 export async function readDecisionInboxSnapshot(pmRoot: string): Promise<DecisionInboxSnapshot> {
-  const corpus = await listAllComplete({}, { pmRoot, noExtensions: true }).catch(() => {
+  return await decisionInboxSnapshot(() => listAllComplete({}, { pmRoot, noExtensions: true }));
+}
+
+/** Project pending records from the caller's certified, scope-bound SDK capability. */
+async function decisionInboxSnapshot(read: () => Promise<PmCompleteListResult>): Promise<DecisionInboxSnapshot> {
+  const corpus = await read().catch((error: unknown) => {
+    if (error instanceof ProjectReadError) throw error;
     throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
   });
   const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))
@@ -163,9 +170,14 @@ export async function readDecisionInboxSnapshot(pmRoot: string): Promise<Decisio
 
 /** Render a bounded live page from one captured corpus without changing the aggregate source. */
 export async function listDecisionInbox(pmRoot: string, options: { limit?: number; offset?: number } = {}): Promise<DecisionInboxPage> {
+  return listDecisionInboxFrom(() => listAllComplete({}, { pmRoot, noExtensions: true }), options);
+}
+
+/** Render a pending page without taking a directory path from the browser route. */
+export async function listDecisionInboxFrom(read: () => Promise<PmCompleteListResult>, options: { limit?: number; offset?: number } = {}): Promise<DecisionInboxPage> {
   const limit = options.limit ?? 20, offset = options.offset ?? 0;
   if (!Number.isInteger(limit) || limit < 1 || limit > 50 || !Number.isSafeInteger(offset) || offset < 0) invalid();
-  const requests = await readDecisionInboxSnapshot(pmRoot);
+  const requests = await decisionInboxSnapshot(read);
   const page: DecisionRequest[] = [];
   let bytes = 256;
   for (const request of requests.slice(offset, offset + limit)) {

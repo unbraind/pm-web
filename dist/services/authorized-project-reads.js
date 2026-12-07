@@ -1,17 +1,16 @@
-import { assertInitializedTracker, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { createHash } from 'node:crypto';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { inspectEvidence } from './evidence-inspection.js';
+import { singleFlightMutationPage } from './history-read-gate.js';
+import { readPinnedProjectGraph } from './project-graph.js';
+import { readDirectoryHistory } from './project-history.js';
+import { bindProjectCursor, openProjectCursor } from './project-query-cursor.js';
 import { pool } from '../db.js';
+import { ProjectReadError } from './project-read-error.js';
+import { PROJECT_READ_POLICIES } from './project-read-policy.js';
+export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
-import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
-/** Safe access refusals contain no backend address or principal identity. */
-export class ProjectReadError extends Error {
-    status;
-    /** Bind the transport status to a fixed public message. */
-    constructor(status) {
-        super(status === 404 ? 'Project not found' : 'Project access changed; retry the read.');
-        this.name = 'ProjectReadError';
-        this.status = status;
-    }
-}
+import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
     reason;
@@ -50,10 +49,64 @@ function directoryReader(storage, key) {
         const options = { pmRoot: storage.tracker, cwd: storage.workspace, noExtensions: true };
         const client = new PmClient(options);
         reader = Object.freeze({
+            scope: key,
             get: (id) => client.get(id),
             complete: (includeBody = false) => readObservationalCompleteList(storage, includeBody),
             at: (id, ref) => getItemAt(id, ref, { pmRoot: storage.tracker, cwd: storage.workspace }),
-            contracts: () => getContracts({ ...options, runtimeOnly: true }),
+            contracts: (selection) => getContracts({ ...options, ...selection, runtimeOnly: true }),
+            schema: async () => {
+                const { runtime_schema: runtime } = await getContracts({ ...options, runtimeOnly: true });
+                const settings = await readSettings(storage.tracker);
+                const { effective } = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
+                const base = Array.isArray(runtime?.types) ? runtime.types : [];
+                const types = [...new Set([...base, ...effective.flatMap(extension => extension.contributions?.item_types ?? [])])];
+                const unavailable = effective.some(extension => extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined);
+                return { runtime, types, ...(unavailable ? { extension_types_unavailable: true } : {}) };
+            },
+            settings: () => readSettings(storage.tracker),
+            graph: () => readPinnedProjectGraph(storage),
+            calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
+            history: (id, timeline) => readDirectoryHistory(storage.tracker, id, timeline),
+            list: async (action, filters, token) => {
+                const query = [action, filters];
+                const after = openProjectCursor(key, query, token);
+                const result = await client.run(action, { options: { ...filters, ...(after ? { after } : {}) } });
+                return bindProjectCursor(key, query, result);
+            },
+            search: async (query, options, token) => {
+                const identity = ['search', query, options];
+                const after = openProjectCursor(key, identity, token);
+                return bindProjectCursor(key, identity, await searchPinnedProject(storage, query, { ...options, ...(after ? { after } : {}) }));
+            },
+            command: (action, options = {}) => {
+                const global = { path: storage.tracker, noExtensions: true, json: true };
+                switch (action) {
+                    case 'guide': return runGuide({ topic: options.topic }, global);
+                    case 'templates': return options.name === undefined ? runTemplatesList(global) : runTemplatesShow(options.name, global);
+                    case 'test-runs': return runTestRunsList({ status: options.status, limit: options.limit }, global);
+                    case 'comments-audit':
+                    case 'dedupe-audit': return runPinnedProjectReport(storage, action);
+                    case 'upgrade-preview': return client.upgrade(undefined, { dryRun: true, packagesOnly: true, project: true });
+                    case 'comments':
+                    case 'notes':
+                    case 'deps':
+                    case 'learnings':
+                    case 'test':
+                    case 'files':
+                    case 'docs':
+                        return client.run(action, { options: { id: options.id } });
+                    case 'context': return client.run(action, { options: { depth: options.depth } });
+                    case 'activity': return client.run(action, { options: { limit: options.limit } });
+                    case 'stats':
+                    case 'aggregate':
+                    case 'health':
+                    case 'validate': return client.run(action);
+                }
+            },
+            config: (key) => client.config('project', key === undefined ? 'list' : 'get', key),
+            plan: (id) => client.planShow(id, { depth: 'standard' }),
+            evidence: (input) => inspectEvidence({ client, root: storage.workspace, workspace: storage.tracker }, input),
+            mutationPage: (item, since) => singleFlightMutationPage({ pmRoot: storage.tracker, item, since, limit: 1000, full: true }),
         });
     }
     readers.set(key, reader);
@@ -71,14 +124,23 @@ function directoryReader(storage, key) {
  * This is not a cross-store snapshot. The optional observer acknowledges initial
  * authorization for deterministic scheduling; it replaces no SDK or grant operation.
  */
-export async function readAuthorizedProject(principal, projectId, read, onAuthorized = () => { }) {
-    const access = await readProjectAccess(pool, principal, projectId);
+export async function readAuthorizedProject(principal, projectId, kind, read, onAuthorized = () => { }, options = {}) {
+    const policy = PROJECT_READ_POLICIES[kind];
+    const access = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
     if (!access)
         throw new ProjectReadError(404);
     const storage = await pinProjectStorage(getProjectDir(access.ownerUserId, access.slug));
     const grant = grantIdentity(access);
-    const key = JSON.stringify([principal.toLowerCase(), grant, storage]);
+    const key = createHash('sha256').update(JSON.stringify(['sdk-directory/v1', principal.toLowerCase(), grant, storage])).digest('hex');
     onAuthorized();
+    /** Revalidate grant and optional consent after a storage wait, before using their result. */
+    const authorizeGrant = async () => {
+        const admitted = await readProjectAccess(pool, principal, projectId, undefined, options.packet);
+        if (!admitted)
+            throw new ProjectReadError(404);
+        if (grantIdentity(admitted) !== grant)
+            throw new ProjectReadError(409);
+    };
     /** A cached SDK object never substitutes for current account/share authorization or storage. */
     const authorize = async () => {
         const current = await readProjectAccess(pool, principal, projectId);
@@ -88,11 +150,7 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             throw new ProjectReadError(409);
         await withStorageConflict(() => assertProjectStorage(storage, getProjectDir(current.ownerUserId, current.slug)));
         // Metadata resolution can wait on storage; make the final grant query after that wait.
-        const admitted = await readProjectAccess(pool, principal, projectId);
-        if (!admitted)
-            throw new ProjectReadError(404);
-        if (grantIdentity(admitted) !== grant)
-            throw new ProjectReadError(409);
+        await authorizeGrant();
     };
     return runOnPinnedStorage(storage, async () => {
         await authorize();
@@ -100,7 +158,8 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             await withStorageConflict(async () => {
                 await assertPhysicalProjectStorage(storage);
                 await assertInitializedTracker(storage.tracker);
-                await observationalItemFolders(storage);
+                if (policy.preflight === 'inventory')
+                    await observationalItemFolders(storage);
             });
         }
         catch (error) {
@@ -116,6 +175,7 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
                 throw new ProjectReadError(409);
             const result = await withStorageConflict(async () => {
                 await assertPhysicalProjectStorage(storage);
+                await authorizeGrant();
                 if (!active)
                     throw new ProjectReadError(409);
                 return operation();
@@ -125,10 +185,27 @@ export async function readAuthorizedProject(principal, projectId, read, onAuthor
             return result;
         };
         const scoped = Object.freeze({
+            scope: key,
             get: (id) => invoke(() => cached.get(id)),
             complete: (includeBody = false) => invoke(() => cached.complete(includeBody)),
             at: (id, ref) => invoke(() => cached.at(id, ref)),
-            contracts: () => invoke(() => cached.contracts()),
+            contracts: (selection) => invoke(() => cached.contracts(selection)),
+            schema: () => invoke(() => cached.schema()),
+            settings: () => invoke(() => cached.settings()),
+            graph: () => invoke(() => cached.graph()),
+            calendar: () => invoke(() => cached.calendar()),
+            history: (id, timeline) => invoke(() => cached.history(id, timeline)),
+            list: (...args) => invoke(() => cached.list(...args)),
+            search: (...args) => invoke(() => {
+                if (policy.gate !== 'isolated-sdk')
+                    throw new Error('Ranked search requires its own read policy');
+                return cached.search(...args);
+            }),
+            command: (...args) => invoke(() => cached.command(...args)),
+            config: (key) => invoke(() => cached.config(key)),
+            plan: (id) => invoke(() => cached.plan(id)),
+            evidence: (input) => invoke(() => cached.evidence(input)),
+            mutationPage: (item, since) => invoke(() => cached.mutationPage(item, since)),
         });
         let result;
         try {

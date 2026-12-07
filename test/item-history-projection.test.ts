@@ -3,11 +3,13 @@ import { after, test } from 'node:test';
 import { access, mkdir, readFile, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { pool } from '../src/db.ts';
-import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
-import { ItemHistoryError as BuiltHistoryError, readItemHistoryPage as readBuiltHistoryPage } from '../dist/services/item-history.js';
+import { ItemHistoryError, itemHistoryLimit, normalizeItemHistory, readNativeItemHistoryPage, type ItemHistoryPage } from '../src/services/item-history.ts';
+import { readNativeItemHistoryPage as readBuiltHistoryPage } from '../dist/services/item-history.js';
 import { authedRequest, startEphemeralServer } from './helpers/ephemeral-server.ts';
 import { itemHistoryHarness } from './helpers/item-history-harness.ts';
-import { runPm, EXIT_CODE, type PmRunResult } from '../src/services/pm-runner.ts';
+import { runPm } from '../src/services/pm-runner.ts';
+import { readDirectoryHistory } from '../src/services/project-history.ts';
+import { readDirectoryHistory as readBuiltHistory } from '../dist/services/project-history.js';
 import { signToken } from '../src/auth.ts';
 
 after(() => pool.end());
@@ -129,103 +131,59 @@ test('normalizer validates refusals and retains older full and compact data, inc
       assert.throws(() => normalizeItemHistory(bad), ItemHistoryError);
     }
     assert.deepEqual(normalizeItemHistory({ history: [] }), []);
-    assert.equal(itemHistoryLimit(undefined), 50); assert.equal(itemHistoryLimit('100'), 100);
-    for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid), ItemHistoryError);
-    const limited = await readItemHistoryPage(run, h.itemId, h.project, { limit: '2' });
+    assert.equal(itemHistoryLimit(undefined, 'item-history'), 50); assert.equal(itemHistoryLimit('100', 'item-history'), 100);
+    for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid, 'item-history'), ItemHistoryError);
+    const read = () => readDirectoryHistory(h.pmRoot, h.itemId, true);
+    const limited = await readNativeItemHistoryPage(read, h.project, h.itemId, { limit: '2' }, 'item-history');
     assert.ok(limited.next_cursor);
     const cursor = JSON.parse(Buffer.from(limited.next_cursor, 'base64url').toString()) as { anchor: string; before: number };
     for (const changed of [{ ...cursor, anchor: 'f'.repeat(64) }, { ...cursor, before: 100 }]) {
-      await assert.rejects(readItemHistoryPage(run, h.itemId, h.project, { cursor: Buffer.from(JSON.stringify(changed)).toString('base64url') }), (error: unknown) => error instanceof ItemHistoryError && error.code === 'history_cursor_stale');
-    }
-    let cursorReads = 0;
-    const racingRun = async (args: string[]) => {
-      const result = await run(args);
-      if (++cursorReads === 1) {
-        for (let index = 0; index < 5; index++) await h.client.update(h.itemId, { title: `Concurrent append ${index}` });
-      }
-      return result;
-    };
-    await assert.rejects(readItemHistoryPage(racingRun, h.itemId, h.project, { limit: '2', cursor: limited.next_cursor }), (error: unknown) => error instanceof ItemHistoryError && error.code === 'history_cursor_stale');
-    // These are transport failures, never SDK mocks: the real runner above supplies all successful history reads.
-    for (const result of [{ ok: false, stdout: '', stderr: 'private detail', exitCode: EXIT_CODE.NOT_FOUND }, { ok: false, stdout: '', stderr: 'private detail' }]) {
-      await assert.rejects(readItemHistoryPage(async () => result, h.itemId, h.project, {}), (error: unknown) => error instanceof ItemHistoryError && !error.message.includes('private detail') && Boolean(error.remedy));
+      await assert.rejects(readNativeItemHistoryPage(read, h.project, h.itemId, { cursor: Buffer.from(JSON.stringify(changed)).toString('base64url') }, 'item-history'), (error: unknown) => error instanceof ItemHistoryError && error.code === 'history_cursor_stale');
     }
     assert.ok((await readFile(path.join(h.pmRoot, 'history', `${h.itemId}.jsonl`), 'utf8')).split('\n').length >= 4);
   } finally { await h.cleanup(); }
 });
 
-test('history pages request the explicit oldest_first order from the host', async () => {
-  // GH-1617 (pm-cli 2026.10.30) made display order an explicit host choice with
-  // per-projection defaults. The page route must pin its chronological
-  // contract with --order instead of inheriting the --full mode default.
-  const invocations: string[][] = [];
-  const rows = Array.from({ length: 4 }, (_, offset) => ({ index: offset + 1, ts: `2026-10-28T00:00:0${offset}Z`, op: 'update', author: 'history-test' }));
-  const run = async (args: string[]): Promise<PmRunResult> => {
-    invocations.push(args);
-    const parsed = { compact: false, history: rows, diff: rows.map(row => ({ index: row.index })), order: 'oldest_first' };
-    return { ok: true, stdout: JSON.stringify(parsed), stderr: '', parsed };
-  };
-  const page = await readItemHistoryPage(run, 'history-proof', 'proj', {});
-  assert.ok(invocations.length >= 1);
-  for (const args of invocations) {
-    const order = args.indexOf('--order');
-    assert.ok(order > 0, `expected an explicit --order request in ${JSON.stringify(args)}`);
-    assert.equal(args[order + 1], 'oldest_first');
-  }
-  assert.equal(page.order, 'oldest_first');
-  assert.deepEqual(page.history.map(row => row.index), [1, 2, 3, 4]);
-});
-
-test('every older page proves complete coverage despite adversarial appends between history reads', async t => {
+test('every page uses one exact SDK snapshot even when native writes race the response', async t => {
   const h = await itemHistoryHarness();
   try {
-    // Six entries, limit=2 and two inter-read appends is the original false-end case.
     await h.client.update(h.itemId, { title: 'Fifth entry' });
     await h.client.update(h.itemId, { title: 'Sixth entry' });
-    const run = (args: string[]) => runPm({ userId: h.owner, slug: 'history-proof', args, jsonOutput: true });
     let schedules = 0;
-    for (const readPage of [readItemHistoryPage, readBuiltHistoryPage]) {
+    for (const [readPage, history] of [[readNativeItemHistoryPage, readDirectoryHistory], [readBuiltHistoryPage, readBuiltHistory]] as const) {
+      const read = () => history(h.pmRoot, h.itemId, true);
       for (const limit of [2, 1, 3]) {
         for (const appends of [2, 1, 3, 4, 0]) {
-          for (const afterRead of [1, 2]) {
-            const latest = await readPage(run, h.itemId, h.project, { limit: String(limit) });
-            assert.ok(latest.next_cursor);
-            const before = latest.history[0].index;
-            // Independent oracle: physical JSONL positions, never the paginator's output.
-            const lines = (await readFile(path.join(h.pmRoot, 'history', `${h.itemId}.jsonl`), 'utf8')).trim().split('\n');
-            const expected = lines.map((_, offset) => offset + 1).filter(index => index < before).slice(-limit);
-            let reads = 0;
-            const scheduledRun = async (args: string[]) => {
-              const result = await run(args);
-              if (++reads === afterRead) {
-                for (let append = 0; append < appends; append++) await h.client.update(h.itemId, { title: `Schedule ${schedules}, append ${append}` });
-              }
-              return result;
-            };
-            const request = readPage(scheduledRun, h.itemId, h.project, { limit: String(limit), cursor: latest.next_cursor });
-            if (afterRead === 1 && appends > 0) {
-              await assert.rejects(request, (error: unknown) => (error instanceof ItemHistoryError || error instanceof BuiltHistoryError) && error.status === 409 && error.code === 'history_cursor_stale' && Boolean(error.remedy));
-            } else {
-              const page = await request;
-              assert.deepEqual(page.history.map(row => row.index), expected);
-              assert.equal(page.has_more, expected[0] > 1);
-              assert.equal(Boolean(page.next_cursor), page.has_more);
-            }
-            assert.equal(reads, 2);
-            // Restarting always permits complete, duplicate-free traversal to entry one.
-            const seen: number[] = [];
-            let page = await readPage(run, h.itemId, h.project, { limit: '100' });
-            seen.unshift(...page.history.map(row => row.index));
-            while (page.has_more) {
-              page = await readPage(run, h.itemId, h.project, { limit: '100', cursor: page.next_cursor });
-              seen.unshift(...page.history.map(row => row.index));
-            }
-            assert.deepEqual(seen, Array.from({ length: seen.at(-1)! }, (_, index) => index + 1));
-            schedules++;
-          }
+          const latest = await readPage(read, h.project, h.itemId, { limit: String(limit) }, 'item-history');
+          assert.ok(latest.next_cursor);
+          const before = latest.history[0].index;
+          // Independent oracle from the fixture's physical JSONL positions.
+          const lines = (await readFile(path.join(h.pmRoot, 'history', `${h.itemId}.jsonl`), 'utf8')).trim().split('\n');
+          const expected = lines.map((_, offset) => offset + 1).filter(index => index < before).slice(-limit);
+          let reads = 0;
+          const page = await readPage(async () => {
+            reads++;
+            const snapshot = await read();
+            for (let append = 0; append < appends; append++) await h.client.update(h.itemId, { title: `Schedule ${schedules}, append ${append}` });
+            return snapshot;
+          }, h.project, h.itemId, { limit: String(limit), cursor: latest.next_cursor }, 'item-history');
+          assert.deepEqual(page.history.map(row => row.index), expected);
+          assert.equal(page.has_more, expected[0] > 1);
+          assert.equal(Boolean(page.next_cursor), page.has_more);
+          assert.equal(reads, 1);
+          schedules++;
         }
       }
+      const seen: number[] = [];
+      let page = await readPage(read, h.project, h.itemId, { limit: '10' }, 'item-history');
+      seen.unshift(...page.history.map(row => row.index));
+      while (page.has_more) {
+        page = await readPage(read, h.project, h.itemId, { limit: '10', cursor: page.next_cursor }, 'item-history');
+        seen.unshift(...page.history.map(row => row.index));
+      }
+      assert.equal(seen.length, (await read()).entries.length);
+      assert.deepEqual(seen, Array.from({ length: seen.at(-1)! }, (_, index) => index + 1));
     }
-    t.diagnostic(`${schedules} real non-git schedules: source and packed build, 3 page sizes, 5 append counts, 2 interleavings; every successful page complete`);
+    t.diagnostic(`${schedules} real non-git schedules, source and built package, 3 page sizes and 5 append counts`);
   } finally { await h.cleanup(); }
 });

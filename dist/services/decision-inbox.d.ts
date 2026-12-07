@@ -1,3 +1,4 @@
+import { type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
 /** Explicit alternatives and evidence attached to a core Plan decision log entry. */
 export interface DecisionRequestInput {
     planId: string;
@@ -57,6 +58,11 @@ export declare function decisionInboxNumber(raw: unknown, fallback: number): num
 export declare function readDecisionInboxSnapshot(pmRoot: string): Promise<DecisionInboxSnapshot>;
 /** Render a bounded live page from one captured corpus without changing the aggregate source. */
 export declare function listDecisionInbox(pmRoot: string, options?: {
+    limit?: number;
+    offset?: number;
+}): Promise<DecisionInboxPage>;
+/** Render a pending page without taking a directory path from the browser route. */
+export declare function listDecisionInboxFrom(read: () => Promise<PmCompleteListResult>, options?: {
     limit?: number;
     offset?: number;
 }): Promise<DecisionInboxPage>;

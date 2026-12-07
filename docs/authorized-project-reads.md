@@ -1,63 +1,162 @@
-# Authorized project item reads
+# Authorized project reads
 
-The item get, historical item, GET search, board, export and calendar feed routes
-use one observational SDK boundary. This is the directory-provider slice of
-[roadmap #260](https://github.com/unbraind/pm-web/issues/260). Native database
-item storage is not implemented by this slice.
+The browser binds item details, point-in-time state, lists, search (GET and
+POST), settings, activity, resume, schema and contract discovery, graph and
+neighbors, evidence, and decision-inbox reads to the current project's SDK
+reader. Whole-corpus views such as board, the `/pm/calendar.ics` feed, export and graph require a
+certified complete read. The `/pm/calendar` JSON route uses the SDK month
+projection through the same grant and storage checks, with the SDK’s own page
+and recurrence limits. The account and share database is authorization
+metadata, not a PM item store.
 
-The search UI uses POST search. A fresh POST search checks access before its
-queued CLI call and does not recheck access before returning results. That
-surface remains outside this directory-reader slice.
+The directory adapter is the only supported project store today. It pins the
+physical workspace and tracker after a live grant check, and joins the same
+workspace queue as mutations. It checks the grant and the logical binding after
+waiting and before returning data. Each scoped operation checks the resolved
+directory identities again. A revoked grant returns 404. A change to effective
+permission or to the same-path directory binding returns 409. No scoped reader
+can be used after its callback settles. This is not a cross-store transaction
+or a global snapshot across independently written streams.
 
-`readAuthorizedProject` resolves the current account/share grant before binding
-an SDK reader. Its bounded LRU caches only immutable read capabilities, keyed by
-the normalized principal, project identity, effective permission and directory
-binding. It never caches grants or item values. Routes cannot supply a tracker
-root or dispatch arbitrary commands through the reader.
+## Read policy
 
-The reader joins the same workspace queue as existing web mutations. The binding
-records the physical paths and the device and inode of the project parent,
-project entry, resolved workspace and resolved tracker. Workspace and tracker
-symlink aliases share that physical tracker queue. SDK and CLI commands keep
-their captured workspace and tracker as long as those directory identities
-still match. The authorized reader rechecks the logical binding and grant
-after waiting and before returning data, and verifies the resolved directories
-before each scoped SDK operation. Revocation returns 404. A change to the
-effective permission, slug or storage binding returns 409 and requires a fresh
-request, including when a directory is replaced at the same path. This also
-applies when a scoped SDK operation detects the change during its read.
-A retarget while the read is queued or running does not follow the
-new target and does not release data from the old target. The final authorization query is the read's admission
-point. It does not promise a transaction spanning account grants and item
-storage, or a global snapshot across independently written item histories.
+Every read requires a live grant. Tracker reads also require a pinned
+initialized provider, with item-folder certification only when the projection
+depends on the item corpus or resolves an item through those folders. Packet
+metadata, SSE admission and presence do not read tracker storage. Only the
+projection that enforces a size limit carries it. Regenerate these tables
+with `node scripts/project-read-policy-doc.ts`.
 
-Every covered GET and HEAD returns `Cache-Control: no-store, private`.
-Extension activation is disabled for item and contract reads; point-in-time
-reads use the SDK replay kernel. Complete views retain the SDK's complete-list
-certificate and pm-web's supplemental output-budget refusal. Scan folders come
-from the SDK's live schema registry. If an enabled extension contributes item
-types whose folders cannot be established without activating code, covered
-reads return 503 rather than certify a partial corpus. File-backed custom
-types remain readable without activation. Storage resolution uses asynchronous
-filesystem operations before queue admission. Missing or corrupt
-trackers fail closed with a safe unavailable response; reads never initialize
-a replacement tracker or expose provider exception text. Failure logs retain
-only an allowlisted preflight reason (such as missing or unreadable) and the
-request middleware's generated request identity.
+<!-- project-read-policy:begin -->
+| Read kind | Preflight | Exactness | Size limit | Gate |
+| --- | --- | --- | --- | --- |
+| `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
+| `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
+| `evidence` | Initialized tracker | selected item and approved sources | 256 KiB per approved source plus evidence page budget | Per-workspace |
+| `activity` | Initialized tracker + item-folder inventory | SDK history with item metadata | SDK row limits only, no 16 MiB history snapshot cap | Per-workspace |
+| `search-complete` | Initialized tracker + item-folder inventory | certified corpus for GET search | no web corpus-size cap | Per-workspace |
+| `search-ranked` | Initialized tracker + item-folder inventory | ranked SDK page for POST search | 500 rows and a 32 MiB / 30 s process bound | Per-workspace + isolated SDK process |
+| `graph` | Initialized tracker + item-folder inventory | certified corpus and native order | no web corpus-size cap | Per-workspace |
+| `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across materialized snapshots | Per-workspace |
+| `configuration` | Initialized tracker | SDK project configuration | SDK configuration read; no item corpus | Per-workspace |
+| `contracts` | Initialized tracker | SDK capability discovery | contract explorer page limits | Per-workspace |
+| `reference` | Initialized tracker | SDK guide topics and templates | guide and template output | Per-workspace |
+| `tracker-artifacts` | Initialized tracker | SDK test-run receipts, package preview, or mutation history | operation-specific SDK limits | Per-workspace |
+| `project-metadata` | Project access or consent only | consented packets or realtime session metadata | operation-specific page and session limits | Project service admission |
+| `item-folders` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
 
-The public SDK pinned by this package currently accepts `pmRoot`, `cwd`,
-`author` and `noExtensions` in `PmClientOptions`. It does not export a native
-backend handle injection point. Account and share rows in PostgreSQL remain
-access-control metadata, separate from authoritative PM items. Plain-directory
-conformance demonstrates no-Git operation, not no-filesystem operation.
+### Routes under `/api/projects/:projectId/pm`
 
-Remaining Feature items with acceptance criteria:
+| Methods | Route | Read kind | Preflight |
+| --- | --- | --- | --- |
+| GET, HEAD | `/activity` | `activity` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/agent-context` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/agent-context/:packetId` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/agent-context/:packetId/resume` | `resume` | Initialized tracker |
+| GET, HEAD | `/aggregate` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/at/:itemId/:ref` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/board` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/calendar` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/calendar.ics` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/comments-audit` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/comments/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/config` | `configuration` | Initialized tracker |
+| GET, HEAD | `/config/:key` | `configuration` | Initialized tracker |
+| GET, HEAD | `/context` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/contracts` | `contracts` | Initialized tracker |
+| GET, HEAD | `/decision-inbox` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/dedupe-audit` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/deps/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/docs/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/events` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/evidence/:item` | `evidence` | Initialized tracker |
+| GET, HEAD | `/export` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/files/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/get/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/graph` | `graph` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/graph/neighbors/:nodeId` | `graph` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/guide` | `reference` | Initialized tracker |
+| GET, HEAD | `/guide/:topicId` | `reference` | Initialized tracker |
+| GET, HEAD | `/health` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/history/_workspace` | `workspace-history` | Initialized tracker |
+| GET, HEAD | `/history/:itemId` | `item-history` | Initialized tracker |
+| GET, HEAD | `/learnings/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-all` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-blocked` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-canceled` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-closed` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-draft` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-in-progress` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/list-open` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/notes/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/plan/:planId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/presence` | `project-metadata` | Project access or consent only |
+| GET, HEAD | `/schema` | `contracts` | Initialized tracker |
+| GET, HEAD | `/search` | `search-complete` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/stats` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/templates` | `reference` | Initialized tracker |
+| GET, HEAD | `/templates/:name` | `reference` | Initialized tracker |
+| GET, HEAD | `/test-runs` | `tracker-artifacts` | Initialized tracker |
+| GET, HEAD | `/tests/:itemId` | `item-folders` | Initialized tracker + item-folder inventory |
+| GET, HEAD | `/upgrade` | `tracker-artifacts` | Initialized tracker |
+| GET, HEAD | `/validate` | `item-folders` | Initialized tracker + item-folder inventory |
+<!-- project-read-policy:end -->
 
-- [Native provider binding and remaining reads](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-provider.toon): upstream handles, complete native conformance, remaining paginated list/settings/history surfaces and observational pm-graph `ProjectionSource` reuse.
-- [Native mutations and idempotency](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-mutations.toon): SDK transactions, decisions, retries, isolation and independent writers.
-- [Durable native history and events](https://github.com/unbraind/pm-web/blob/72d78702d044e7a269ca659ebfe092aaa645a67b/.agents/pm/features/pm-web-native-events.toon): scoped subscriptions and resume cursors, retention, restart and explicit gap/resync receipts.
+## Query and graph contracts
 
-Regression coverage uses actual SDK trackers without Git, actual PostgreSQL
-grants, HTTP GET/HEAD, and separate OS processes for concurrent item writes,
-revocation, permission changes and project rebinding. Existing graph and resume
-tests remain in place; this slice does not replace their contracts.
+- The immutable reader key includes adapter scope, project, principal,
+  effective permission and physical directory identity. List and POST-search
+  continuations authenticate that key and the normalized query around the SDK's
+  own cursor. Restart pagination after upgrading, rotating the session
+  signing secret, or changing the binding. Search POST stays edit-gated
+  because semantic modes can invoke a configured provider. The SDK's explicit
+  working directory holds its process-wide write gate for the full query. Ranked
+  search runs the same SDK in a child rooted at the pinned workspace, so a slow
+  provider cannot hold that gate in the server or in another project's search.
+  The per-workspace admission queue still applies. A process-local SDK API that
+  keeps the same project scoping is tracked in
+  [pm-cli #1832](https://github.com/unbraind/pm-cli/issues/1832).
+- The graph adapts the already-bound certified SDK read to pm-graph's
+  `ProjectionSource` callback. Its complete single-project export keeps the
+  native item ordering and graph fields. The browser substitutes a project
+  slug and ID for physical workspace coordinates. SDK discovery controls the
+  extension badge without importing or provisioning project code. Explicit
+  provisioning and optional Neo4j synchronization are separate operations.
+- Observational item reads disable extension activation. If scan folders cannot
+  be established without executing an extension, the reader refuses to certify
+  the corpus. Exact reads use the preflights in the table rather than requiring
+  whole-project enumeration. Schema adds declared type names from the SDK's
+  effective manifest inventory to the non-activating runtime schema. It does not
+  present declarations as proof of activation. A schema-capable extension with
+  no declarative type inventory sets `extension_types_unavailable: true`.
+  Activity uses the corpus to attach item metadata to history events. Evidence
+  inspects a single SDK-resolved item with its own approved-source policy, and
+  does not certify the item corpus. Directory-specific
+  optional reports without a matching public SDK result stay on their fixed
+  report adapter. Long-lived filesystem watchers are tracked in [#381](https://github.com/unbraind/pm-web/issues/381).
+
+## History and backend limits
+
+History pages use one exact SDK stream snapshot, preserve its one-based physical
+positions and reject a changed cursor prefix. The browser gets at most 100 summary
+rows with no raw patches. Legacy rows with no patch retain their physical
+position and contribute no changed fields. A malformed record refuses the read
+with `history_invalid_entry`, even outside the requested page. A missing stream
+never starts repair or initialization. Resume checks grant, packet audience and
+revision together. A stale revision yields a conflict only while the caller
+still has both project access and packet consent. The history page and resume
+snapshot limits above are admission limits, not I/O or allocation bounds. The
+shipped SDK still materializes the full stream.
+A synthetic 10,001-entry stream of about 10.75 MB was consumed for both a
+one-row page and an oversized resume refusal. The bounded producer work is
+tracked in [pm-cli #1830](https://github.com/unbraind/pm-cli/issues/1830) and
+[pm-cli #1679](https://github.com/unbraind/pm-cli/issues/1679).
+
+The pinned SDK (2026.12.2) and the published 2026.12.6 SDK expose directory
+options `pmRoot`, `cwd`, `author` and `noExtensions`, but no native database
+workspace handle. Both returned `tracker_root_missing` in a synthetic
+no-tracker probe. Native backend coverage remains blocked on
+[pm-cli #1587](https://github.com/unbraind/pm-cli/issues/1587) and
+[pm-cli #1588](https://github.com/unbraind/pm-cli/issues/1588).
+Plain-directory conformance is no-Git coverage, not database-backend coverage.
