@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pool } from "../db.js";
 import { PROJECT_READ_POLICIES } from './project-read-policy.js';
+import { ProjectInventoryPreflightError } from './project-read-error.js';
 import { agentSessionEnvironment, getSettingsPath, discoverExtensions, resolveItemTypeRegistry, pathExists, readSettingsWithMetadata, writeSettings, certifyCompleteListResult, getItemAt, listAllComplete, listAllItemMetadataLight, stripGlobalBootstrapTokens, PM_TOOL_PARAMETERS_SCHEMA, PmClient, PmCliError, isPmCliExpectedError, EXIT_CODE, } from "@unbrained/pm-cli/sdk";
 import { workspaceInitialized } from "../tracker-preflight.js";
 import { resolveNpmSpec } from "./package-catalog.js";
@@ -927,7 +928,7 @@ export function certifyPmWebCompleteList(candidate) {
 export function assertObservationalInventoryWarnings(warnings) {
     const nonFatalWarnings = new Set(['settings_item_format_legacy_json_markdown_coerced_to_toon']);
     if (warnings.some(warning => !nonFatalWarnings.has(warning))) {
-        throw new Error('Cannot establish the complete item-folder inventory.');
+        throw new ProjectInventoryPreflightError('inventory_settings_warning');
     }
 }
 /**
@@ -942,7 +943,7 @@ export async function observationalItemFolders(storage) {
     const discovered = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
     if (discovered.effective.some(extension => (extension.contributions?.item_types?.length ?? 0) > 0
         || (extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined))) {
-        throw new Error('Cannot establish all item folders without activating extensions.');
+        throw new ProjectInventoryPreflightError('inventory_extension_types_unavailable');
     }
     // Use the exact registry constructor used by the SDK item-store scanner, including file-backed schema.
     return resolveItemTypeRegistry(settings, null).folders;

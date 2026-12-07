@@ -15,3 +15,10 @@ export declare function projectAccessFailure(error: unknown): {
     };
     reason: "packet_revision" | "project_access";
 } | undefined;
+/** Safe reasons when an observational read cannot establish all configured item folders. */
+export declare class ProjectInventoryPreflightError extends Error {
+    /** Machine-readable inventory check, with no warning payloads or extension identities. */
+    readonly code: 'inventory_settings_warning' | 'inventory_extension_types_unavailable';
+    /** Preserve the private diagnostic meaning while keeping the message free of tracker metadata. */
+    constructor(code: ProjectInventoryPreflightError['code']);
+}

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { PmClient } from '@unbrained/pm-cli/sdk';
 import { authedFetch, ensureSchema, seedUser, seedProject, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import type { DecisionRequest } from '../src/services/decision-inbox.ts';
+import { installFixtureGraph } from './helpers/fixture-graph.ts';
+import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
 
 /** Seed real PostgreSQL permissions and a plain tracker; no hosted workspace participates. */
 async function setup(t: TestContext) {
@@ -31,7 +33,7 @@ async function setup(t: TestContext) {
   });
   const base = `/api/projects/${project.id}/pm/decision-inbox`;
   const input = { planId: plan.plan.id, question: 'Which strategy?', alternatives: ['Local', 'Remote'], evidence: 'Synthetic capacity receipt' };
-  return { server, owner, viewer, editor, stranger, base, input, client, pmRoot };
+  return { server, owner, viewer, editor, stranger, base, input, client, cwd, pmRoot };
 }
 
 /** Build a JSON mutation crossing the real CSRF middleware. */
@@ -105,4 +107,36 @@ test('HTTP distinguishes malformed stored decisions from invalid caller input', 
   assert.equal(result.status, 503);
   const body = await result.json() as { code: string; remedy: string };
   assert.equal(body.code, 'invalid_record'); assert.match(body.remedy, /repair/); assert.ok(body.remedy.includes(f.input.planId));
+});
+
+/** The browser's offline seed must preserve the same inventory guarantee a managed install provides. */
+test('decision inbox admits the graph seed only with a proven item-folder inventory', async t => {
+  const f = await setup(t);
+  const created = await authedFetch(f.server, f.owner, `${f.base}/requests`, post(f.input));
+  assert.equal(created.status, 201);
+  const directory = await installFixtureGraph(f.cwd);
+  await f.client.packageActivate('pm-graph', { project: true });
+  const ready = await authedFetch(f.server, f.owner, f.base);
+  assert.equal(ready.status, 200, await ready.clone().text());
+  const page = await ready.json() as { requests: DecisionRequest[]; total: number };
+  assert.equal(page.total, 1);
+  assert.equal(page.requests[0].planId, f.input.planId);
+
+  // Restore the original copy-and-activate shape without disabling the extension.
+  await copyFile(path.join('node_modules', 'pm-graph', 'manifest.json'), path.join(directory, 'manifest.json'));
+  setLogLevel(t, 'error');
+  const logs = captureLogs(t);
+  const refused = await authedFetch(f.server, f.owner, f.base);
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), {
+    code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.',
+  });
+  const records = logs.map(line => {
+    const { timestamp: _timestamp, ...fields } = JSON.parse(line) as Record<string, unknown>;
+    return fields;
+  });
+  assert.deepEqual(records, [{
+    level: 'error', event: 'decision_inbox_failed', request_id: refused.headers.get('x-request-id'),
+    reason: 'inventory_extension_types_unavailable',
+  }]);
 });

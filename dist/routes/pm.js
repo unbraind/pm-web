@@ -1930,7 +1930,15 @@ async function decisionRoute(req, res, input) {
             res.status(error.status).json({ error: error.message, code: error.code, remedy: error.remedy });
             return;
         }
-        logError('decision_inbox_failed', error);
+        if (error instanceof ProjectReadUnavailableError) {
+            const requestId = res.getHeader('X-Request-Id');
+            logEvent('decision_inbox_failed', {
+                request_id: typeof requestId === 'string' ? requestId : null,
+                reason: error.reason,
+            }, 'error');
+        }
+        else
+            logError('decision_inbox_failed', error);
         res.status(503).json({ code: 'unavailable', error: 'Decision inbox unavailable', remedy: 'Retry after checking tracker availability and writer locks.' });
     }
 }

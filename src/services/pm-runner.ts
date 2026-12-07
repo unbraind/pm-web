@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pool } from "../db.ts";
 import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
+import { ProjectInventoryPreflightError } from './project-read-error.ts';
 import {
   agentSessionEnvironment,
   getSettingsPath,
@@ -1126,7 +1127,7 @@ export function certifyPmWebCompleteList(candidate: unknown): PmCompleteListResu
 export function assertObservationalInventoryWarnings(warnings: readonly string[]): void {
   const nonFatalWarnings = new Set(['settings_item_format_legacy_json_markdown_coerced_to_toon']);
   if (warnings.some(warning => !nonFatalWarnings.has(warning))) {
-    throw new Error('Cannot establish the complete item-folder inventory.');
+    throw new ProjectInventoryPreflightError('inventory_settings_warning');
   }
 }
 
@@ -1143,7 +1144,7 @@ export async function observationalItemFolders(storage: PinnedProjectStorage): P
   if (discovered.effective.some(extension =>
     (extension.contributions?.item_types?.length ?? 0) > 0
     || (extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined))) {
-    throw new Error('Cannot establish all item folders without activating extensions.');
+    throw new ProjectInventoryPreflightError('inventory_extension_types_unavailable');
   }
   // Use the exact registry constructor used by the SDK item-store scanner, including file-backed schema.
   return resolveItemTypeRegistry(settings, null).folders;

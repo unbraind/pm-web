@@ -19,4 +19,16 @@ export function projectAccessFailure(error) {
         return undefined;
     return { status: error.status, body: { error: error.message }, reason: error.reason };
 }
+/** Safe reasons when an observational read cannot establish all configured item folders. */
+export class ProjectInventoryPreflightError extends Error {
+    /** Machine-readable inventory check, with no warning payloads or extension identities. */
+    code;
+    /** Preserve the private diagnostic meaning while keeping the message free of tracker metadata. */
+    constructor(code) {
+        super(code === 'inventory_settings_warning' ? 'Cannot establish the complete item-folder inventory.'
+            : 'Cannot establish all item folders without activating extensions.');
+        this.name = 'ProjectInventoryPreflightError';
+        this.code = code;
+    }
+}
 //# sourceMappingURL=project-read-error.js.map
