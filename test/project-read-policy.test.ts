@@ -9,6 +9,7 @@ import { renderProjectReadPolicyDoc, updateProjectReadPolicyDoc } from '../scrip
 import { PROJECT_READ_POLICIES } from '../src/services/project-read-policy.ts';
 
 const expected = {
+  'item-identity': ['tracker', 'workspace', undefined, 'SDK-resolved selected item identities without extension activation'],
   'item-history': ['tracker', 'workspace', 16 * 1024 ** 2, 'exact item stream'],
   'workspace-history': ['tracker', 'workspace', 16 * 1024 ** 2, 'exact reserved stream'],
   evidence: ['tracker', 'workspace', 256 * 1024, 'selected item and approved sources'],

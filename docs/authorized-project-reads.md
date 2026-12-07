@@ -22,7 +22,8 @@ or a global snapshot across independently written streams.
 
 Every read requires a live grant. Tracker reads also require a pinned
 initialized provider, with item-folder certification only when the projection
-depends on the item corpus or resolves an item through those folders. Packet
+requires a certified item inventory. Targeted identity resolution uses the
+non-activating SDK resolver and does not certify the item corpus. Packet
 metadata, SSE admission and presence do not read tracker storage. Only the
 projection that enforces a size limit carries it. Regenerate these tables
 with `node scripts/project-read-policy-doc.ts`.
@@ -30,6 +31,7 @@ with `node scripts/project-read-policy-doc.ts`.
 <!-- project-read-policy:begin -->
 | Read kind | Preflight | Exactness | Size limit | Gate |
 | --- | --- | --- | --- | --- |
+| `item-identity` | Initialized tracker | SDK-resolved selected item identities without extension activation | up to 20 selected IDs per publication | Per-workspace |
 | `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
 | `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
 | `evidence` | Initialized tracker | selected item and approved sources | 256 KiB per approved source plus evidence page budget | Per-workspace |
@@ -102,6 +104,12 @@ with `node scripts/project-read-policy-doc.ts`.
 | GET, HEAD | `/upgrade` | `tracker-artifacts` | Initialized tracker |
 | GET, HEAD | `/validate` | `item-folders` | Initialized tracker + item-folder inventory |
 <!-- project-read-policy:end -->
+
+Agent Context publication (`POST /agent-context`) declares `item-identity` for
+SDK resolution of the publisher's selections. It checks the initialized tracker
+without activating extensions or requiring a complete item inventory. Packets
+without selected items do not read the tracker. Resume still reads only the stored
+canonical history streams.
 
 ## Query and graph contracts
 

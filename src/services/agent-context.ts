@@ -1,6 +1,7 @@
 import { broadcastProjectEvent } from './sse.ts';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.ts';
+import { readAuthorizedProject, ProjectReadError } from './authorized-project-reads.ts';
 import { AgentContextError, type AgentContextInput, type AgentContextPacket } from '../agent-context.ts';
 
 /** Require bounded text and reject blank values before they enter the packet store. */
@@ -46,9 +47,27 @@ export async function getAgentContext(project: string, principal: string, id: st
   return packet;
 }
 
+/** Resolve only the requested item IDs in the publishing editor's pinned project. */
+async function resolveSelectedItems(project: string, principal: string, requested: string[]): Promise<string[]> {
+  return readAuthorizedProject(principal, project, 'item-identity', async (reader, access) => {
+    if (access.permission !== 'edit') throw new ProjectReadError(403);
+    const items: string[] = [];
+    for (const id of requested) {
+      const canonical = await reader.resolveItemId(id);
+      if (!canonical) throw new AgentContextError('invalid_input', 'Select only existing items from this project that can be resolved without activating extensions, then publish again.', 400);
+      items.push(canonical);
+    }
+    return items;
+  });
+}
+
 /** Publish or replace an owned snapshot using one atomic compare-and-swap; revisions bind audience and evidence. */
 export async function publishAgentContext(project: string, principal: string, input: unknown, binding?: { id: string; revision: string }): Promise<AgentContextPacket> {
-  const data = validateAgentContext(input);
+  const submitted = validateAgentContext(input);
+  // Check the canonical envelope too, including duplicate aliases and the byte limit.
+  const data = submitted.items
+    ? validateAgentContext({ ...submitted, items: await resolveSelectedItems(project, principal, submitted.items) })
+    : submitted;
   const packet: AgentContextPacket = { ...data, id: binding?.id ?? randomUUID(), revision: randomUUID(), publisher: principal, updatedAt: new Date().toISOString() };
   if (binding) {
     const result = await pool.query('UPDATE pm_agent_context SET viewers=$1,packet=$2,updated_at=NOW() WHERE project_id=$3 AND id=$4 AND publisher=$5 AND revision=$6 RETURNING id', [data.viewers, packet, project, binding.id, principal, binding.revision]);

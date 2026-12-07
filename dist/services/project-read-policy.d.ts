@@ -1,5 +1,11 @@
 /** All reads need a live grant. Tracker reads require initialization, with folder certification only for folder-dependent reads. */
 export declare const PROJECT_READ_POLICIES: {
+    readonly 'item-identity': {
+        readonly preflight: 'tracker';
+        readonly exactness: 'SDK-resolved selected item identities without extension activation';
+        readonly limit: 'up to 20 selected IDs per publication';
+        readonly gate: 'workspace';
+    };
     readonly 'item-history': {
         readonly maxRows: 100;
         readonly maxBytes: number;
