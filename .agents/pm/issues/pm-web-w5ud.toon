@@ -2,12 +2,20 @@ id: pm-web-w5ud
 title: Remediate development-only cross-spawn and minimatch advisories
 description: "A full npm audit reports critical cross-spawn 7.0.6 (GHSA-ghv9-86vm-4v8m) and high minimatch 11.0.4 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75). Both affected nodes in package-lock.json are dev-only. Evaluate compatible fixed versions and rerun development and production audits. The remaining moderate glob finding belongs to pm-web-c8-glob-advisory."
 type: Issue
-status: open
+status: in_progress
 priority: 2
 tags[3]: dev-dependencies,follow-up,security
 created_at: "2026-12-02T22:42:38.994Z"
-updated_at: "2026-12-02T22:42:38.994Z"
+updated_at: "2026-12-07T00:03:52.964Z"
+assignee: codex-sol
+claim_principal: codex-sol
 author: codex-agent
-files[1]{path,scope}:
+comments[2]{created_at,author,text}:
+  "2026-12-06T23:59:44.999Z",codex-sol,Tracing the cross-spawn and minimatch development paths in package-lock.json and checking the Node 22 workspace-alias failure reported on Dependabot PR #389 against current main.
+  "2026-12-07T00:03:52.963Z",codex-sol,"Node 22.23.4 on main c557de1 reproduced the reported unhandled StorageDiscoveryTimeoutError 5/20 times (attempts 4, 9, 15, 16, 18). The test shared one MockTimers deadline across stalled and healthy discovery and observed the healthy rejection too late. Gate healthy discovery across the stalled deadline, offset its timer, and attach handlers immediately. The patched test passed 20/20. Reverting just the clock offset with the controlled healthy stall restored a StorageDiscoveryTimeoutError assertion failure. Production code is unchanged."
+files[2]{path,scope}:
   package-lock.json,project
+  test/workspace-alias.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "failed=0; for attempt in $(seq 1 20); do printf \"Attempt %s\\n\" \"$attempt\"; node --test --test-name-pattern=\"^stalled discovery refuses with a typed reason and releases unrelated admissions at the deadline$\" test/workspace-alias.test.ts || failed=$((failed+1)); done; printf \"Failed attempts: %s/20\\n\" \"$failed\"; test \"$failed\" -eq 0",project,300,codex-sol,"2026-12-07T00:00:35.294Z",local_mutation,chore/devdeps-1206
 body: ""
