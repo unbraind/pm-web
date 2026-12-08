@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,6 +25,40 @@ async function eventually(predicate: () => boolean | Promise<boolean>, detail: (
     await delay(50);
   }
   assert.fail(detail());
+}
+
+/** Stop the extension's child and join its exit before inspecting the listener. */
+async function stopExtension(host: Awaited<ReturnType<typeof createExtensionTestHarness>>, port: number, pid: number): Promise<void> {
+  const stopped = await host.runCommand({ command: "web stop", options: { port }, global: { json: true } });
+  assert.ok(isHostOutputSuppressed(stopped.result));
+  assert.equal((stopped.result.result as { status: string }).status, "stopped");
+  await eventually(() => {
+    try { process.kill(pid, 0); return false; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; return true; }
+  }, () => "stopped detached server must exit");
+}
+
+/** Bind a test listener to loopback and propagate allocation failures. */
+async function listenLoopback(server: Server, port: number): Promise<void> {
+  const listening = once(server, "listening");
+  server.listen(port, "127.0.0.1");
+  await listening;
+}
+
+/** Reserve an ephemeral port that the test can free or keep occupied. */
+async function reserveLoopbackPort() {
+  const server = createServer();
+  await listenLoopback(server, 0);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  return { server, port: address.port };
+}
+
+/** Release a test listener, surfacing unexpected shutdown errors. */
+async function closeListener(server: Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+  });
 }
 
 /** Keep bootstrap tests independent of ambient optional services and configuration. */
@@ -103,24 +138,18 @@ test("production startup refuses absent JWT secrets and incomplete OIDC before l
 });
 
 test("a real database connection failure refuses startup instead of reporting a listener", { timeout: 45_000 }, async (t) => {
-  const reserver = createServer();
-  await new Promise<void>((resolve) => { reserver.listen(0, "127.0.0.1", resolve); });
-  const address = reserver.address();
-  assert.ok(address && typeof address !== "string");
-  await new Promise<void>((resolve) => { reserver.close(() => resolve()); });
-  const f = await bootstrap(t, { DATABASE_URL: `postgres://synthetic:synthetic@127.0.0.1:${address.port}/absent?connect_timeout=2` });
+  const { server: reserver, port } = await reserveLoopbackPort();
+  await closeListener(reserver);
+  const f = await bootstrap(t, { DATABASE_URL: `postgres://synthetic:synthetic@127.0.0.1:${port}/absent?connect_timeout=2` });
   assert.deepEqual(await f.exited(), { code: 1, signal: null });
   assert.ok(f.logs().some((log) => log.event === "initialization_error"));
   assert.ok(!f.logs().some((log) => log.event === "server_started"));
 });
 
 test("an occupied HTTP port fails startup without a false running event", { timeout: 45_000 }, async (t) => {
-  const occupied = createServer();
-  await new Promise<void>((resolve) => { occupied.listen(0, "127.0.0.1", resolve); });
-  t.after(() => new Promise<void>((resolve) => { occupied.close(() => resolve()); }));
-  const address = occupied.address();
-  assert.ok(address && typeof address !== "string");
-  const f = await bootstrap(t, { PORT: String(address.port) });
+  const { server: occupied, port } = await reserveLoopbackPort();
+  t.after(() => closeListener(occupied));
+  const f = await bootstrap(t, { PORT: String(port) });
   assert.deepEqual(await f.exited(), { code: 1, signal: null });
   assert.ok(f.logs().some((log) => log.event === "bind_error"));
   assert.ok(!f.logs().some((log) => log.event === "server_started"));
@@ -176,12 +205,8 @@ test("the production health endpoint reports a failed projects volume alongside 
 test("the extension starts, probes and stops PostgreSQL servers and propagates child startup failures", { timeout: 60_000 }, async (t) => {
   const { owner, project } = await bootstrapProject(t);
   await withExtensionBootstrap(t, bootstrapEnv, async ({ host, root, detached }) => {
-    const portHolder = createServer();
-    await new Promise<void>((resolve) => { portHolder.listen(0, "127.0.0.1", resolve); });
-    const address = portHolder.address();
-    assert.ok(address && typeof address !== "string");
-    await new Promise<void>((resolve) => { portHolder.close(() => resolve()); });
-    const port = address.port;
+    const { server: portHolder, port } = await reserveLoopbackPort();
+    await closeListener(portHolder);
     const started = await host.runCommand({ command: "web", options: { port, detach: true } });
     assert.equal(started.handled, true);
     const result = started.result as { pid: number; status: string };
@@ -199,13 +224,7 @@ test("the extension starts, probes and stops PostgreSQL servers and propagates c
     const status = await host.runCommand({ command: "web status", options: { port }, global: { json: true } });
     assert.ok(isHostOutputSuppressed(status.result));
     assert.equal((status.result.result as { status: string }).status, "up");
-    const stopped = await host.runCommand({ command: "web stop", options: { port }, global: { json: true } });
-    assert.ok(isHostOutputSuppressed(stopped.result));
-    assert.equal((stopped.result.result as { status: string }).status, "stopped");
-    await eventually(() => {
-      try { process.kill(pid, 0); return false; }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; return true; }
-    }, () => "stopped detached server must exit");
+    await stopExtension(host, port, pid);
     delete detached.pid;
     await assert.rejects(readFile(path.join(root, `pm-web-${port}.pid`)), { code: "ENOENT" });
     await withEmptySigningSecret(async () => {
@@ -214,13 +233,13 @@ test("the extension starts, probes and stops PostgreSQL servers and propagates c
       });
     });
     // A real bind failure still propagates the foreground child's numeric exit.
-    await new Promise<void>((resolve) => { portHolder.listen(port, "127.0.0.1", resolve); });
+    await listenLoopback(portHolder, port);
     try {
       await assert.rejects(host.runCommand({ command: "web", options: { port } }), {
         name: "CommandError", message: "pm-web exited with code 1", exitCode: 1,
       });
     } finally {
-      await new Promise<void>((resolve, reject) => { portHolder.close(error => error ? reject(error) : resolve()); });
+      await closeListener(portHolder);
     }
     const unchanged = await pool.query<{ user_id: string }>("SELECT user_id FROM pm_projects WHERE id = $1", [project.id]);
     assert.equal(unchanged.rows[0].user_id, owner.id, "failed launch must not alter existing project ownership");
@@ -230,21 +249,17 @@ test("the extension starts, probes and stops PostgreSQL servers and propagates c
 test("the source extension starts the emitted server, serves health and stops", { timeout: 60_000 }, async (t) => {
   await assert.rejects(readFile(new URL("../src/server.js", import.meta.url)), { code: "ENOENT" });
   await withExtensionBootstrap(t, bootstrapEnv, async ({ host, root, detached }) => {
-    const reserver = createServer();
-    await new Promise<void>((resolve) => { reserver.listen(0, "127.0.0.1", resolve); });
-    const address = reserver.address();
-    assert.ok(address && typeof address !== "string");
-    await new Promise<void>((resolve) => { reserver.close(() => resolve()); });
-    const { port } = address;
+    const { server: reserver, port } = await reserveLoopbackPort();
+    await closeListener(reserver);
     const started = await host.runCommand({ command: "web", options: { port, detach: true } });
     const result = started.result as { pid: number; status: string };
     detached.pid = result.pid;
     assert.equal(result.status, "started");
+    assert.ok(result.pid > 0);
     const health = `http://127.0.0.1:${port}/healthz`;
     assert.equal((await fetch(health, { signal: AbortSignal.timeout(1_000) })).status, 200);
-    const stopped = await host.runCommand({ command: "web stop", options: { port }, global: { json: true } });
-    assert.ok(isHostOutputSuppressed(stopped.result));
-    assert.equal((stopped.result.result as { status: string }).status, "stopped");
+    await stopExtension(host, port, result.pid);
+    delete detached.pid;
     await assert.rejects(fetch(health, { signal: AbortSignal.timeout(1_000) }));
     await assert.rejects(readFile(path.join(root, `pm-web-${port}.pid`)), { code: "ENOENT" });
   }, () => createExtensionTestHarness(sourceExtension, { name: "pm-web", capabilities: ["commands", "schema"] }));

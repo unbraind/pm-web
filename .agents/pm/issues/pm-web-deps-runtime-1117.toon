@@ -6,12 +6,12 @@ status: open
 priority: 1
 tags: []
 created_at: "2026-11-17T18:26:53.825Z"
-updated_at: "2026-12-08T13:42:46.081Z"
+updated_at: "2026-12-08T13:51:05.200Z"
 author: codex-sol
 repro_steps: Build the package and launch pm web through the source extension.
 expected_result: "The source extension starts the emitted server and can probe and stop it, like the built extension."
 actual_result: The source extension attempts to start a nonexistent server.js next to src/index.ts.
-comments[10]{created_at,author,text}:
+comments[12]{created_at,author,text}:
   "2026-11-17T18:31:44.721Z",codex-sol,"Job 134073515707 ran 1013 tests with no failures; the fatal step is changelog:check tracker_changed drift. The source-server.js error is an expected failure-path test and proxy ValidationErrors are nonfatal direct-mode diagnostics. Preserve default no proxy trust, prove explicit loopback trust resists earlier forged hops, fix the stale default comment, and launch the emitted server when the extension runs from source."
   "2026-11-17T18:55:48.753Z",codex-sol,"Typecheck, lint, build and build:test pass; the focused proxy/bootstrap selection passes 29/29 through pm. The broader direct-reference selection exposed a 300-second catalog-install acceptance timeout on the degraded connection, followed by a source-mode cascade. Repeating that file with the existing PM_TEST_TIME_SCALE=4 harness setting; product timeouts and assertions are unchanged."
   "2026-11-17T19:01:56.485Z",codex-sol,"Implementation/dependency commit: 2a5a6b2. Typecheck, lint, build, build:test, the 29-test pm-linked proxy/bootstrap selection and regenerated changelog:check pass. The initial full-depth exploration was stopped after the catalog timeout; final direct-reference files use the same quick deterministic seed prefix as CI with existing timeout scaling. The isolated catalog repeat and complete reference results remain pending, so the PR stays draft."
@@ -22,6 +22,8 @@ comments[10]{created_at,author,text}:
   "2026-12-08T13:33:38.646Z",codex-sol,"Refreshed against main. The old GitHub link is to an already merged dependency PR, not a bug issue. Keep only the source entrypoint repair, the related bootstrap and loopback HTTP evidence, and the proxy default comment. Leave runtime trust, inbox watchdogs and the dependency graph unchanged."
   "2026-12-08T13:35:50.406Z",codex-sol,"The linked bootstrap, rate-limit and decision inbox selection passed 43/43 against disposable PostgreSQL (zero failures, skips or cancellations). Isolated behavior checks each failed once and passed when restored: source sibling resolution and a wrong built sibling both failed detached health with MODULE_NOT_FOUND; changing the foreground CommandError exit code to 2 failed the occupied-port numeric assertion; disabling only explicit loopback trust made a different forwarded client hit the exhausted bucket (429 instead of 200). The production trust implementation is unchanged."
   "2026-12-08T13:42:44.004Z",codex-sol,"Build, test compilation, lint and typecheck passed. Packed acceptance passed all four minimum/current npm and native Bun scenarios using Bun 1.4.5. Local Bun 1.3.5 failed inside the pinned host package install before testing the launcher; the supported acceptance rerun passed without code or dependency changes. Strict tracker health passed after installing the same pinned managed extension as CI. Exact-head checks will be tracked at https://github.com/unbraind/pm-web/pull/345/checks."
+  "2026-12-08T13:49:40.740Z",codex-sol,Exact head 538bcb7 received Greptile finding 4841704016 about the source shutdown assertion racing SIGTERM. Node 26 CI also found two repeated fixture blocks in the same file. Share loopback reservation and stop helpers and wait for actual process exit before asserting the source listener is unreachable. The production server and exit behavior remain unchanged.
+  "2026-12-08T13:51:01.844Z",codex-sol,"The shutdown proof now waits for child exit. With an isolated one-second server shutdown delay, removing only the process-exit wait failed with Missing expected rejection; restoring the wait and removing the injected delay passed. The linked affected tests passed 43/43 again with no skips, lint and typecheck passed, and the duplication gate reported zero clone pairs at the existing zero-percent threshold. Packed runtime output is unchanged by the test-only follow-up."
 files[9]{path,scope}:
   CHANGELOG.md,project
   dist/app.js,project
@@ -32,7 +34,7 @@ files[9]{path,scope}:
   src/index.ts,project
   test/rate-limit.test.ts,project
   test/server-bootstrap.test.ts,project
-tests[5]:
+tests[6]:
   - command: node scripts/with-test-db.ts node --test --test-concurrency=2 test/server-bootstrap.test.ts test/rate-limit.test.ts test/decision-inbox.test.ts
     scope: project
     timeout_seconds: 600
@@ -68,6 +70,13 @@ tests[5]:
     provenance:
       author: codex-sol
       created_at: "2026-12-08T13:33:44.417Z"
+      source_kind: local_mutation
+      source_ref: revive/pm-web-345-1208
+  - command: npm run duplication
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-08T13:49:41.838Z"
       source_kind: local_mutation
       source_ref: revive/pm-web-345-1208
 docs[1]{path,scope,note}:
