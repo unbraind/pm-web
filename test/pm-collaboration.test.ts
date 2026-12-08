@@ -22,7 +22,6 @@ import { capacityPm } from "../scripts/capacity-fixture.ts";
 import { mutationSSEEvent } from "../src/services/mutation-event-watcher.ts";
 import { configureProjectEventPublisher, mutationEventIdentity, type SSEEvent, deliverProjectEvent } from "../src/services/sse.ts";
 import { deferred } from "./helpers/deferred.ts";
-import { waitForProbe } from "./helpers/probe.ts";
 import { connectLiveSSE } from "./helpers/live-sse.ts";
 import { pool } from "../src/db.ts";
 
@@ -667,31 +666,35 @@ test("a close announcement cannot relabel or receipt another writer's committed 
   const itemId = await createItem(server, harness.owner, harness.projectId, "Correlated close");
   const dir = path.dirname(path.dirname(harness.pmRoot));
   const announced: SSEEvent[] = [];
-  const closeReceipt = deferred<void>();
-  configureProjectEventPublisher(async (projectId, event) => { if (projectId === harness.projectId && event.data !== null && typeof event.data === "object" && "itemId" in event.data && event.data.itemId === itemId) { announced.push(event); if (event.type === "item-closed") closeReceipt.resolve(); } });
+  const announcementCaptured = deferred<void>();
+  configureProjectEventPublisher(async (projectId, event) => {
+    if (projectId === harness.projectId && event.data !== null && typeof event.data === "object" && "itemId" in event.data && event.data.itemId === itemId) {
+      announced.push(event);
+      announcementCaptured.resolve();
+    }
+  });
   t.after(() => configureProjectEventPublisher(null));
   const query = pool.query.bind(pool);
-  let raced = false;
-  let racing: Promise<unknown> | undefined;
+  const writerFinished = deferred<void>();
+  let writerStarted = false;
   // Scheduling seam only: every SQL statement still executes on real PostgreSQL,
   // and the competing writer is a separate pinned CLI process, never an SDK mock.
   t.mock.method(pool, "query", async (sql: string, values: unknown[]) => {
-    if (!raced && sql.startsWith("SELECT display_name FROM pm_users")) {
-      raced = true;
-      racing = capacityPm(dir, ["update", itemId, "--title", "Independent update", "--author", "synthetic-other-writer"]);
-      await racing;
+    if (!writerStarted && sql.startsWith("SELECT display_name FROM pm_users")) {
+      writerStarted = true;
+      const writing = capacityPm(dir, ["update", itemId, "--title", "Independent update", "--author", "synthetic-other-writer"]);
+      writerFinished.resolve(writing);
+      await writing;
     }
     return query(sql, values);
   });
-  const response = await authedFetch(server, harness.editor, `/api/projects/${harness.projectId}/pm/close/${itemId}`, {
+  const committed = authedFetch(server, harness.editor, `/api/projects/${harness.projectId}/pm/close/${itemId}`, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "Synthetic completion" }),
+  }).then(async (response) => {
+    assert.equal(response.status, 200, await response.text());
   });
-  assert.equal(response.status, 200, await response.text());
-  assert.equal(raced, true);
-  // The close acknowledgement is detached after the commit, so the competing writer
-  // and the receipt scan both settle after the response; await each before reading history.
-  await waitForProbe("competing writer commit", racing!);
-  await waitForProbe("detached close receipt", closeReceipt.promise);
+  // HTTP acknowledges the close, not the independent write or publication.
+  await Promise.all([committed, writerFinished.promise, announcementCaptured.promise]);
   const page = await listMutationEvents({ pmRoot: harness.pmRoot, item: itemId, full: true });
   const close = page.events.find((event) => event.type === "close")!;
   const other = page.events.find((event) => event.author === "synthetic-other-writer")!;

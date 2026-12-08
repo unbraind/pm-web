@@ -6,8 +6,19 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#384","github_author:unbraind"
 created_at: "2026-12-01T12:38:09Z"
-updated_at: "2026-12-01T17:22:49.063Z"
+updated_at: "2026-12-05T09:34:02.289Z"
 author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-05T09:28:35.340Z",codex-sol,"Reproducing the non-awaited close announcement on disposable PostgreSQL and pm fixtures. Audit sibling realtime assertions, synchronize on writer and publication completion, and verify old versus fixed behavior with the same locally delayed emit."
+  "2026-12-05T09:30:49.596Z",codex-sol,"The imported item already has the GitHub provenance tag. Current main awaits the close emit, whereas issue #384 cites PR #383 with a scheduled emit. Keep this diff test-only and recreate the non-blocking close locally for the comparison. The other collaboration and realtime tests either await a committed request effect or already synchronize on delivery, reconciliation, or logging before inspecting deferred effects."
+  "2026-12-05T09:32:10.976Z",codex-sol,"Local revert check on disposable PostgreSQL 17.12 with pinned pm 2026.12.2: temporarily launched the close emit without awaiting it and held its display-name step for two seconds before spawning the independent CLI. The original fixture received HTTP 200 and failed at assert.ok(other) on Node 22.23.4 and 26.13.0. Under the identical slowdown, the fixed fixture passed on both versions, with the expected close identity and one SSE close frame. Both local proof edits were reverted."
+  "2026-12-05T09:34:00.167Z",codex-sol,"PM-linked node scripts/with-test-db.ts node --test test/pm-collaboration.test.ts passed 10/10 on Node 22.23.4 and 26.13.0 with no skips, cancellations or failures. The focused run used --test-name-pattern for the close announcement. Local-only Node 26 negative controls that mislabeled the close event or broadcast the same receipt twice both failed the captured-announcement equality assertion. Lint, server and frontend typecheck, test typecheck, release date and publish attestation verifiers, and strict PM health (advisory lifecycle warnings only) passed."
+files[1]{path,scope}:
+  test/pm-collaboration.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node scripts/with-test-db.ts node --test test/pm-collaboration.test.ts,project,codex-sol,"2026-12-05T09:30:47.828Z",local_mutation,fix/wait-for-close-announcement-384
+docs[1]{path,scope}:
+  docs/realtime-fanout.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T12:38:09Z"

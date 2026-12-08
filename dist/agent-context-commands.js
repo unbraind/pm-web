@@ -31,8 +31,10 @@ export async function runAgentContextCommand(ctx, action) {
 }
 /** Register bounded native TOON/JSON operations through the core extension output renderer. */
 export function registerAgentContextCommands(api) {
+    const readRows = { list: ['packets'], get: [], publish: undefined, revoke: undefined, resume: ['changes'] };
     for (const action of ['list', 'get', 'publish', 'revoke', 'resume']) {
-        api.registerCommand({ ...(action === 'resume' ? { read_output: { row_keys: ['changes'] } } : {}), name: action === 'list' ? 'web agent-context' : `web agent-context ${action}`, description: `${action} explicitly consented agent context snapshots.`, intent: 'Inspect current questions, served receipts and unresolved gaps in an authorized scope.', examples: [`pm web agent-context${action === 'list' ? '' : ` ${action}`} --url https://pm.example.test --project <uuid> --json`],
+        const rowKeys = readRows[action];
+        api.registerCommand({ ...(rowKeys ? { read_output: { row_keys: rowKeys } } : {}), name: action === 'list' ? 'web agent-context' : `web agent-context ${action}`, description: `${action} explicitly consented agent context snapshots.`, intent: 'Inspect current questions, served receipts and unresolved gaps in an authorized scope.', examples: [`pm web agent-context${action === 'list' ? '' : ` ${action}`} --url https://pm.example.test --project <uuid> --json`],
             flags: ['url', 'project', 'id', 'revision', 'input', 'offset', 'cursor', 'budget'].map(name => ({ long: `--${name}`, value_name: name, description: name === 'input' ? 'Explicitly consented packet JSON (publish)' : `${name} binding; use the authorized list for packet id and revision` })), run: ctx => runAgentContextCommand(ctx, action) });
     }
 }

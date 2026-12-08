@@ -247,14 +247,18 @@ test('stalled discovery refuses with a typed reason and releases unrelated admis
   const { item } = await clients[0]!.create({ type: 'Task', title: 'Retained original' });
   const healthyPin = await pinProjectStorage(healthy);
   const original = fs.promises.realpath;
-  const held = deferred<void>(), started = deferred<void>(), healthyResolved = deferred<void>();
+  const held = deferred<void>(), started = deferred<void>();
+  const healthyStarted = deferred<void>(), releaseHealthy = deferred<void>();
   const refusals: unknown[] = [];
   let lateWork = false, healthyWork = false, pinnedWork = false;
   Reflect.set(fs.promises, 'realpath', new Proxy(original, { async apply(target, receiver, args) {
     const requested = String(args[0]);
     const physical = await Reflect.apply(target, receiver, args);
     if (requested === stalled) { started.resolve(); await held.promise; }
-    if (requested === path.join(healthy, '.agents', 'pm')) healthyResolved.resolve();
+    if (requested === path.join(healthy, '.agents', 'pm')) {
+      healthyStarted.resolve();
+      await releaseHealthy.promise;
+    }
     return physical;
   } }));
   const pending: Promise<unknown>[] = [];
@@ -267,13 +271,17 @@ test('stalled discovery refuses with a typed reason and releases unrelated admis
     await started.promise;
     pending.push(pinProjectStorage(stalled).catch(error => { refusals.push(error); }));
     pending.push(getPmClient(path.join(stalled, '.agents', 'pm')).catch(error => { refusals.push(error); }));
-    pending.push(runSerialized(healthy, async () => { healthyWork = true; await clients[1]!.listAllComplete(); }));
-    pending.push(runOnPinnedStorage(healthyPin, async () => { pinnedWork = true; }));
-    await healthyResolved.promise;
+    // Let healthy discovery span the stalled deadline without sharing it.
+    t.mock.timers.tick(1);
+    const healthyResults = Promise.allSettled([
+      runSerialized(healthy, async () => { healthyWork = true; await clients[1]!.listAllComplete(); }),
+      runOnPinnedStorage(healthyPin, async () => { pinnedWork = true; }),
+    ]);
+    pending.push(healthyResults);
+    await healthyStarted.promise;
+    t.mock.timers.tick(STORAGE_DISCOVERY_TIMEOUT_MS - 2);
     await new Promise<void>(resolve => { setImmediate(resolve); });
-    t.mock.timers.tick(STORAGE_DISCOVERY_TIMEOUT_MS - 1);
-    await new Promise<void>(resolve => { setImmediate(resolve); });
-    assert.equal(refusals.length, 0, 'healthy discovery retains its full configured window');
+    assert.equal(refusals.length, 0, 'stalled discovery retains its full configured window');
     t.mock.timers.tick(1);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(refusals.length, 3, 'queued, direct and cached-client discovery must all refuse at the bound');
@@ -282,7 +290,11 @@ test('stalled discovery refuses with a typed reason and releases unrelated admis
       assert.equal(refusal.reason, 'storage_discovery_timeout');
     }
     t.mock.timers.reset();
+    releaseHealthy.resolve();
     await Promise.all(pending);
+    for (const result of await healthyResults) {
+      if (result.status === 'rejected') throw result.reason;
+    }
     assert.equal(healthyWork, true, 'unrelated discovery joins promptly after the expired ticket');
     assert.equal(pinnedWork, true, 'pre-pinned work is not held by an expired lookup');
     assert.equal(lateWork, false);
@@ -293,7 +305,7 @@ test('stalled discovery refuses with a typed reason and releases unrelated admis
       assert.equal((await clients[0]!.get(item.id)).item.title, 'Retained original');
     });
   } finally {
-    held.resolve(); t.mock.timers.reset();
+    held.resolve(); releaseHealthy.resolve(); t.mock.timers.reset();
     try { await Promise.allSettled(pending); } finally { Reflect.set(fs.promises, 'realpath', original); }
   }
 });

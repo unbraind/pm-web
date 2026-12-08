@@ -285,7 +285,7 @@ disclosure itself, so pm-web keeps just one supplemental check: it refuses an
 `output_budget_exceeded` disclosure, which the SDK still accepts even though it
 means the rows may be short of the whole corpus. The public `/pm/list-all`
 HTTP compatibility route remains deliberately paginated for interactive clients,
-but invokes canonical `list --all` internally; consumers that need the whole
+but uses the canonical SDK list action with all statuses and a scoped cursor; consumers that need the whole
 workspace must use a complete-read endpoint rather than assembling a page as if
 it were the corpus. The standalone server exact-pins its pm CLI/SDK in
 `package.json`. The extension manifest declares a separate supported-host minimum;
@@ -338,23 +338,17 @@ and its cursor to the latest page.
 `next_cursor` back as `cursor` to read an older page; stop when `has_more` is
 false. Each response has at most `limit` patch-free rows, with timestamp strings
 bounded to 64 characters, operation/author strings to 128 characters each and
-messages to 512 characters. Each HTTP page reads one authoritative SDK history
-stream under the current project grant. The panel assigns physical indices in
-stream order and releases only patch-free summaries. A missing stream for an
-existing item returns 404 under `history.missing_stream: strict_error` and 503
-under `auto_create`. The read leaves the tracker untouched.
+messages to 512 characters. Each page uses one exact SDK stream snapshot and verifies the
+retained history prefix before admitting the requested physical positions.
+Later appends do not change a retained page. A changed or lost prefix returns
+409 and asks the caller to restart. The payload is bounded, but the SDK currently
+materializes the full stream. Every page rechecks live project membership and
+works in a plain tracker without Git. For backend and I/O limits, see
+[authorized project reads](docs/authorized-project-reads.md).
 
-Older pages use the same snapshot for the boundary and the returned interval.
-Appends preserve a valid boundary. A changed or removed boundary returns 409.
-A different principal, effective permission or directory binding requires a
-fresh page. Cursors issued before storage binding was added also require a fresh
-page. The directory reader validates one fixed stream extent up to 16 MiB,
-retaining only the requested rows and cursor anchor. A stream beyond that budget
-returns `history_unavailable`. The reader works in a plain tracker without Git.
-
-History refusals include `error`, `code` and `remedy`: invalid limits/cursors
-return 400, missing history returns 404, a stale cursor returns 409, unsupported
-host output returns 502, and unavailable history returns 503. Existing missing
+History refusals include `error`, `code` and `remedy`: invalid limits and
+cursors return 400, missing history returns 404, stale cursors return 409 and
+unavailable history returns 503. Existing missing
 project/access responses retain their authorization behavior. The panel shows
 read failures with recovery guidance rather than an empty-history success.
 

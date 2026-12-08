@@ -1,6 +1,7 @@
 import { broadcastProjectEvent } from './sse.js';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db.js';
+import { readAuthorizedProject, ProjectReadError } from './authorized-project-reads.js';
 import { AgentContextError } from '../agent-context.js';
 /** Require bounded text and reject blank values before they enter the packet store. */
 function text(value, max = 1000) { return typeof value === 'string' && value.trim().length > 0 && value.length <= max; }
@@ -16,7 +17,11 @@ export function validateAgentContext(input) {
     return { agent: row.agent, ...(row.items === undefined ? {} : { items: [...row.items].sort() }), question: row.question, consent: true, viewers: row.viewers, receipts: row.receipts.map(receipt => ({ source: receipt.source, receiptId: receipt.receiptId, revision: receipt.revision, servedAt: receipt.servedAt, omission: receipt.omission.map(entry => ({ reason: entry.reason, remedy: entry.remedy })) })), gaps: row.gaps.map(entry => ({ reason: entry.reason, remedy: entry.remedy })) };
 }
 /** Refuse hidden and absent scopes identically, including revoked snapshots. */
-export function hiddenContext() { throw new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404); }
+export function hiddenContext() { throw hiddenContextRefusal(); }
+/** Indistinguishable refusal for absent packets and unavailable project or packet access. */
+export function hiddenContextRefusal() {
+    return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404);
+}
 /** Share the authoritative audience predicate across packet retrieval, discovery and impact previews. */
 export function contextAudience(parameter) {
     return `(publisher=ANY(${parameter}::uuid[]) OR viewers && ${parameter}::uuid[])`;
@@ -28,6 +33,10 @@ export async function listAgentContexts(project, principal, offset = 0) {
     const rows = await pool.query(`SELECT packet FROM pm_agent_context WHERE project_id=$1 AND ${contextAudience('$2')} ORDER BY updated_at DESC,id LIMIT 21 OFFSET $3`, [project, [principal], offset]);
     return { returned: Math.min(20, rows.rows.length), nextOffset: rows.rows.length > 20 ? offset + 20 : null, packets: rows.rows.slice(0, 20).map(({ packet }) => ({ id: packet.id, revision: packet.revision, agent: packet.agent, updatedAt: packet.updatedAt })) };
 }
+/** Use the same safe stale-revision remedy for direct reads and scoped provider admission. */
+export function packetRevisionConflict(status = 409) {
+    return new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', status);
+}
 /** Retrieve only a currently consented packet in the authenticated principal's project and audience. */
 export async function getAgentContext(project, principal, id, revision) {
     const rows = await pool.query(`SELECT packet FROM pm_agent_context WHERE project_id=$1 AND id=$2 AND ${contextAudience('$3')}`, [project, id, [principal]]);
@@ -35,12 +44,31 @@ export async function getAgentContext(project, principal, id, revision) {
     if (!packet)
         hiddenContext();
     if (packet.revision !== revision)
-        throw new AgentContextError('revision_conflict', 'Refresh authorized packet metadata and inspect its current revision before retrieval.', 409);
+        throw packetRevisionConflict();
     return packet;
+}
+/** Resolve only the requested item IDs in the publishing editor's pinned project. */
+async function resolveSelectedItems(project, principal, requested) {
+    return readAuthorizedProject(principal, project, 'item-identity', async (reader, access) => {
+        if (access.permission !== 'edit')
+            throw new ProjectReadError(403);
+        const items = [];
+        for (const id of requested) {
+            const canonical = await reader.resolveItemId(id);
+            if (!canonical)
+                throw new AgentContextError('invalid_input', 'Select only existing items from this project that can be resolved without activating extensions, then publish again.', 400);
+            items.push(canonical);
+        }
+        return items;
+    });
 }
 /** Publish or replace an owned snapshot using one atomic compare-and-swap; revisions bind audience and evidence. */
 export async function publishAgentContext(project, principal, input, binding) {
-    const data = validateAgentContext(input);
+    const submitted = validateAgentContext(input);
+    // Check the canonical envelope too, including duplicate aliases and the byte limit.
+    const data = submitted.items
+        ? validateAgentContext({ ...submitted, items: await resolveSelectedItems(project, principal, submitted.items) })
+        : submitted;
     const packet = { ...data, id: binding?.id ?? randomUUID(), revision: randomUUID(), publisher: principal, updatedAt: new Date().toISOString() };
     if (binding) {
         const result = await pool.query('UPDATE pm_agent_context SET viewers=$1,packet=$2,updated_at=NOW() WHERE project_id=$3 AND id=$4 AND publisher=$5 AND revision=$6 RETURNING id', [data.viewers, packet, project, binding.id, principal, binding.revision]);

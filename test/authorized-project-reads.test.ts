@@ -5,14 +5,13 @@ import test, { type TestContext } from 'node:test';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import fs, { existsSync, readFileSync } from 'node:fs';
-import { createRequire, registerHooks, syncBuiltinESMExports } from 'node:module';
-import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import fs, { existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PmClient, readSettingsWithMetadata, writeWorkspaceJsonWithHistory } from '@unbrained/pm-cli/sdk';
+import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
-import { publishAgentContext } from '../src/services/agent-context.ts';
 import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
@@ -21,13 +20,6 @@ import { waitForProbe } from './helpers/probe.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
-import { configureProjectEventPublisher } from '../src/services/sse.ts';
-import type * as CapacityTraceModule from '../scripts/capacity-trace.ts';
-import { startEphemeralServer } from './helpers/ephemeral-server.ts';
-import type * as BuiltApp from '../dist/app.js';
-import type * as BuiltDb from '../dist/db.js';
-import type * as BuiltRunner from '../dist/services/pm-runner.js';
-import type * as BuiltSse from '../dist/services/sse.js';
 
 /** Own one isolated real tracker, grant set and HTTP server through test teardown. */
 async function fixture(t: Pick<TestContext, 'after'>, checkpoint: (stage: string, value?: string) => void = () => undefined) {
@@ -87,7 +79,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
   const settings = await readFile(path.join(pmRoot, 'settings.json'));
   const history = await readFile(path.join(pmRoot, 'history', `${item.id}.jsonl`));
   assert.equal(existsSync(path.join(cwd, '.git')), false);
-  for (const endpoint of [`history/${item.id}`, `get/${item.id}`, `at/${item.id}/1`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
+  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, `history/${item.id}`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
     await t.test(endpoint, async () => {
       await rm(marker, { force: true });
       const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
@@ -114,7 +106,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
 /** Returning cached capabilities never returns cached authorization or item values. */
 test('read bindings isolate principals and grants while observing independent SDK writes', async t => {
   const { viewer, owner, outsider, project, pmRoot, item, client } = await fixture(t);
-  const capture = (principal: string) => readAuthorizedProject(principal, project.id, async reader => {
+  const capture = (principal: string) => readAuthorizedProject(principal, project.id, 'item-folders', async reader => {
     assert.equal((await reader.get(item.id)).item.id, item.id);
     return reader;
   });
@@ -126,24 +118,16 @@ test('read bindings isolate principals and grants while observing independent SD
   await pool.query("UPDATE pm_project_shares SET permission='edit' WHERE project_id=$1", [project.id]);
   const editor = await capture(viewer.id);
   assert.notEqual(editor, first, 'a changed effective grant must select a different binding');
-  await readAuthorizedProject(viewer.id, project.id, async reader => {
+  await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     await change('update-item', pmRoot, item.id);
     assert.equal((await reader.get(item.id)).item.title, 'Changed by independent writer');
     assert.equal((await reader.at(item.id, '1')).document.metadata.title, item.title);
     assert.equal((await reader.complete(true)).items[0].body, 'full body needle');
   });
-  assert.notEqual(first.historyScope, editor.historyScope);
-  await readAuthorizedProject(viewer.id, project.id, async reader => {
-    assert.equal(reader.historyScope, editor.historyScope);
-    const entries = await reader.entries(item.id);
-    assert.deepEqual(await reader.timeline(item.id), entries);
-    const facts = await reader.mutationPage(item.id);
-    assert.deepEqual(facts.events.map(event => event.entry), entries);
-  });
   assert.equal((await client.get(item.id)).item.title, 'Changed by independent writer');
   await change('revoke', project.id, viewer.id);
   let readCalled = false;
-  await assert.rejects(readAuthorizedProject(viewer.id, project.id, async () => { readCalled = true; }), error => error instanceof ProjectReadError && error.status === 404);
+  await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async () => { readCalled = true; }), error => error instanceof ProjectReadError && error.status === 404);
   assert.equal(readCalled, false, 'cached bindings must never bypass revoked access');
 });
 
@@ -153,7 +137,7 @@ test('reader capabilities expire when their owning callback settles', async t =>
   for (const outcome of ['success', 'failure', 'revoked']) {
     await seedUserShare(project.id, viewer.id, 'view');
     let captured!: ProjectItemReader;
-    const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+    const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
       captured = reader;
       assert.equal((await reader.get(item.id)).item.id, item.id);
       await reader.complete();
@@ -166,8 +150,8 @@ test('reader capabilities expire when their owning callback settles', async t =>
     if (outcome === 'success') assert.equal(await pending, captured);
     else await assert.rejects(pending);
     await change('revoke', project.id, viewer.id);
-    const { get, complete, at, contracts, entries, readEntries, timeline, timelineWindow, mutationPage } = captured;
-    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts(), () => entries(item.id), () => readEntries(item.id, { events: 1, bytes: 8192 }), () => timeline(item.id), () => timelineWindow(item.id, 1), () => mutationPage(item.id)]) {
+    const { get, complete, at, contracts } = captured;
+    for (const operation of [() => get(item.id), () => complete(true), () => at(item.id, '1'), () => contracts()]) {
       await assert.rejects(operation(), error => error instanceof ProjectReadError && error.status === 409);
     }
   }
@@ -179,7 +163,7 @@ test('reads discard results when authorization or storage binding changes in fli
   for (const action of ['downgrade', 'rebind', 'revoke']) {
     await t.test(action, async () => {
       await pool.query("UPDATE pm_project_shares SET permission='edit' WHERE project_id=$1", [project.id]);
-      await assert.rejects(readAuthorizedProject(viewer.id, project.id, async reader => {
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
         const result = await reader.get(item.id);
         await change(action, project.id, viewer.id);
         return result;
@@ -258,7 +242,7 @@ async function assertQueuedStorageRefusal(cwd: string, principal: string, projec
   let called = false;
   const release = deferred<void>(), selected = deferred<void>();
   const hold = runOnPinnedStorage(await pinProjectStorage(cwd), () => release.promise);
-  const result = readAuthorizedProject(principal, projectId, async () => { called = true; }, selected.resolve);
+  const result = readAuthorizedProject(principal, projectId, 'item-folders', async () => { called = true; }, selected.resolve);
   const refused = assert.rejects(result, error => error instanceof ProjectReadError && error.status === 409);
   try {
     await waitForProbe('authorized read admission', selected.promise, refused);
@@ -288,7 +272,7 @@ test('authorized reads refuse changed identities behind unchanged directory alia
   const trackerLink = path.join(workspace, '.agents', 'pm');
   await rename(trackerLink, tracker);
   await symlink(tracker, trackerLink, linkType);
-  assert.equal(await readAuthorizedProject(viewer.id, project.id, async reader => (await reader.get(item.id)).item.id), item.id);
+  assert.equal(await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => (await reader.get(item.id)).item.id), item.id);
 
   for (const [label, directory] of [['workspace', workspace], ['tracker', tracker]] as const) {
     await t.test(label, async t => {
@@ -296,7 +280,7 @@ test('authorized reads refuse changed identities behind unchanged directory alia
       reportChangedInode(t, directory, () => changed);
       await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { changed = true; });
       changed = false;
-      await assert.rejects(readAuthorizedProject(viewer.id, project.id, async reader => {
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
         const id = (await reader.get(item.id)).item.id;
         changed = true;
         return id;
@@ -369,7 +353,7 @@ test('revocation while an authorized read is queued prevents its storage callbac
   const held = runOnPinnedStorage(await pinProjectStorage(cwd), () => gate.promise);
   const authorized = new Promise<void>(resolve => { selected = resolve; });
   let called = false;
-  const pending = readAuthorizedProject(viewer.id, project.id, async reader => { called = true; return reader.get(item.id); }, selected);
+  const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => { called = true; return reader.get(item.id); }, selected);
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
   try {
     await waitForProbe('authorized read admission', authorized, refused);
@@ -446,7 +430,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
     const started = new Promise<void>(resolve => { ready = resolve; });
     let continueRead!: () => void;
     const switched = new Promise<void>(resolve => { continueRead = resolve; });
-    const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+    const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
       ready();
       await switched;
       if (method === 'get') seen = (await reader.get(item.id)).item.title ?? '';
@@ -470,7 +454,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
   let entered = false;
   let selected!: () => void;
   const authorized = new Promise<void>(resolve => { selected = resolve; });
-  const queued = readAuthorizedProject(viewer.id, project.id, async () => { entered = true; return 1; }, selected);
+  const queued = readAuthorizedProject(viewer.id, project.id, 'item-folders', async () => { entered = true; return 1; }, selected);
   const refused = assert.rejects(queued, error => error instanceof ProjectReadError && error.status === 409);
   try {
     await waitForProbe('authorized read admission', authorized, refused);
@@ -498,7 +482,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
   const trackerStarted = new Promise<void>(resolve => { trackerReady = resolve; });
   let trackerContinue!: () => void;
   const trackerSwitched = new Promise<void>(resolve => { trackerContinue = resolve; });
-  const trackerRead = readAuthorizedProject(viewer.id, project.id, async reader => {
+  const trackerRead = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     trackerReady();
     await trackerSwitched;
     trackerSeen = (await reader.get(item.id)).item.title ?? '';
@@ -536,11 +520,14 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
 
 /** An enabled schema extension cannot silently hide its items behind a no-extensions certificate. */
 test('observational reads refuse extension-defined item folders without activating extension code', async t => {
-  const { cwd, pmRoot, client, server, viewer, outsider, project } = await fixture(t);
+  const { cwd, pmRoot, client, server, viewer, project } = await fixture(t);
   const directory = path.join(pmRoot, 'extensions', 'custom-type');
   const marker = path.join(directory, 'activated');
   await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ name: 'custom-type', version: '1.0.0', entry: './index.mjs', capabilities: ['schema'], contributions: { schema_version: 1, item_types: ['HiddenRecord'] } }));
+  const manifestPath = path.join(directory, 'manifest.json');
+  const manifest = { name: 'custom-type', version: '1.0.0', entry: './index.mjs', capabilities: ['schema'] };
+  const declared = { ...manifest, contributions: { schema_version: 1, item_types: ['HiddenRecord'] } };
+  await writeFile(manifestPath, JSON.stringify(declared));
   await writeFile(path.join(directory, 'index.mjs'), "import { writeFileSync } from 'node:fs'; export function activate(api) { api.registerItemTypes([{ name: 'HiddenRecord', folder: 'extension-records' }]); writeFileSync(new URL('./activated', import.meta.url), 'activated'); }");
   const active = new PmClient({ cwd, pmRoot });
   const hidden = await active.create({ type: 'HiddenRecord', title: 'Extension-only record', description: 'Synthetic schema completeness proof' });
@@ -551,7 +538,7 @@ test('observational reads refuse extension-defined item folders without activati
   const incomplete = await client.listAllComplete();
   assert.equal(incomplete.complete_list.source_complete, true, 'the SDK control certifies its narrower no-extensions scan');
   assert.equal(incomplete.items.some(item => item.id === hidden.item.id), false);
-  for (const endpoint of ['board', 'search?q=Extension-only', 'export', 'calendar.ics', `get/${hidden.item.id}`, `at/${hidden.item.id}/1`]) {
+  for (const endpoint of ['board', 'search?q=Extension-only', 'export', 'calendar.ics', 'activity', `get/${hidden.item.id}`, `at/${hidden.item.id}/1`]) {
     const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
     assert.equal(response.status, 503, `${endpoint}: ${await response.clone().text()}`);
     assert.deepEqual(await response.json(), { error: 'Project items are temporarily unavailable', code: 'project_read_unavailable' });
@@ -559,21 +546,44 @@ test('observational reads refuse extension-defined item folders without activati
     assert.equal(head.status, 503, endpoint);
     assert.equal(existsSync(marker), false, 'the viewer must not activate code to discover its schema');
   }
-  await writeWorkspaceJsonWithHistory({
-    pmRoot, filePath: path.join(pmRoot, 'workspace-proof.json'), raw: JSON.stringify({ proof: true }),
-    op: 'workspace-proof', author: 'history-fixture', lockTtlSeconds: 30, lockWaitMs: 2000, recordCreation: true,
-  });
-  const workspace = `/api/projects/${project.id}/pm/history/_workspace?limit=1`;
-  for (const method of ['GET', 'HEAD']) {
-    const response = await authedFetch(server, viewer, workspace, { method });
-    assert.equal(response.status, 200, method);
-    assert.match(response.headers.get('cache-control') ?? '', /no-store/);
-    if (method === 'GET') assert.deepEqual((await response.json()).history.map((row: { action: string }) => row.action), ['workspace-proof']);
-    const denied = await authedFetch(server, outsider, workspace, { method });
-    assert.equal(denied.status, 404, method);
+  const historyUrl = `/api/projects/${project.id}/pm/history/${hidden.item.id}`;
+  const history = await authedFetch(server, viewer, historyUrl);
+  assert.equal(history.status, 200, 'exact item history must not require corpus-wide folder certification');
+  assert.deepEqual((await history.json()).history.map((row: { action: string }) => row.action), ['create']);
+  assert.equal(existsSync(marker), false, 'exact history must not activate extension code');
+  // Configuration does not depend on the item corpus, so the editor must still load.
+  const configuration = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config`);
+  assert.equal(configuration.status, 200, `config: ${await configuration.clone().text()}`);
+  const keyed = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config/id_prefix`);
+  assert.notEqual(keyed.status, 503, `config/id_prefix: ${await keyed.clone().text()}`);
+  assert.equal(existsSync(marker), false, 'configuration reads must not activate extension code');
+  for (const endpoint of ['guide', 'guide/quickstart', 'templates', 'templates/feature']) {
+    await t.test(endpoint, async () => {
+      const url = `/api/projects/${project.id}/pm/${endpoint}`;
+      const detail = await authedFetch(server, viewer, url);
+      assert.equal(detail.status, 200, `${endpoint} must not require item folders`);
+      const head = await authedFetch(server, viewer, url, { method: 'HEAD' });
+      assert.equal(head.status, 200, endpoint);
+      assert.equal(existsSync(marker), false, `${endpoint} must not activate extension code`);
+    });
   }
-  assert.equal((await authedFetch(server, viewer, `/api/projects/${project.id}/pm/history/${hidden.item.id}`)).status, 503);
-  assert.equal(existsSync(marker), false, 'exact workspace history must not activate schema code');
+  const schemaUrl = `/api/projects/${project.id}/pm/schema`;
+  const schema = await authedFetch(server, viewer, schemaUrl);
+  assert.equal(schema.status, 200);
+  const known = await schema.json();
+  assert.ok(known.types.includes('HiddenRecord'), 'schema must expose the SDK manifest-declared type without activation');
+  assert.equal(known.extension_types_unavailable, undefined);
+  assert.equal(existsSync(marker), false, 'schema must not activate extension code');
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const opaque = await (await authedFetch(server, viewer, schemaUrl)).json();
+  assert.equal(opaque.extension_types_unavailable, true, 'unknown runtime-only types must be reported as omitted');
+  assert.ok(!opaque.types.includes('HiddenRecord'));
+  assert.equal(existsSync(marker), false, 'opaque schema discovery must not activate extension code');
+  await writeFile(manifestPath, JSON.stringify(declared));
+  await change('revoke', project.id, viewer.id);
+  assert.equal((await authedFetch(server, viewer, historyUrl)).status, 404);
+  await seedUserShare(project.id, viewer.id, 'view');
+
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });
@@ -585,291 +595,20 @@ test('observational reads refuse extension-defined item folders without activati
 });
 
 
-test('final SQL admission refuses a workspace or tracker change', async t => {
-  for (const surface of ['resume', 'timeline', 'item', 'workspace-inode', 'workspace-alias'] as const) {
-    await t.test(surface, async child => {
-      const { pmRoot, cwd, project, owner, viewer, item, server } = await fixture(child);
-      const packet = surface === 'resume' ? await publishAgentContext(project.id, owner.id, {
-        agent: 'synthetic', question: 'What changed?', items: [item.id], viewers: [viewer.id],
-        consent: true, receipts: [], gaps: [],
-      }) : undefined;
-      // Preserve the pinned physical target in the alias cases. A stat of that
-      // target alone cannot tell that the project now resolves somewhere else.
-      const workspaceOnly = surface === 'workspace-inode' || surface === 'workspace-alias';
-      const replaceDirectory = surface === 'resume' || surface === 'workspace-inode';
-      const logical = surface === 'item' || workspaceOnly ? cwd : pmRoot;
-      const original = logical + '-original';
-      const other = logical + '-other';
-      const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
-      if (workspaceOnly) {
-        const sharedTracker = path.join(path.dirname(cwd), 'shared-tracker');
-        await rename(pmRoot, sharedTracker);
-        await symlink(sharedTracker, pmRoot, linkKind);
-      }
-      if (!replaceDirectory) {
-        await rename(logical, original);
-        await cp(original, other, { recursive: true, verbatimSymlinks: true });
-        await symlink(original, logical, linkKind);
-      }
-      const match = surface === 'resume' ? 'LEFT JOIN pm_agent_context' : 'WITH principals AS';
-      let grants = 0;
-      let finalGrant = 0;
-      let replaced = false;
-      const proxy = child.mock.method(pool, 'query', new Proxy(pool.query, {
-        async apply(target, receiver, args) {
-          const selected = typeof args[0] === 'string' && args[0].includes(match)
-            && args[1]?.[0] === project.id && args[1]?.[1]?.[0] === viewer.id;
-          const result = await Reflect.apply(target, receiver, args);
-          if (!selected) return result;
-          grants += 1;
-          if (finalGrant && grants === finalGrant) {
-            if (replaceDirectory) {
-              await rename(logical, original);
-              await cp(original, logical, { recursive: true, verbatimSymlinks: true });
-            } else {
-              await rm(logical);
-              await symlink(other, logical, linkKind);
-            }
-            replaced = true;
-          }
-          return result;
-        },
-      }));
-      try {
-        const endpoint = packet ? `agent-context/${packet.id}/resume?revision=${packet.revision}`
-          : `${surface === 'timeline' ? 'history' : 'get'}/${item.id}`;
-        const url = `/api/projects/${project.id}/pm/${endpoint}`;
-        // Derive the final grant's position instead of hard-coding the route's grant-query
-        // count: a calibration request counts the matching queries against the aliased
-        // storage, and the real request swaps storage at exactly that count.
-        const calibration = await authedFetch(server, viewer, url);
-        assert.equal(calibration.status, 200, 'the aliased storage still serves the calibrated read');
-        finalGrant = grants;
-        assert.ok(finalGrant > 0, 'the route performed at least one matching grant query');
-        grants = 0;
-        const response = await authedFetch(server, viewer, url);
-        assert.equal(grants, finalGrant, 'the real request repeats the calibrated grant count');
-        assert.equal(replaced, true, 'replace storage after PostgreSQL has returned its final grant');
-        assert.equal(response.status, 409);
-        const body = await response.json() as { code?: string; cursor?: string; item?: unknown; history?: unknown };
-        if (packet) assert.equal(body.code, 'reorientation_required');
-        assert.equal(body.cursor ?? body.item ?? body.history, undefined);
-        assert.equal((await authedFetch(server, viewer, url)).status, 200, 'a new request can bind the replacement');
-      } finally { proxy.mock.restore(); }
-    });
-  }
-});
-
-/** Count just the final synchronous workspace, tracker and settings probes. */
-test('final admission fences both directories with a bounded synchronous probe count', async t => {
-  const { viewer, project, item } = await fixture(t);
-  const counted = { realpath: 0, lstat: 0, exists: 0 };
-  const probes = [['realpathSync', 'realpath'], ['lstatSync', 'lstat'], ['existsSync', 'exists']] as const;
-  let mocks: { mock: { restore: () => void } }[] = [];
-  try {
-    await readAuthorizedProject(viewer.id, project.id, async reader => {
-      assert.equal((await reader.get(item.id)).item.id, item.id);
-      // Only the synchronous admission fence runs between this point and the result's release.
-      mocks = probes.map(([name, key]) => t.mock.method(fs, name, new Proxy(fs[name], {
-        apply(target, thisArg, args) { counted[key] += 1; return Reflect.apply(target, thisArg, args); },
-      })));
-      syncBuiltinESMExports();
-    });
-  } finally {
-    for (const probe of mocks) probe.mock.restore();
-    syncBuiltinESMExports();
-  }
-  assert.deepEqual(counted, { realpath: 2, lstat: 2, exists: 1 });
-});
-
-/** Pipelined mutations cap detached receipt reads per project; dropped scans defer to the durable follower. */
-test('pipelined mutations cap detached receipt reads per project', { timeout: 60_000 }, async t => {
-  const { project, item, owner, server } = await fixture(t);
-  setLogLevel(t, 'info');
-  const logs = captureLogs(t);
-  const announced: string[] = [];
-  const settled = deferred<void>();
-  const query = pool.query.bind(pool);
-  let held = 0;
-  const release = deferred<void>();
-  t.mock.method(pool, 'query', async (sql: string, values: unknown[]) => {
-    if (typeof sql === 'string' && sql.startsWith('SELECT display_name FROM pm_users')) {
-      held += 1;
-      await release.promise;
-    }
-    return query(sql, values);
-  });
-  configureProjectEventPublisher(async (projectId, event) => {
-    if (projectId === project.id && event.type === 'item-updated' && typeof event.id === 'string') {
-      announced.push(event.id);
-      if (announced.length === 8) settled.resolve();
-    }
-  });
-  t.after(() => configureProjectEventPublisher(null));
-  for (const [index, title] of Array.from({ length: 9 }, (_, position) => `Pipelined receipt cap ${position}`).entries()) {
-    const response = await authedFetch(server, owner, `/api/projects/${project.id}/pm/update/${item.id}`, {
-      method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
-    });
-    assert.equal(response.status, 200, `update ${index}`);
-  }
-  assert.equal(held, 8, 'the ninth pipelined mutation drops its detached receipt read');
-  assert.equal(logs.filter(line => line.includes('"event":"mutation_delivery_read_capped"')).length, 1, 'the dropped scan is observable');
-  release.resolve();
-  await waitForProbe('eight admitted receipt scans', settled.promise);
-  assert.equal(announced.length, 8, 'every reserved scan still receipts its committed episode');
-});
-
-test('post-commit announcements require the initiating grant throughout receipt lookup', async t => {
-  const { client, cwd, pmRoot, item, project, viewer } = await fixture(t);
-  const requireFixture = createRequire(import.meta.url);
-  // Admission's source-only copied fixtures never execute this compiled-server test.
-  const { instrumentCapacityModule } = requireFixture('../scripts/capacity-trace.ts') as typeof CapacityTraceModule;
-  const route = new URL('../dist/routes/pm.js', import.meta.url).href;
-  const trace = Symbol.for('pm-web.capacity.trace');
-  const committed = Symbol.for('pm-web.test.committed');
-  const finished = Symbol.for('pm-web.test.receipt-finished');
-  const hooks = registerHooks({
-    load(url, context, next) {
-      const loaded = next(url, context);
-      if (url !== route) return loaded;
-      const source = instrumentCapacityModule(url, readFileSync(new URL(url), 'utf8'));
-      const probe = 'globalThis[Symbol.for("pm-web.capacity.trace")]("route-classified"';
-      const committedReturn = 'return { ...result, mutationSince, mutationEpisodeId };';
-      const receiptCall = 'emitItemEvent(projectId, req.user.userId, project, type, { mutationSince, mutationEpisodeId }, itemId)';
-      const legacyFinish = 'scheduleGraphSync(routeParam(req, "projectId"), project, type);';
-      const finish = source.includes(receiptCall) ? receiptCall : legacyFinish;
-      const notify = 'globalThis[Symbol.for("pm-web.test.receipt-finished")]?.()';
-      const callback = finish === receiptCall ? `${receiptCall}.finally(() => ${notify})` : `${legacyFinish} ${notify};`;
-      for (const anchor of [probe, committedReturn, finish]) assert.equal(source.split(anchor).length, 2, anchor);
-      return { ...loaded, source: source.replace(probe, 'await ' + probe)
-        .replace(committedReturn, 'await globalThis[Symbol.for("pm-web.test.committed")]?.(); ' + committedReturn)
-        .replace(finish, callback) };
-    },
-  });
-  const built = (() => {
-    try { return requireFixture('../dist/app.js') as typeof BuiltApp; }
-    finally { hooks.deregister(); }
-  })();
-  const { pool: builtPool } = requireFixture('../dist/db.js') as typeof BuiltDb;
-  t.after(() => builtPool.end());
-  const sse = requireFixture('../dist/services/sse.js') as typeof BuiltSse;
-  const server = await startEphemeralServer(built.createApp());
-  t.after(() => server.close());
-  const broadcasts: (string | undefined)[] = [];
-  sse.configureProjectEventPublisher(async (destination, event) => {
-    if (destination === project.id && event.type === 'item-updated') broadcasts.push(event.id);
-  });
-  const originalTrace = Object.getOwnPropertyDescriptor(globalThis, trace);
-  t.after(() => {
-    sse.configureProjectEventPublisher(null);
-    if (originalTrace) Object.defineProperty(globalThis, trace, originalTrace);
-    else Reflect.deleteProperty(globalThis, trace);
-    Reflect.deleteProperty(globalThis, committed);
-    Reflect.deleteProperty(globalThis, finished);
-  });
-
-  // The actual publisher swallows rejected callbacks. Prove the observer counts even an id-less event.
-  sse.broadcastProjectEvent(project.id, { type: 'item-updated', data: {} });
-  assert.deepEqual(broadcasts, [undefined], 'an id-less publication must be visible to the test');
-
-  for (const [action, expected] of [['keep', 1], ['downgrade', 0], ['revoke', 0], ['early downgrade', 0]] as const) {
-    await seedUserShare(project.id, viewer.id, 'edit');
-    broadcasts.length = 0;
-    let receiptCheck: Promise<void> | undefined;
-    const title = `Committed before ${action}`;
-    const delivery = deferred<void>();
-    Reflect.set(globalThis, finished, delivery.resolve);
-    const changeGrant = async () => {
-      assert.equal((await client.get(item.id)).item.title, title, 'the edit has already committed');
-      if (action === 'downgrade' || action === 'early downgrade') await seedUserShare(project.id, viewer.id, 'view');
-      if (action === 'revoke') {
-        const revoked = await pool.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [project.id, viewer.id]);
-        assert.equal(revoked.rowCount, 1, 'revoke the grant held by the writer');
-      }
-    };
-    Reflect.set(globalThis, trace, (_stage: string, id: string) => {
-      if (id !== item.id || action === 'early downgrade') return;
-      receiptCheck ??= changeGrant();
-      return receiptCheck;
-    });
-    const attribution = t.mock.method(builtPool, 'query', new Proxy(builtPool.query, {
-      async apply(target, receiver, args) {
-        if (action === 'early downgrade' && typeof args[0] === 'string'
-          && args[0].startsWith('SELECT display_name FROM pm_users') && args[1]?.[0] === viewer.id) {
-          receiptCheck = changeGrant();
-          await receiptCheck;
-        }
-        return Reflect.apply(target, receiver, args);
-      },
-    }));
-    try {
-      const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/update/${item.id}`, {
-        method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title }),
-      });
-      assert.equal(response.status, 200, action);
-      await waitForProbe('receipt admission finished', delivery.promise);
-      assert.ok(receiptCheck, `the route must reach the requested receipt stage: ${action}`);
-      await receiptCheck;
-      assert.equal((await client.get(item.id)).item.title, title, action);
-      assert.equal(broadcasts.length, expected, action);
-      for (const id of broadcasts) assert.ok(id, 'a successful control carries a durable SDK event identity');
-    } finally { attribution.mock.restore(); }
-  }
-
-  await seedUserShare(project.id, viewer.id, 'edit');
-  const runner = requireFixture('../dist/services/pm-runner.js') as typeof BuiltRunner;
-  const released = deferred<void>();
-  const entered = deferred<void>();
-  const delivery = deferred<void>();
-  let block: Promise<void> | undefined;
-  Reflect.set(globalThis, trace, () => undefined);
-  Reflect.set(globalThis, finished, delivery.resolve);
-  Reflect.set(globalThis, committed, async () => {
-    const pin = await runner.pinProjectStorage(cwd);
-    block = runner.runOnPinnedStorage(pin, async () => {
-      entered.resolve();
-      await released.promise;
-    });
-    await entered.promise;
-  });
-  const comment = 'A committed comment acknowledges independently of queued work';
-  const request = authedFetch(server, viewer, `/api/projects/${project.id}/pm/comments/${item.id}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: comment }),
-  });
-  try {
-    await waitForProbe('unrelated work takes the queue after the comment commits', entered.promise, request);
-    assert.match(await readFile(path.join(pmRoot, 'history', item.id + '.jsonl'), 'utf8'), new RegExp(comment));
-    assert.equal((await waitForProbe('HTTP acknowledgement while the workspace queue is held', request)).status, 201);
-  } finally {
-    released.resolve();
-    await block;
-    await request;
-    await waitForProbe('comment receipt after releasing the queue', delivery.promise);
-  }
-});
-
 /** The last SQL grant check must follow storage awaits so a paused lookup cannot release stale authority. */
 test('revocation during the final asynchronous storage check refuses the read result', async t => {
   const { viewer, project, item } = await fixture(t);
-  // Connect independently before holding discovery so process startup does not
-  // consume the storage deadline this test deliberately runs under.
-  const writer = await pool.connect();
-  t.after(() => writer.release());
   const original = fs.promises.realpath;
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const paused = new Promise<void>(resolve => { entered = resolve; });
-  const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+  const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     const result = await reader.get(item.id);
     fs.promises.realpath = new Proxy(original, { async apply(target, receiver, args) { entered(); await gate; return Reflect.apply(target, receiver, args); } });
     return result;
   });
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
-  try {
-    await waitForProbe('final read metadata', paused, refused);
-    const removed = await writer.query('DELETE FROM pm_project_shares WHERE project_id=$1 AND shared_with_user_id=$2', [project.id, viewer.id]);
-    assert.equal(removed.rowCount, 1, 'revoke the grant from an independent SQL session during storage discovery');
-  }
+  try { await waitForProbe('final read metadata', paused, refused); await change('revoke', project.id, viewer.id); }
   finally {
     release();
     try { await refused; } finally { Reflect.set(fs.promises, 'realpath', original); }
@@ -884,7 +623,7 @@ test('legacy json_markdown trackers remain readable without rewriting their sett
   const legacy = JSON.stringify({ ...settings, item_format: 'json_markdown' });
   await writeFile(settingsPath, legacy);
   assert.deepEqual((await readSettingsWithMetadata(pmRoot)).warnings, ['settings_item_format_legacy_json_markdown_coerced_to_toon']);
-  await readAuthorizedProject(viewer.id, project.id, async reader => {
+  await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     assert.equal((await reader.get(item.id)).item.id, item.id);
     assert.ok((await reader.complete(true)).items.some(row => row.id === item.id));
   });

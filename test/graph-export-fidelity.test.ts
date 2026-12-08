@@ -2,9 +2,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { graphFromItems, type Graph } from "pm-graph";
@@ -14,6 +13,7 @@ import { createApp } from "../dist/app.js";
 import { pool as builtPool } from "../dist/db.js";
 import { authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, uniqueEmail } from "./helpers/pg-harness.ts";
 import { startEphemeralServer } from "./helpers/ephemeral-server.ts";
+import { installFixtureGraph } from "./helpers/fixture-graph.ts";
 
 let root: string;
 let previousRoot: string | undefined;
@@ -74,26 +74,6 @@ async function generatedTracker(owner: string, slug: string, seed: number, count
     await writeFile(path.join(folder, `${id}.toon`), serializeItemDocument({ metadata, body: "Synthetic body" }));
   }
   return workspace;
-}
-
-/** Copy the published extension and record its real SDK type inventory before observational web reads. */
-async function installFixtureGraph(workspace: string): Promise<string> {
-  const directory = path.join(workspace, ".agents", "pm", "extensions", "pm-graph");
-  await mkdir(directory, { recursive: true });
-  await cp(path.resolve("node_modules/pm-graph/dist"), path.join(directory, "dist"), { recursive: true });
-  await cp(path.resolve("node_modules/pm-graph/manifest.json"), path.join(directory, "manifest.json"));
-  // Give the installed extension its real published runtime dependencies.
-  await cp(path.resolve("node_modules/pm-graph/package.json"), path.join(directory, "package.json"));
-  // Module resolution uses the package worktree dependencies through this fixture-only link.
-  await symlink(path.resolve("node_modules"), path.join(directory, "node_modules"), "dir");
-  // Keep the activation in a separate process so module caching cannot mask the later poisoned-entry check.
-  const contributions: unknown = JSON.parse(execFileSync(process.execPath, [
-    fileURLToPath(new URL('./helpers/extension-item-inventory.ts', import.meta.url)), workspace,
-  ], { encoding: 'utf8', timeout: 30_000 }));
-  const manifestPath = path.join(directory, 'manifest.json');
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
-  await writeFile(manifestPath, JSON.stringify({ ...manifest, contributions }));
-  return directory;
 }
 
 /** Run the installed exporter without host output caps so it is a complete parity oracle. */
@@ -188,7 +168,9 @@ test("built GET/HEAD and neighbor reads preserve exports for viewers without run
   const response = await authedFetch(server, viewer, url);
   assert.equal(response.status, 200);
   const body = await response.json() as { graph: ProjectGraph; extensionAvailable: boolean };
-  assertExportParity(exported, body.graph, readStarted);
+  assert.equal(body.graph.workspace, project.slug, "browser graph omits the physical workspace");
+  assert.equal(body.graph.projectKey, project.id);
+  assertExportParity({ ...exported, workspace: project.slug, projectKey: project.id }, body.graph, readStarted);
   assert.equal(body.extensionAvailable, true);
   assert.equal((await authedFetch(server, viewer, url, { method: "HEAD" })).status, 200);
   assert.equal((await authedFetch(server, outsider, url)).status, 404);

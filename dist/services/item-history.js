@@ -1,5 +1,6 @@
+/** Bounded browser activity summaries over exact SDK history snapshots. */
 import { createHash } from 'node:crypto';
-import { EXIT_CODE } from './pm-runner.js';
+import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 /** Expected read refusals carry safe messages and a concrete recovery action. */
 export class ItemHistoryError extends Error {
     /** HTTP refusal status. */
@@ -15,14 +16,6 @@ export class ItemHistoryError extends Error {
         this.code = code;
         this.remedy = remedy;
     }
-}
-/** Preserve the history error envelope across the command and bound SDK entry points. */
-export function historyReadRefusal(status) {
-    if (status === 400)
-        return new ItemHistoryError(400, 'invalid_history_item', 'Invalid item id or historical reference', 'Choose a valid item ID or _workspace and retry.');
-    if (status === 404)
-        return new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
-    return new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
 }
 /** Reject unsupported upstream shapes instead of presenting an empty timeline. */
 function invalidProjection() {
@@ -54,11 +47,12 @@ function digest(value) {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 /** Require the documented page size before any host read. */
-export function itemHistoryLimit(value) {
+export function itemHistoryLimit(value, kind) {
     if (value === undefined)
         return 50;
-    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > 100) {
-        throw new ItemHistoryError(400, 'invalid_history_limit', 'History limit must be an integer from 1 to 100.', 'Use limit=50 or another integer from 1 to 100.');
+    const { maxRows } = PROJECT_READ_POLICIES[kind];
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > maxRows) {
+        throw new ItemHistoryError(400, 'invalid_history_limit', `History limit must be an integer from 1 to ${maxRows}.`, `Use limit=50 or another integer from 1 to ${maxRows}.`);
     }
     return Number(value);
 }
@@ -78,70 +72,28 @@ function decodeCursor(value, scope) {
         throw new ItemHistoryError(400, 'invalid_history_cursor', 'The history cursor is invalid for this item.', 'Restart from the latest history page without a cursor.');
     }
 }
-/** Translate host failures to typed safe refusals rather than silently returning no history. */
-async function readRows(run, itemId, limit) {
-    // pm-cli GH-1617 (2026.10.30) made display order explicit per projection with
-    // a --order option. This route's contract is a chronological page (see
-    // ItemHistoryPage.order), so request oldest_first explicitly instead of
-    // relying on the --full mode default staying oldest_first across hosts.
-    const result = await run(['history', itemId, '--full', '--diff', '--limit', String(limit), '--order', 'oldest_first']);
-    if (!result.ok) {
-        throw historyReadRefusal(result.exitCode === EXIT_CODE.USAGE ? 400 : result.exitCode === EXIT_CODE.NOT_FOUND ? 404 : 503);
-    }
-    if (!result.parsed || typeof result.parsed !== 'object')
-        return invalidProjection();
-    const data = result.parsed;
-    if (data.compact !== false || !Array.isArray(data.history) || !Array.isArray(data.diff) || data.diff.length !== data.history.length)
-        return invalidProjection();
-    return normalizeItemHistory(result.parsed);
-}
 /** Refuse a changed physical stream rather than skipping or duplicating entries after compaction. */
 function staleCursor() {
     throw new ItemHistoryError(409, 'history_cursor_stale', 'History changed since this page was loaded.', 'Restart from the latest history page without a cursor.');
 }
-/**
- * Page backwards by physical stream index with bounded strings and no patches.
- * The bound reader returns the requested window and anchor from one snapshot.
- * Legacy command hosts expose only a suffix, which the head probe sizes for
- * older pages. Both paths verify the anchor and prove complete page coverage.
- */
-export async function readItemHistoryPage(source, itemId, projectId, query) {
-    const limit = itemHistoryLimit(query.limit);
-    const scope = digest(typeof source === 'function' ? [projectId, itemId] : [projectId, itemId, source.historyScope]);
+/** Project a bounded exact stream window into the chronological patch-free wire shape. */
+export async function readNativeItemHistoryPage(read, scopeKey, itemId, query, kind) {
+    const limit = itemHistoryLimit(query.limit, kind);
+    const scope = digest([scopeKey, itemId]);
     const cursor = decodeCursor(query.cursor, scope);
-    let rows;
-    if (typeof source === 'function') {
-        // Older command hosts expose only a suffix, so size it from their head probe.
-        let readLimit = limit;
-        if (cursor) {
-            const head = (await readRows(source, itemId, 1)).at(-1);
-            if (!head || head.index < cursor.before)
-                return staleCursor();
-            readLimit = head.index - cursor.before + 1 + limit;
-        }
-        rows = await readRows(source, itemId, readLimit);
-    }
-    else {
-        const snapshot = await source.timelineWindow(itemId, limit, cursor?.before);
-        if (cursor && snapshot.total < cursor.before)
-            return staleCursor();
-        rows = normalizeItemHistory({ history: snapshot.entries.map(({ index, entry }) => ({ ...entry, index })) });
-    }
-    if (cursor) {
-        const boundary = rows.find(row => row.index === cursor.before);
-        if (!boundary || digest(boundary) !== cursor.anchor)
-            return staleCursor();
-        rows = rows.filter(row => row.index < cursor.before);
-        const start = Math.max(1, cursor.before - limit);
-        const page = rows.slice(-limit);
-        // Appends can leave the boundary present while pushing some or all older
-        // rows out of the suffix. Never certify that partial snapshot as a page.
-        if (page.length !== cursor.before - start || page.some((row, offset) => row.index !== start + offset))
-            return staleCursor();
-    }
-    const history = rows.slice(-limit);
-    const first = history[0];
-    const has_more = Boolean(first && first.index > 1);
-    return { history, order: 'oldest_first', has_more, next_cursor: has_more ? Buffer.from(JSON.stringify({ scope, before: first.index, anchor: digest(first) })).toString('base64url') : null };
+    const { entries, start, anchor, nextAnchor } = await read({ limit, before: cursor?.before });
+    if (cursor && anchor !== cursor.anchor)
+        return staleCursor();
+    const history = entries.map((entry, offset) => ({
+        index: start + offset + 1,
+        timestamp: entry.ts.slice(0, 64),
+        action: entry.op.slice(0, 128),
+        author: entry.author.slice(0, 128),
+        ...(typeof entry.message === 'string' && entry.message ? { message: entry.message.slice(0, 512) } : {}),
+    }));
+    return {
+        history, order: 'oldest_first', has_more: nextAnchor !== undefined,
+        next_cursor: nextAnchor === undefined ? null : Buffer.from(JSON.stringify({ scope, before: start + 1, anchor: nextAnchor })).toString('base64url'),
+    };
 }
 //# sourceMappingURL=item-history.js.map

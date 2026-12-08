@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the codeql-action group across 1 directory with 2 updates ([#366](https://github.com/unbraind/pm-web/pull/366))
+
+## 2026.12.7 - 2026-12-07
+
+### Dependencies
+
+- Bump the dependencies group across 1 directory with 5 updates ([#404](https://github.com/unbraind/pm-web/pull/404))
+
+## 2026.12.6 - 2026-12-06
+
+### Dependencies
+
+- Bump actions/setup-node from 7.1.0 to 7.2.0 ([#398](https://github.com/unbraind/pm-web/pull/398))
+- Bump the pm-github-workflows group with 2 updates ([#397](https://github.com/unbraind/pm-web/pull/397))
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#399](https://github.com/unbraind/pm-web/pull/399))
+
+## 2026.12.5 - 2026-12-05
+
+No changes.
+
+## 2026.12.4 - 2026-12-04
+
+### Dependencies
+
+- Bump pm-changelog ([#393](https://github.com/unbraind/pm-web/pull/393))
+
+## 2026.12.3 - 2026-12-03
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#390](https://github.com/unbraind/pm-web/pull/390))
+
 ## 2026.11.29 - 2026-11-30
 
 ### Fixed

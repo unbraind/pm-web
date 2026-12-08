@@ -198,14 +198,6 @@ try {
     writeFileSync(probeFile, `${aliasProbe}\nawait workspaceAliasProbe(process.argv[2]);\n`);
     run(scenario.manager === 'bun' ? bunCommand : process.execPath, [probeFile, join(scenarioRoot, 'alias-tracker')], scenarioRoot, scenarioEnvironment);
 
-    const historyTest = 'project-history-consumer.test';
-    const historyProbe = readFileSync(join(repoRoot, 'test', historyTest + '.ts'), 'utf8')
-      .replaceAll('../dist/', '@unbrained/pm-web/dist/');
-    const installedTest = join(scenarioRoot, historyTest + '.mts');
-    writeFileSync(installedTest, historyProbe);
-    run(scenario.manager === 'bun' ? bunCommand : process.execPath,
-      scenario.manager === 'bun' ? ['test', '--timeout', String(commandTimeoutMs), installedTest] : ['--test', installedTest], scenarioRoot, scenarioEnvironment);
-
     const actualVersion = runPm(scenario, scenarioRoot, scenarioEnvironment, ["--version"]).stdout.trim();
     if (actualVersion !== scenario.hostVersion) {
       throw new Error(`${scenario.name} resolved pm ${actualVersion}, expected ${scenario.hostVersion}`);
@@ -297,6 +289,17 @@ try {
       const serverRequire = createRequire(consumerRequire.resolve("@unbrained/pm-web/package.json"));
       const { PmClient: EvidenceClient } = serverRequire("@unbrained/pm-cli/sdk");
       const { cite } = serverRequire("pm-evidence");
+      const { readDirectoryHistory, readDirectoryHistoryWindow } = await import("@unbrained/pm-web/dist/services/project-history.js");
+      const { readNativeItemHistoryPage } = await import("@unbrained/pm-web/dist/services/item-history.js");
+      const history = await readDirectoryHistory(pmRoot, plan.item.id, true);
+      assert.ok(history.bytes > 0 && history.entries.length > 1);
+      const activity = await readNativeItemHistoryPage(window => readDirectoryHistoryWindow(pmRoot, plan.item.id, window), "packed-scope", plan.item.id, { limit: "1" }, "item-history");
+      assert.equal(activity.history[0].index, history.entries.length);
+      assert.ok(activity.next_cursor);
+      const prior = await readNativeItemHistoryPage(window => readDirectoryHistoryWindow(pmRoot, plan.item.id, window), "packed-scope", plan.item.id, { limit: "1", cursor: activity.next_cursor }, "item-history");
+      assert.equal(prior.history[0].index, history.entries.length - 1);
+      await assert.rejects(readDirectoryHistory(pmRoot, plan.item.id, false, { events: 0, bytes: history.bytes }), /authoritative read limit/);
+      await assert.rejects(readDirectoryHistory(pmRoot, plan.item.id, false, { events: history.entries.length, bytes: history.bytes - 1 }), /authoritative read limit/);
       const evidenceClient = new EvidenceClient({ cwd: process.cwd(), pmRoot, noExtensions: true, author });
       const evidenceItem = await evidenceClient.create({ type: "Task", title: "Packed source authorization", unset: ["parent", "assignee", "goal", "objective", "sprint", "release"] });
       const privateMarker = "SYNTHETIC_PACKED_PRIVATE_BYTES";

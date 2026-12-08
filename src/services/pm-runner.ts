@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pool } from "../db.ts";
+import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
+import { ProjectInventoryPreflightError } from './project-read-error.ts';
 import {
   agentSessionEnvironment,
   getSettingsPath,
@@ -221,16 +223,17 @@ async function pmCliCommand(): Promise<PmCommand> {
 async function runProcess(
   cwd: string,
   args: string[],
-  options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; pmPath?: string } = {},
+  options: { input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv; pmPath?: string; invocation?: PmCommand; maxOutputBytes?: number } = {},
 ): Promise<ProcessResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-  const pmCommand = await pmCliCommand();
+  const pmCommand = options.invocation ?? await pmCliCommand();
+  const maxOutputBytes = options.maxOutputBytes ?? MAX_OUTPUT_BYTES;
   return new Promise((resolve) => {
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(pmCommand.command, [...pmCommand.prefixArgs, ...args], {
         cwd,
-        env: { ...process.env, HOME: "/tmp", NO_COLOR: "1", ...options.env, PM_PATH: options.pmPath ?? path.join(cwd, ".agents", "pm") },
+        env: { ...process.env, ...(options.invocation ? {} : { HOME: "/tmp" }), NO_COLOR: "1", ...options.env, PM_PATH: options.pmPath ?? path.join(cwd, ".agents", "pm") },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -258,8 +261,8 @@ async function runProcess(
     };
     const collect = (chunks: Buffer[], chunk: Buffer): void => {
       outputBytes += chunk.length;
-      if (outputBytes > MAX_OUTPUT_BYTES) {
-        terminate(`pm command exceeded the ${MAX_OUTPUT_BYTES}-byte output limit`);
+      if (outputBytes > maxOutputBytes) {
+        terminate(`pm command exceeded the ${maxOutputBytes}-byte output limit`);
         return;
       }
       chunks.push(chunk);
@@ -306,6 +309,50 @@ async function runPinnedProcess(
     throw error;
   }
   return runProcess(storage.workspace, args, { ...options, pmPath: storage.tracker });
+}
+
+// Keep JSON request contents on stdin. The SDK import is resolved from the package, not the project.
+const SEARCH_PROCESS = `
+const { PmClient, isPmCliExpectedError } = await import(process.argv[1]);
+let input = '';
+for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
+try {
+  const { pmRoot, query, options } = JSON.parse(input);
+  const client = new PmClient({ pmRoot, noExtensions: true });
+  process.stdout.write(JSON.stringify(await client.search(query, options)));
+} catch (error) {
+  process.exitCode = isPmCliExpectedError(error) ? error.exitCode : 1;
+}
+`;
+
+/** Run the public ranked search SDK in a process rooted at the pinned workspace, outside the server SDK gate. */
+export async function searchPinnedProject(storage: PinnedProjectStorage, query: string, options: NonNullable<Parameters<PmClient['search']>[1]>): ReturnType<PmClient['search']> {
+  const { maxBytes, timeoutMs } = PROJECT_READ_POLICIES['search-ranked'];
+  await assertPhysicalProjectStorage(storage);
+  const result = await runProcess(storage.workspace, [], {
+    invocation: { command: process.execPath, prefixArgs: ["--input-type=module", "--eval", SEARCH_PROCESS, import.meta.resolve("@unbrained/pm-cli/sdk")] },
+    pmPath: storage.tracker, timeoutMs, maxOutputBytes: maxBytes,
+    input: JSON.stringify({ pmRoot: storage.tracker, query, options }),
+  });
+  if (!result.ok) {
+    if (result.exitCode === EXIT_CODE.USAGE || result.exitCode === EXIT_CODE.NOT_FOUND) throw new PmCliError("Project search query refused", result.exitCode);
+    throw new Error("Project search unavailable");
+  }
+  return JSON.parse(result.stdout) as Awaited<ReturnType<PmClient['search']>>;
+}
+
+/** These report commands have no equivalent public read result in the pinned SDK. */
+export async function runPinnedProjectReport(storage: PinnedProjectStorage, report: "comments-audit" | "dedupe-audit"): Promise<unknown> {
+  if (report === "dedupe-audit") {
+    const { settings } = await readSettingsWithMetadata(storage.tracker);
+    const { effective } = await discoverExtensions({ pmRoot: storage.tracker, cwd: storage.workspace, settings });
+    if (!effective.some(extension => extension.name === "builtin-governance-audit")) {
+      return { duplicates: [], available: false, code: "provider_unavailable" };
+    }
+  }
+  const result = await runPinnedProcess(storage, ["--json", report]);
+  if (!result.ok) throw new Error("Project report unavailable");
+  return JSON.parse(result.stdout) as unknown;
 }
 
 /** Resolve aliases and dangling targets; unresolvable paths retain a non-throwing lexical identity. */
@@ -1080,7 +1127,7 @@ export function certifyPmWebCompleteList(candidate: unknown): PmCompleteListResu
 export function assertObservationalInventoryWarnings(warnings: readonly string[]): void {
   const nonFatalWarnings = new Set(['settings_item_format_legacy_json_markdown_coerced_to_toon']);
   if (warnings.some(warning => !nonFatalWarnings.has(warning))) {
-    throw new Error('Cannot establish the complete item-folder inventory.');
+    throw new ProjectInventoryPreflightError('inventory_settings_warning');
   }
 }
 
@@ -1097,7 +1144,7 @@ export async function observationalItemFolders(storage: PinnedProjectStorage): P
   if (discovered.effective.some(extension =>
     (extension.contributions?.item_types?.length ?? 0) > 0
     || (extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined))) {
-    throw new Error('Cannot establish all item folders without activating extensions.');
+    throw new ProjectInventoryPreflightError('inventory_extension_types_unavailable');
   }
   // Use the exact registry constructor used by the SDK item-store scanner, including file-backed schema.
   return resolveItemTypeRegistry(settings, null).folders;
@@ -1148,21 +1195,7 @@ export async function readCompletePmItems(
       const result = noExtensions
         ? await readObservationalCompleteList(storage, includeBody)
         : await readCompletePinnedItems(storage, includeBody);
-      if (sourceOrder) {
-        // Only identifiers/order come from this light scan; heavy collections stay in certified rows.
-        await assertPhysicalProjectStorage(storage);
-        const sourceItems = await listAllItemMetadataLight(storage.tracker);
-        const certifiedById = new Map(result.items.map((item) => [item.id, item]));
-        const items = sourceItems.map((item) => {
-          const certified = certifiedById.get(item.id);
-          if (!certified) throw new Error("Graph source changed during the certified read");
-          certifiedById.delete(item.id);
-          return certified;
-        });
-        if (certifiedById.size > 0) throw new Error("Graph source changed during the certified read");
-        return { ok: true, result: { ...result, items } };
-      }
-      return { ok: true, result };
+      return { ok: true, result: sourceOrder ? await orderCertifiedProjectItems(storage, result) : result };
     } catch (error) {
       const stderr = error instanceof Error ? error.message : String(error);
       if (error instanceof PmCliError || isPmCliExpectedError(error)) {
@@ -1173,17 +1206,19 @@ export async function readCompletePmItems(
   }, onStoragePinned);
 }
 
-/**
- * Read a workspace's parsed `settings.json` for the search-tuning resolvers.
- * Returns `{}` when absent so resolvers fall back to their built-in defaults.
- */
-export async function readPmSettings(userId: string, slug: string): Promise<unknown> {
-  const settingsPath = path.join(getProjectDir(userId, slug), ".agents", "pm", "settings.json");
-  try {
-    return JSON.parse(await fs.promises.readFile(settingsPath, "utf8"));
-  } catch {
-    return {};
-  }
+/** Preserve SDK store order for the graph without using light rows as authoritative content. */
+export async function orderCertifiedProjectItems(storage: PinnedProjectStorage, result: PmCompleteListResult): Promise<PmCompleteListResult> {
+  await assertPhysicalProjectStorage(storage);
+  const sourceItems = await listAllItemMetadataLight(storage.tracker);
+  const certifiedById = new Map(result.items.map(item => [item.id, item]));
+  const items = sourceItems.map(item => {
+    const certified = certifiedById.get(item.id);
+    if (!certified) throw new Error("Graph source changed during the certified read");
+    certifiedById.delete(item.id);
+    return certified;
+  });
+  if (certifiedById.size > 0) throw new Error("Graph source changed during the certified read");
+  return { ...result, items };
 }
 
 /**

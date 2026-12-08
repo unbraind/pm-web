@@ -1,6 +1,4 @@
-/** Bounded browser history summaries over the host's explicit full projection. */
-import type { ProjectItemReader } from './authorized-project-reads.ts';
-import { type PmRunResult } from './pm-runner.ts';
+import type { HistoryWindowRequest, ProjectHistoryWindow } from './project-history.ts';
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
     index: number;
@@ -27,19 +25,12 @@ export declare class ItemHistoryError extends Error {
     /** Keep tracker internals out of HTTP error messages. */
     constructor(status: number, code: string, message: string, remedy: string);
 }
-/** Preserve the history error envelope across the command and bound SDK entry points. */
-export declare function historyReadRefusal(status: 400 | 404 | 503): ItemHistoryError;
 /** Normalize both real compact and full output; legacy output without order is chronological. */
 export declare function normalizeItemHistory(value: unknown): ItemHistoryRow[];
 /** Require the documented page size before any host read. */
-export declare function itemHistoryLimit(value: unknown): number;
-/**
- * Page backwards by physical stream index with bounded strings and no patches.
- * The bound reader returns the requested window and anchor from one snapshot.
- * Legacy command hosts expose only a suffix, which the head probe sizes for
- * older pages. Both paths verify the anchor and prove complete page coverage.
- */
-export declare function readItemHistoryPage(source: ((args: string[]) => Promise<PmRunResult>) | Pick<ProjectItemReader, 'timelineWindow' | 'historyScope'>, itemId: string, projectId: string, query: {
+export declare function itemHistoryLimit(value: unknown, kind: 'item-history' | 'workspace-history'): number;
+/** Project a bounded exact stream window into the chronological patch-free wire shape. */
+export declare function readNativeItemHistoryPage(read: (request: HistoryWindowRequest) => Promise<ProjectHistoryWindow>, scopeKey: string, itemId: string, query: {
     limit?: unknown;
     cursor?: unknown;
-}): Promise<ItemHistoryPage>;
+}, kind: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage>;

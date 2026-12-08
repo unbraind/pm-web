@@ -87,12 +87,6 @@ test("stage attribution requires every CLI observer and permits measured absence
   assert.equal(stageSummary(uncommitted, [], incomplete).cli.timestamp_to_history_append.samples, 1);
 });
 
-test("capacity trace classifies receipts from the shipped authorized history reader", async () => {
-  const route = new URL("../dist/routes/pm.js", import.meta.url);
-  const traced = instrumentCapacityModule(route.href, await readFile(route, "utf8"));
-  assert.match(traced, /"route-classified", event\.item_id, \{ start: capacityReadStarted \}/);
-});
-
 test("trace source drift and malformed opt-in fail closed while unselected modules stay unchanged", () => {
   assert.throws(() => instrumentCapacityModule("file:///dist/services/sse.js", "changed implementation"), /anchor changed/);
   assert.equal(instrumentCapacityModule("file:///unselected.js", "original"), "original");
@@ -126,4 +120,13 @@ test("capacity report reproduces the untraced primary ladder with a fresh output
   assert.equal(options.trace, false);
   assert.deepEqual(options.rungs, [100, 1000, 3000]);
   assert.ok(commands.some((line) => line.includes("--trace true")));
+});
+
+test("the built authorized mutation reader retains the route-classification probe", async () => {
+  const built = await readFile(new URL("../dist/routes/pm.js", import.meta.url), "utf8");
+  const url = "file:///synthetic/dist/routes/pm.js";
+  const instrumented = instrumentCapacityModule(url, built);
+  assert.match(instrumented, /capacityReadStarted[^;]+;\s+const page = await reader\.mutationPage/);
+  assert.match(instrumented, /"route-classified", event\.item_id, \{ start: capacityReadStarted \}/);
+  assert.throws(() => instrumentCapacityModule(url, built.replace("const page = await reader.mutationPage", "const page = await otherReader")), /source anchor changed/);
 });

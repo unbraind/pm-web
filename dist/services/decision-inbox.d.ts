@@ -1,3 +1,5 @@
+import { type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
+import { ProjectInventoryPreflightError } from './project-read-error.ts';
 /** Explicit alternatives and evidence attached to a core Plan decision log entry. */
 export interface DecisionRequestInput {
     planId: string;
@@ -48,8 +50,10 @@ export declare class DecisionInboxError extends Error {
     readonly remedy: string;
     /** HTTP status used by the route adapter. */
     readonly status: number;
+    /** Optional server-only reason when a repeated inventory check refuses the corpus. */
+    readonly preflightReason?: ProjectInventoryPreflightError['code'];
     /** Build a transport-neutral refusal without exposing storage details. */
-    constructor(code: DecisionInboxError['code'], remedy: string, status: number);
+    constructor(code: DecisionInboxError['code'], remedy: string, status: number, preflightReason?: ProjectInventoryPreflightError['code']);
 }
 /** Preserve absent pagination defaults while refusing blank or structured transport values. */
 export declare function decisionInboxNumber(raw: unknown, fallback: number): number;
@@ -57,6 +61,11 @@ export declare function decisionInboxNumber(raw: unknown, fallback: number): num
 export declare function readDecisionInboxSnapshot(pmRoot: string): Promise<DecisionInboxSnapshot>;
 /** Render a bounded live page from one captured corpus without changing the aggregate source. */
 export declare function listDecisionInbox(pmRoot: string, options?: {
+    limit?: number;
+    offset?: number;
+}): Promise<DecisionInboxPage>;
+/** Render a pending page without taking a directory path from the browser route. */
+export declare function listDecisionInboxFrom(read: () => Promise<PmCompleteListResult>, options?: {
     limit?: number;
     offset?: number;
 }): Promise<DecisionInboxPage>;

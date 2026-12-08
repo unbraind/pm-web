@@ -38,7 +38,7 @@ export function instrumentCapacityModule(url: string, source: string): string {
   if (url.endsWith("/dist/services/mutation-replay.js")) {
     source = replaceProbe(source, "const page = await singleFlightMutationPage", "const capacityReadStarted = performance.timeOrigin + performance.now();\n            const page = await singleFlightMutationPage");
     source = replaceProbe(source, "yield { ...event, cursor: boundary };", `${probe}("classified", event.item_id, { start: capacityReadStarted });\n                yield { ...event, cursor: boundary };`);
-  } else if (url.endsWith("/dist/routes/pm.js") && (source.includes("reader.mutationPage") || source.includes("singleFlightMutationPage"))) {
+  } else if (url.endsWith("/dist/routes/pm.js")) {
     const read = source.includes("reader.mutationPage") ? "reader.mutationPage" : "singleFlightMutationPage";
     const anchor = `const page = await ${read}`;
     source = replaceProbe(source, anchor, `const capacityReadStarted = performance.timeOrigin + performance.now();\n            ${anchor}`);

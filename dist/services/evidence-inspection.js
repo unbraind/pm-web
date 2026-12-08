@@ -1,4 +1,5 @@
 import { evidenceSourceKey as sourceKey, publicEvidenceSource as publicSource, readApprovedEvidence } from './evidence-source.js';
+import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 import { createHash } from 'node:crypto';
 import { check, criterionFacts, EvidenceError, parseCitation, replay, resolveFragmentText, tokens } from 'pm-evidence';
 import { EvidenceInspectionError, parseEvidenceInspection, parseEvidenceInspectionPage } from '../evidence-inspection.js';
@@ -41,7 +42,7 @@ export async function inspectEvidence(host, raw) {
                 approved.add(key);
                 return snapshot;
             } }));
-        const options = { client: host.client, workspace: host.workspace, root: host.root, adapters, record: false, diff: false, budget: 1_000_000, maxBytes: 262144, timeoutMs: 3000, signal: AbortSignal.timeout(8000) };
+        const options = { client: host.client, workspace: host.workspace, root: host.root, adapters, record: false, diff: false, budget: 1_000_000, maxBytes: PROJECT_READ_POLICIES.evidence.maxBytes, timeoutMs: 3000, signal: AbortSignal.timeout(8000) };
         const checked = await check([before.id], options);
         const facts = await criterionFacts([before.id], { ...options, diff: false });
         if (checked.receipt.omitted || facts.receipt.omitted)

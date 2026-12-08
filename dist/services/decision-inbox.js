@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE } from '@unbrained/pm-cli/sdk';
+import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.js';
 import { getPmClient } from './pm-runner.js';
 /** Stable refusals with a concrete next action for human and agent clients. */
 export class DecisionInboxError extends Error {
@@ -9,13 +10,16 @@ export class DecisionInboxError extends Error {
     remedy;
     /** HTTP status used by the route adapter. */
     status;
+    /** Optional server-only reason when a repeated inventory check refuses the corpus. */
+    preflightReason;
     /** Build a transport-neutral refusal without exposing storage details. */
-    constructor(code, remedy, status) {
+    constructor(code, remedy, status, preflightReason) {
         super(code.replaceAll('_', ' '));
         this.name = 'DecisionInboxError';
         this.code = code;
         this.remedy = remedy;
         this.status = status;
+        this.preflightReason = preflightReason;
     }
 }
 const PREFIX = 'pm-web:decision-inbox:v1:';
@@ -126,8 +130,14 @@ async function readPlan(pmRoot, id) {
 }
 /** Capture pending requests once through the SDK; aggregates must consume this instead of refreshing offset pages. */
 export async function readDecisionInboxSnapshot(pmRoot) {
-    const corpus = await listAllComplete({}, { pmRoot, noExtensions: true }).catch(() => {
-        throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
+    return await decisionInboxSnapshot(() => listAllComplete({}, { pmRoot, noExtensions: true }));
+}
+/** Project pending records from the caller's certified, scope-bound SDK capability. */
+async function decisionInboxSnapshot(read) {
+    const corpus = await read().catch((error) => {
+        if (error instanceof ProjectReadError)
+            throw error;
+        throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503, error instanceof ProjectInventoryPreflightError ? error.code : undefined);
     });
     const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))
         .filter(request => request.status === 'pending').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -135,10 +145,14 @@ export async function readDecisionInboxSnapshot(pmRoot) {
 }
 /** Render a bounded live page from one captured corpus without changing the aggregate source. */
 export async function listDecisionInbox(pmRoot, options = {}) {
+    return listDecisionInboxFrom(() => listAllComplete({}, { pmRoot, noExtensions: true }), options);
+}
+/** Render a pending page without taking a directory path from the browser route. */
+export async function listDecisionInboxFrom(read, options = {}) {
     const limit = options.limit ?? 20, offset = options.offset ?? 0;
     if (!Number.isInteger(limit) || limit < 1 || limit > 50 || !Number.isSafeInteger(offset) || offset < 0)
         invalid();
-    const requests = await readDecisionInboxSnapshot(pmRoot);
+    const requests = await decisionInboxSnapshot(read);
     const page = [];
     let bytes = 256;
     for (const request of requests.slice(offset, offset + limit)) {
