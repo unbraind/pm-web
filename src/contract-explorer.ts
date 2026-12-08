@@ -1,3 +1,4 @@
+import { ProjectReadError } from './services/project-read-error.ts';
 import { assertInitializedTracker, getContracts, isMutationAction, type ContractsResult, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 
 /** Backend identities describe storage, independently of HTTP transport. */
@@ -9,7 +10,7 @@ export interface ContractAdapter {
 }
 /** Public-safe failures shared by SDK, HTTP and CLI. */
 export class ContractExplorerError extends Error {
-  readonly code: 'invalid_input' | 'unsupported' | 'unavailable' | 'view_only' | 'not_found';
+  readonly code: 'invalid_input' | 'unsupported' | 'unavailable' | 'view_only' | 'not_found' | 'conflict';
   readonly remedy: string;
   readonly status: number;
   /** Construct a stable refusal without including provider exception text. */
@@ -93,7 +94,7 @@ export async function exploreContracts(adapter: ContractAdapter, options: { offs
     const schema = options.action === undefined ? undefined : (await adapter.describe({ action: options.action, schemaOnly: true })).schema;
     return { version: 1, backend: adapter.kind, mode: 'review_only', total: selected.length, nextOffset: offset + limit < selected.length ? offset + limit : null, operations: selected.slice(offset, offset + limit), ...(schema ? { schema } : {}) };
   } catch (error) {
-    if (error instanceof ContractExplorerError) throw error;
+    if (error instanceof ContractExplorerError || error instanceof ProjectReadError) throw error;
     throw new ContractExplorerError('unavailable', 'Check backend connectivity, provider configuration and project access, then refresh capabilities.', 503);
   }
 }

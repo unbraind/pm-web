@@ -213,22 +213,10 @@ test("the extension starts, probes and stops PostgreSQL servers and propagates c
         name: "CommandError", message: /startup preflight failed:[\s\S]*JWT_SECRET is required/, exitCode: 1,
       });
     });
-    // The source wrapper launches the emitted build instead of a missing source sibling.
-    const sourceHost = await createExtensionTestHarness(sourceExtension, { name: "pm-web", capabilities: ["commands", "schema"] });
-    t.after(() => sourceHost.deactivate());
-    await assert.rejects(readFile(new URL("../src/server.js", import.meta.url)), { code: "ENOENT" });
-    const sourceStarted = await sourceHost.runCommand({ command: "web", options: { port, detach: true } });
-    assert.equal((sourceStarted.result as { status: string }).status, "started");
-    try {
-      assert.equal((await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1_000) })).status, 200);
-    } finally {
-      await sourceHost.runCommand({ command: "web stop", options: { port }, global: { json: true } });
-    }
-    await assert.rejects(fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1_000) }));
     // A real bind failure still propagates the foreground child's numeric exit.
     await new Promise<void>((resolve) => { portHolder.listen(port, "127.0.0.1", resolve); });
     try {
-      await assert.rejects(sourceHost.runCommand({ command: "web", options: { port } }), {
+      await assert.rejects(host.runCommand({ command: "web", options: { port } }), {
         name: "CommandError", message: "pm-web exited with code 1", exitCode: 1,
       });
     } finally {
@@ -237,4 +225,27 @@ test("the extension starts, probes and stops PostgreSQL servers and propagates c
     const unchanged = await pool.query<{ user_id: string }>("SELECT user_id FROM pm_projects WHERE id = $1", [project.id]);
     assert.equal(unchanged.rows[0].user_id, owner.id, "failed launch must not alter existing project ownership");
   });
+});
+
+test("the source extension starts the emitted server, serves health and stops", { timeout: 60_000 }, async (t) => {
+  await assert.rejects(readFile(new URL("../src/server.js", import.meta.url)), { code: "ENOENT" });
+  await withExtensionBootstrap(t, bootstrapEnv, async ({ host, root, detached }) => {
+    const reserver = createServer();
+    await new Promise<void>((resolve) => { reserver.listen(0, "127.0.0.1", resolve); });
+    const address = reserver.address();
+    assert.ok(address && typeof address !== "string");
+    await new Promise<void>((resolve) => { reserver.close(() => resolve()); });
+    const { port } = address;
+    const started = await host.runCommand({ command: "web", options: { port, detach: true } });
+    const result = started.result as { pid: number; status: string };
+    detached.pid = result.pid;
+    assert.equal(result.status, "started");
+    const health = `http://127.0.0.1:${port}/healthz`;
+    assert.equal((await fetch(health, { signal: AbortSignal.timeout(1_000) })).status, 200);
+    const stopped = await host.runCommand({ command: "web stop", options: { port }, global: { json: true } });
+    assert.ok(isHostOutputSuppressed(stopped.result));
+    assert.equal((stopped.result.result as { status: string }).status, "stopped");
+    await assert.rejects(fetch(health, { signal: AbortSignal.timeout(1_000) }));
+    await assert.rejects(readFile(path.join(root, `pm-web-${port}.pid`)), { code: "ENOENT" });
+  }, () => createExtensionTestHarness(sourceExtension, { name: "pm-web", capabilities: ["commands", "schema"] }));
 });

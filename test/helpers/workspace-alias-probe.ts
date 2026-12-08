@@ -1,8 +1,9 @@
+import { singleCommandSlot, waitForProbe } from './probe.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdir, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
-import { evictPmClient, getPmClient, pinProjectStorage, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../../src/services/pm-runner.ts';
+import { assertProjectStorage, configureLocalOllamaSearch, ProjectStorageChangedError, evictPmClient, getPmClient, pinProjectStorage, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../../src/services/pm-runner.ts';
 
 /** Exercise physical identity across SDK, CLI, historical reads and both output formats without Git. */
 export async function workspaceAliasProbe(root: string): Promise<void> {
@@ -11,16 +12,26 @@ export async function workspaceAliasProbe(root: string): Promise<void> {
   const directory = path.join(root, 'owner', 'physical');
   const alias = path.join(root, 'owner', 'alias');
   const pmRoot = path.join(directory, '.agents', 'pm');
+  const trackerAlias = path.join(root, 'owner', 'tracker-alias');
+  const aliases = [directory, alias, path.relative(process.cwd(), alias), path.join(alias, 'nested', '..'), trackerAlias];
   try {
     await mkdir(directory, { recursive: true });
     await symlink(directory, alias, process.platform === 'win32' ? 'junction' : 'dir');
-    const trackerAlias = path.join(root, 'owner', 'tracker-alias');
     await mkdir(path.join(trackerAlias, '.agents'), { recursive: true });
     const client = (await getPmClient(pmRoot));
     await client.init('alias', { defaults: true, agentGuidance: 'skip' });
     await symlink(pmRoot, path.join(trackerAlias, '.agents', 'pm'), process.platform === 'win32' ? 'junction' : 'dir');
     const { item } = await client.create({ type: 'Task', title: 'Physical identity' });
-    const aliases = [directory, alias, path.relative(process.cwd(), alias), path.join(alias, 'nested', '..'), trackerAlias];
+    const pin = await pinProjectStorage(alias);
+    await assertProjectStorage(pin);
+    assert.ok(pin.entry.leafStamp);
+    const stale = { ...pin, entry: { ...pin.entry, leafStamp: { ...pin.entry.leafStamp, inode: '-1' } } };
+    await assert.rejects(configureLocalOllamaSearch(stale), ProjectStorageChangedError);
+    for (const directory of ['workspaceStamp', 'trackerStamp'] as const) {
+      const stamp = pin[directory];
+      assert.ok(stamp);
+      await assert.rejects(configureLocalOllamaSearch({ ...pin, [directory]: { ...stamp, inode: '-1' } }), ProjectStorageChangedError);
+    }
     for (const candidate of aliases.slice(0, -1)) assert.equal((await getPmClient(path.join(candidate, '.agents', 'pm'))), client);
     const trackerClient = (await getPmClient(path.join(trackerAlias, '.agents', 'pm')));
     assert.notEqual(trackerClient, client, 'shared tracker storage must retain distinct execution workspaces');
@@ -28,10 +39,7 @@ export async function workspaceAliasProbe(root: string): Promise<void> {
     assert.notEqual((await getPmClient(pmRoot)), client, 'alias eviction removes the physical cache entry');
     assert.equal((await getPmClient(path.join(trackerAlias, '.agents', 'pm'))), trackerClient, 'eviction preserves other execution workspaces');
 
-    for (const heldDirectory of aliases) {
-      let release!: () => void;
-      const held = runOnPinnedStorage(await pinProjectStorage(heldDirectory), () => new Promise<void>(resolve => { release = resolve; }));
-      await new Promise<void>(resolve => { setImmediate(resolve); });
+    for (const heldDirectory of aliases) await withStorageHold(heldDirectory, async release => {
       let completed = 0;
       const admissions: Promise<void>[] = [];
       /** Register one acknowledgement for each queued SDK, CLI or historical call. */
@@ -49,19 +57,20 @@ export async function workspaceAliasProbe(root: string): Promise<void> {
         runGetItemAt('owner', 'physical', item.id, '1', acknowledge()).then(result => { assert.equal(result.document.metadata.id, item.id); completed++; }),
       ];
       try {
-        await Promise.all(admissions);
+        await waitForProbe('physical alias admissions', Promise.all(admissions), Promise.all(calls));
         await new Promise<void>(resolve => { setImmediate(resolve); });
         assert.equal(completed, 0, 'no dispatch path may overtake a physical alias');
         const independent = runSerialized(path.join(root, 'independent'), async () => undefined);
-        const singleSlot = Number.parseInt(process.env.PM_WEB_PM_CONCURRENCY ?? '8', 10) === 1;
+        const singleSlot = singleCommandSlot();
         if (singleSlot) release();
-        await independent;
+        await waitForProbe('independent workspace command slot', independent);
         if (!singleSlot) assert.equal(completed, 0, 'independent work must not release the held alias queue');
-      } finally { release(); await held; await Promise.all(calls); }
-    }
-    for (const candidate of aliases) (await evictPmClient(path.join(candidate, '.agents', 'pm')));
+      } finally { release(); await Promise.allSettled(calls); }
+      await Promise.all(calls);
+    });
   } finally {
     if (previousRoot === undefined) delete process.env.PROJECTS_ROOT; else process.env.PROJECTS_ROOT = previousRoot;
+    for (const candidate of aliases) await evictPmClient(path.join(candidate, '.agents', 'pm'));
   }
   await workspaceCwdProbe(path.join(root, 'cwd-probe'));
   await storageSwitchProbe(path.join(root, 'storage-switch'));
@@ -120,6 +129,34 @@ async function retargetStorage(link: string, target: string): Promise<void> {
   await symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
+/** Reserve the physical queue before starting a probe, even if teardown releases it before entry. */
+async function withStorageHold<T>(workspace: string, probe: (release: () => void) => Promise<T>): Promise<T> {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const held = runOnPinnedStorage(await pinProjectStorage(workspace), () => gate);
+  try { return await probe(release); }
+  finally { release(); await held; }
+}
+
+/** Retarget after queue admission, releasing and joining the read on every exit path. */
+export async function readAcrossStorageSwitch<T>(workspace: string, label: string,
+  read: (admitted: () => void) => Promise<T>, retarget: () => Promise<void>): Promise<T> {
+  return withStorageHold(workspace, async release => {
+    let admit!: () => void, settled = false;
+    const admission = new Promise<void>(resolve => { admit = resolve; });
+    const pending = read(admit).finally(() => { settled = true; });
+    try {
+      await waitForProbe(`${label} admission`, admission, pending);
+      await retarget();
+      assert.equal(settled, false, `${label} followed the retargeted workspace`);
+    } finally {
+      release();
+      await Promise.allSettled([pending]);
+    }
+    return pending;
+  });
+}
+
 /** Packed SDK, CLI, JSON, TOON and historical reads must stay on the tracker captured at queue admission. */
 export async function storageSwitchProbe(root: string): Promise<void> {
   const previousRoot = process.env.PROJECTS_ROOT;
@@ -141,37 +178,17 @@ export async function storageSwitchProbe(root: string): Promise<void> {
     await symlink(storageA, logical, process.platform === 'win32' ? 'junction' : 'dir');
     for (const timeoutMs of [undefined, 30_000]) for (const jsonOutput of [false, true]) {
       await retargetStorage(logical, storageA);
-      const pin = (await pinProjectStorage(logical));
-      let release!: () => void;
-      const held = runOnPinnedStorage(pin, () => new Promise<void>(resolve => { release = resolve; }));
-      let settled = false;
-      let admitted!: () => void;
-      const admission = new Promise<void>(resolve => { admitted = resolve; });
-      const pending = runPm({ userId: 'owner', slug: 'slug', args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned: admitted }).then(result => { settled = true; return result; });
-      await admission;
-      await retargetStorage(logical, storageB);
-      assert.equal(settled, false, `json ${String(jsonOutput)} followed the retargeted workspace`);
-      release();
-      const result = await pending;
-      await held;
+      const result = await readAcrossStorageSwitch(logical, `${timeoutMs ? 'CLI' : 'SDK'} ${jsonOutput ? 'JSON' : 'TOON'}`,
+        onStoragePinned => runPm({ userId: 'owner', slug: 'slug', args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned }),
+        () => retargetStorage(logical, storageB));
       assert.equal(result.ok, true, result.stderr);
       assert.match(result.stdout, /Pinned target/);
       assert.doesNotMatch(result.stdout, /SWITCHED-TARGET/);
     }
     await retargetStorage(logical, storageA);
-    const pin = (await pinProjectStorage(logical));
-    let releaseHistory!: () => void;
-    const historyHeld = runOnPinnedStorage(pin, () => new Promise<void>(resolve => { releaseHistory = resolve; }));
-    let historySettled = false;
-    let historyAdmitted!: () => void;
-    const admission = new Promise<void>(resolve => { historyAdmitted = resolve; });
-    const historical = runGetItemAt('owner', 'slug', item.id, '1', historyAdmitted).then(result => { historySettled = true; return result; });
-    await admission;
-    await retargetStorage(logical, storageB);
-    assert.equal(historySettled, false, 'historical read followed the retargeted workspace');
-    releaseHistory();
-    assert.equal((await historical).document.metadata.title, 'Pinned target');
-    await historyHeld;
+    const historical = await readAcrossStorageSwitch(logical, 'historical read',
+      admitted => runGetItemAt('owner', 'slug', item.id, '1', admitted), () => retargetStorage(logical, storageB));
+    assert.equal(historical.document.metadata.title, 'Pinned target');
   } finally {
     for (const pmRoot of roots) (await evictPmClient(pmRoot));
     if (previousRoot === undefined) delete process.env.PROJECTS_ROOT; else process.env.PROJECTS_ROOT = previousRoot;

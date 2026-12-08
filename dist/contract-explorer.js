@@ -1,3 +1,4 @@
+import { ProjectReadError } from './services/project-read-error.js';
 import { assertInitializedTracker, getContracts, isMutationAction } from '@unbrained/pm-cli/sdk';
 /** Public-safe failures shared by SDK, HTTP and CLI. */
 export class ContractExplorerError extends Error {
@@ -71,7 +72,7 @@ export async function exploreContracts(adapter, options = {}) {
         return { version: 1, backend: adapter.kind, mode: 'review_only', total: selected.length, nextOffset: offset + limit < selected.length ? offset + limit : null, operations: selected.slice(offset, offset + limit), ...(schema ? { schema } : {}) };
     }
     catch (error) {
-        if (error instanceof ContractExplorerError)
+        if (error instanceof ContractExplorerError || error instanceof ProjectReadError)
             throw error;
         throw new ContractExplorerError('unavailable', 'Check backend connectivity, provider configuration and project access, then refresh capabilities.', 503);
     }

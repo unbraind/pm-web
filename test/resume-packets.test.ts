@@ -2,13 +2,13 @@ import { testTime } from "../scripts/test-time.ts";
 import { testDepth } from "./support/depth.ts";
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
-import { mkdtemp, rm, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, rename, rm, mkdir, writeFile, readFile, symlink, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { PmClient, readHistoryEntries, getHistoryPath, listMutationEvents, type UpdateCommandOptions } from '@unbrained/pm-cli/sdk';
-import { AgentContextClient, AgentContextError, type AgentContextPacket, type ResumePacket } from '../src/agent-context.ts';
+import { AgentContextClient, AgentContextError, type AgentContextInput, type AgentContextPacket, type ResumePacket } from '../src/agent-context.ts';
 import { buildResumePacket, type ResumeBinding } from '../src/services/resume-packets.ts';
 import { getAgentContext, publishAgentContext, revokeAgentContext } from '../src/services/agent-context.ts';
 import { verifyProjectAccess } from '../src/routes/projects.ts';
@@ -20,20 +20,23 @@ import { ProjectFixtureResources, ensureSchema, seedUser, seedProject, seedUserS
 
 const exec = promisify(execFile);
 /** Real SDK tracker plus real persisted consent, isolated from Git and every hosted service. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, sharedRoot = false) {
   const resources = new ProjectFixtureResources(t);
   await ensureSchema();
-  const cwd = await resources.directory('resume-packet-');
+  if (!sharedRoot) await resources.directory('resume-packet-', true);
+  const owner = await resources.user(), viewer = await resources.user();
+  const project = await seedProject(owner.id); await seedUserShare(project.id, viewer.id, 'view');
+  const cwd = getProjectDir(owner.id, project.slug);
+  await mkdir(cwd, { recursive: true });
   const pmRoot = path.join(cwd, '.agents', 'pm');
   const pm = new PmClient({ cwd, pmRoot, noExtensions: true });
   await pm.init('resume', { defaults: true, agentGuidance: 'skip' });
   const a = (await pm.create({ type: 'Task', title: 'Selected', description: 'Synthetic', id: 'resume-one' })).item.id;
   const b = (await pm.create({ type: 'Task', title: 'Related', description: 'Synthetic', id: 'resume-two' })).item.id;
   const foreign = (await pm.create({ type: 'Task', title: 'Unselected', description: 'Synthetic', id: 'resume-foreign' })).item.id;
-  const owner = await resources.user(), viewer = await resources.user();
-  const project = await seedProject(owner.id); await seedUserShare(project.id, viewer.id, 'view');
   const other = await resources.user();
-  const scope = await publishAgentContext(project.id, owner.id, { agent: 'synthetic', question: 'What changed for this delivery?', items: [a, b], viewers: [viewer.id], consent: true, receipts: [], gaps: [] });
+  const input: AgentContextInput = { agent: 'synthetic', question: 'What changed for this delivery?', items: [a, b], viewers: [viewer.id], consent: true, receipts: [], gaps: [] };
+  const scope = await publishAgentContext(project.id, owner.id, input);
   const binding: ResumeBinding = { project: project.id, principal: viewer.id, id: scope.id, revision: scope.revision };
   /** Check both live project membership and exact persisted consent before any source read. */
   const authorize = async (): Promise<AgentContextPacket> => {
@@ -42,7 +45,7 @@ async function fixture(t: TestContext) {
   };
   /** Route every test read through the production service and live authorization. */
   const resume = (cursor?: string, budget?: number, step?: (name: string) => Promise<void>) => buildResumePacket(pmRoot, binding, { cursor, budget }, authorize, step);
-  return { cwd, pmRoot, pm, a, b, foreign, owner, viewer, other, project, scope, binding, authorize, resume };
+  return { cwd, pmRoot, pm, a, b, foreign, owner, viewer, other, project, input, scope, binding, authorize, resume };
 }
 /** Require typed refusals with actionable remedies instead of treating failure as an empty delta. */
 function refusal(code: AgentContextError['code']) { return (error: unknown) => error instanceof AgentContextError && error.code === code && error.remedy.length > 10; }
@@ -132,9 +135,26 @@ test('revocation and revision replacement win at every asynchronous transition b
   assert.deepEqual((await f.pm.get(f.foreign, { depth: 'full' })).item.title, 'Unselected');
 });
 
+test('standalone exact resume refuses a byte-identical tracker replacement during final consent', async t => {
+  const f = await fixture(t);
+  let finishing = false;
+  let finalChecks = 0;
+  await assert.rejects(buildResumePacket(f.pmRoot, f.binding, {}, async () => {
+    const packet = await f.authorize();
+    if (finishing && ++finalChecks === 2) {
+      const previous = `${f.pmRoot}-previous`;
+      await rename(f.pmRoot, previous);
+      await cp(previous, f.pmRoot, { recursive: true });
+    }
+    return packet;
+  }, async step => { if (step === 'before-final-authorization') finishing = true; }), refusal('reorientation_required'));
+  assert.equal(finalChecks, 2);
+});
+
 test('seeded model sequences round-trip resume state, older inputs, native whitespace and relationships through SDK reads', { timeout: testTime(900000) }, async t => {
+  await new ProjectFixtureResources(t).directory('resume-model-', true);
   const fixtures: Awaited<ReturnType<typeof fixture>>[] = [];
-  for (let i = 0; i < 10; i++) fixtures.push(await fixture(t));
+  for (let i = 0; i < 10; i++) fixtures.push(await fixture(t, true));
   const server = await startApp(); t.after(() => server.close());
   const scopes = fixtures.map(f => f.scope);
   const clients = fixtures.map(f => new AgentContextClient(server.url('/'), signToken({ userId: f.owner.id, email: f.owner.email })));
@@ -181,12 +201,7 @@ test('seeded model sequences round-trip resume state, older inputs, native white
 
 test('authenticated SDK and native TOON/JSON command work without git; revoked access cannot retrieve a packet', async t => {
   const f = await fixture(t);
-  const savedRoot = process.env.PROJECTS_ROOT; process.env.PROJECTS_ROOT = path.join(f.cwd, 'projects');
-  t.after(() => { if (savedRoot === undefined) delete process.env.PROJECTS_ROOT; else process.env.PROJECTS_ROOT = savedRoot; });
   const server = await startApp(); t.after(() => server.close());
-  const root = getProjectDir(f.owner.id, f.project.slug);
-  await mkdir(path.dirname(root), { recursive: true }); await symlink(f.cwd, root, 'dir');
-  t.after(() => rm(root, { force: true }));
   const token = signToken({ userId: f.viewer.id, email: f.viewer.email });
   const sdk = new AgentContextClient(server.url('/'), token);
   const baseline = await sdk.resume(f.project.id, f.scope.id, f.scope.revision);
@@ -210,6 +225,50 @@ test('authenticated SDK and native TOON/JSON command work without git; revoked a
   const raw = await listMutationEvents({ pmRoot: f.pmRoot, item: f.foreign }); assert.equal(raw.count, 1);
 });
 
+
+/** Start HTTP on a real synthetic project and bind its publisher and audience clients. */
+async function publicationFixture(t: TestContext) {
+  const f = await fixture(t);
+  const server = await new ProjectFixtureResources(t).server();
+  const connect = (user: typeof f.owner) => new AgentContextClient(server.url('/'), signToken({ userId: user.id, email: user.email }));
+  return { ...f, publisher: connect(f.owner), recipient: connect(f.viewer) };
+}
+
+test('publishing shorthand admits canonical history and resumes its changes', async t => {
+  const f = await publicationFixture(t);
+  const { item } = await f.pm.create({ title: 'Shorthand evidence', id: 'resume-1' });
+  assert.equal((await f.pm.get('1')).item.id, item.id);
+  assert.deepEqual(await versions(f.pmRoot, [item.id, '1']), new Map([[item.id, 1], ['1', 0]]));
+  const schema = path.join(f.pmRoot, 'extensions', 'synthetic-context-schema');
+  await mkdir(schema, { recursive: true });
+  await writeFile(path.join(schema, 'manifest.json'), JSON.stringify({
+    name: 'synthetic-context-schema', version: '1.0.0', entry: './index.mjs', capabilities: ['schema'],
+    contributions: { schema_version: 1, item_types: ['SyntheticContextRecord'] },
+  }));
+  await writeFile(path.join(schema, 'index.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync(new URL('./activated', import.meta.url), 'activated');");
+
+  const scope = await f.publisher.publish(f.project.id, { ...f.input, items: ['1'] });
+  const baseline = await f.recipient.resume(f.project.id, scope.id, scope.revision);
+  assert.equal(baseline.phase, 'admitted');
+  assert.equal(baseline.receipt.baselineEvents, 1);
+  assert.deepEqual(scope.items, [item.id]);
+  await assert.rejects(f.publisher.publish(f.project.id, { ...f.input, items: ['1', item.id] }, scope), refusal('invalid_input'));
+  assert.deepEqual((await f.recipient.get(f.project.id, scope.id, scope.revision)).items, [item.id]);
+  await f.pm.update(item.id, { title: 'Changed shorthand evidence' });
+  assert.deepEqual(identities(await f.recipient.resume(f.project.id, scope.id, scope.revision, baseline.cursor)), [`${item.id}:2`]);
+  await assert.rejects(stat(path.join(schema, 'activated')), { code: 'ENOENT' });
+});
+
+test('publishing an unknown item refuses the entire packet and leaves the previous revision intact', async t => {
+  const f = await publicationFixture(t);
+  const selection = { ...f.input, items: [f.a, 'resume-unknown'] };
+  /** Keep missing item lookups distinct from hidden packets and storage failures. */
+  const invalidSelection = (error: unknown) => refusal('invalid_input')(error) && (error as AgentContextError).status === 400;
+  await assert.rejects(f.publisher.publish(f.project.id, selection), invalidSelection);
+  await assert.rejects(f.publisher.publish(f.project.id, selection, f.scope), invalidSelection);
+  assert.deepEqual((await f.publisher.list(f.project.id)).packets.map(packet => packet.id), [f.scope.id]);
+  assert.deepEqual(await f.publisher.get(f.project.id, f.scope.id, f.scope.revision), f.scope);
+});
 
 test('bounded scopes, budget refusals and empty cursors never silently admit a fresh baseline', async t => {
   const f = await fixture(t);

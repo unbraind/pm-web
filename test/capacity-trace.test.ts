@@ -121,3 +121,12 @@ test("capacity report reproduces the untraced primary ladder with a fresh output
   assert.deepEqual(options.rungs, [100, 1000, 3000]);
   assert.ok(commands.some((line) => line.includes("--trace true")));
 });
+
+test("the built authorized mutation reader retains the route-classification probe", async () => {
+  const built = await readFile(new URL("../dist/routes/pm.js", import.meta.url), "utf8");
+  const url = "file:///synthetic/dist/routes/pm.js";
+  const instrumented = instrumentCapacityModule(url, built);
+  assert.match(instrumented, /capacityReadStarted[^;]+;\s+const page = await reader\.mutationPage/);
+  assert.match(instrumented, /"route-classified", event\.item_id, \{ start: capacityReadStarted \}/);
+  assert.throws(() => instrumentCapacityModule(url, built.replace("const page = await reader.mutationPage", "const page = await otherReader")), /source anchor changed/);
+});

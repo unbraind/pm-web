@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { deferred } from './helpers/deferred.ts';
 import { FixtureResources } from './helpers/fixture-resources.ts';
 
 test('resource ownership survives every acquisition and cleanup failure boundary', async t => {
@@ -24,4 +25,39 @@ test('resource ownership survives every acquisition and cleanup failure boundary
     await scope.close();
     assert.equal(disposed.length, failure, 'no resource is disposed twice');
   }
+});
+
+test('teardown waits for concurrent acquisitions and refuses to return a disposed resource', async () => {
+  const scope = new FixtureResources();
+  const late = deferred<string>(), unavailable = deferred<string>();
+  const disposed: string[] = [];
+  await scope.acquire(async () => 'first', value => { disposed.push(value); });
+  const interrupted = scope.acquire(() => late.promise, value => { disposed.push(value); });
+  const failed = scope.acquire(async () => { await unavailable.promise; throw new Error('creation failed'); }, () => assert.fail());
+  const closing = scope.close(), concurrent = scope.close();
+  let closed = false;
+  void concurrent.then(() => { closed = true; });
+  unavailable.resolve('ready');
+  await assert.rejects(failed, /creation failed/);
+  assert.equal(closed, false, 'close returned before the pending acquisition');
+  late.resolve('late');
+  await assert.rejects(interrupted, /teardown interrupted acquisition/);
+  await Promise.all([closing, concurrent, scope.close()]);
+  assert.deepEqual(disposed, ['late', 'first']);
+  await assert.rejects(scope.acquire(() => assert.fail('create ran after close'), () => assert.fail()), /scope is closed/);
+  assert.throws(() => scope.defer(() => {}), /scope is closed/);
+});
+
+test('teardown drains disposers registered by another cleanup before closing the server', async () => {
+  const scope = new FixtureResources();
+  const disposed: string[] = [];
+  scope.defer(() => { disposed.push('server'); });
+  scope.defer(async () => {
+    await Promise.resolve();
+    scope.defer(() => { disposed.push('first connection'); });
+    scope.defer(() => { disposed.push('second connection'); });
+  });
+  await scope.close();
+  assert.deepEqual(disposed, ['second connection', 'first connection', 'server']);
+  assert.throws(() => scope.defer(() => {}), /scope is closed/);
 });

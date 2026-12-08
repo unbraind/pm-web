@@ -1,7 +1,7 @@
 import { testTime } from "./test-time.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -189,8 +189,11 @@ try {
     const missingLinks = missingPackedDocumentLinks(packedFiles, file => readFileSync(join(installedRoot, file), 'utf8'));
     if (missingLinks.length > 0) throw new Error(`Packed documentation has missing targets: ${missingLinks.join(', ')}`);
     assertPackedMarkdownMatches(packedFiles, file => readFileSync(join(installedRoot, file), 'utf8'), file => readFileSync(join(repoRoot, file), 'utf8'));
+    // npm initializes CommonJS projects. Both generated probe modules must opt into ESM.
     const aliasProbe = readFileSync(join(repoRoot, 'test/helpers/workspace-alias-probe.ts'), 'utf8')
-      .replace('../../src/services/pm-runner.ts', '@unbrained/pm-web/dist/services/pm-runner.js');
+      .replace('../../src/services/pm-runner.ts', '@unbrained/pm-web/dist/services/pm-runner.js')
+      .replace("'./probe.ts'", "'./probe.mts'");
+    copyFileSync(join(repoRoot, 'test/helpers/probe.ts'), join(scenarioRoot, 'probe.mts'));
     const probeFile = join(scenarioRoot, 'workspace-alias-probe.mts');
     writeFileSync(probeFile, `${aliasProbe}\nawait workspaceAliasProbe(process.argv[2]);\n`);
     run(scenario.manager === 'bun' ? bunCommand : process.execPath, [probeFile, join(scenarioRoot, 'alias-tracker')], scenarioRoot, scenarioEnvironment);
@@ -286,6 +289,17 @@ try {
       const serverRequire = createRequire(consumerRequire.resolve("@unbrained/pm-web/package.json"));
       const { PmClient: EvidenceClient } = serverRequire("@unbrained/pm-cli/sdk");
       const { cite } = serverRequire("pm-evidence");
+      const { readDirectoryHistory, readDirectoryHistoryWindow } = await import("@unbrained/pm-web/dist/services/project-history.js");
+      const { readNativeItemHistoryPage } = await import("@unbrained/pm-web/dist/services/item-history.js");
+      const history = await readDirectoryHistory(pmRoot, plan.item.id, true);
+      assert.ok(history.bytes > 0 && history.entries.length > 1);
+      const activity = await readNativeItemHistoryPage(window => readDirectoryHistoryWindow(pmRoot, plan.item.id, window), "packed-scope", plan.item.id, { limit: "1" }, "item-history");
+      assert.equal(activity.history[0].index, history.entries.length);
+      assert.ok(activity.next_cursor);
+      const prior = await readNativeItemHistoryPage(window => readDirectoryHistoryWindow(pmRoot, plan.item.id, window), "packed-scope", plan.item.id, { limit: "1", cursor: activity.next_cursor }, "item-history");
+      assert.equal(prior.history[0].index, history.entries.length - 1);
+      await assert.rejects(readDirectoryHistory(pmRoot, plan.item.id, false, { events: 0, bytes: history.bytes }), /authoritative read limit/);
+      await assert.rejects(readDirectoryHistory(pmRoot, plan.item.id, false, { events: history.entries.length, bytes: history.bytes - 1 }), /authoritative read limit/);
       const evidenceClient = new EvidenceClient({ cwd: process.cwd(), pmRoot, noExtensions: true, author });
       const evidenceItem = await evidenceClient.create({ type: "Task", title: "Packed source authorization", unset: ["parent", "assignee", "goal", "objective", "sprint", "release"] });
       const privateMarker = "SYNTHETIC_PACKED_PRIVATE_BYTES";

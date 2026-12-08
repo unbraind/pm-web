@@ -12,7 +12,7 @@ export interface ContractAdapter {
 }
 /** Public-safe failures shared by SDK, HTTP and CLI. */
 export declare class ContractExplorerError extends Error {
-    readonly code: 'invalid_input' | 'unsupported' | 'unavailable' | 'view_only' | 'not_found';
+    readonly code: 'invalid_input' | 'unsupported' | 'unavailable' | 'view_only' | 'not_found' | 'conflict';
     readonly remedy: string;
     readonly status: number;
     /** Construct a stable refusal without including provider exception text. */

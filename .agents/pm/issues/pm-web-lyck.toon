@@ -1,0 +1,14 @@
+id: pm-web-lyck
+title: Keep physical custom-template coordinates out of the web response
+description: "The pinned SDK template detail includes a physical path for tracker-local templates and the web route forwards it. Decide on a compatible project-relative identifier or omit the path, then prove no host coordinates leave the response using a synthetic custom template. This is separate from route preflight classification."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-07T01:01:00.780Z"
+updated_at: "2026-12-07T01:01:29.747Z"
+author: codex-sol
+files[2]{path,scope}:
+  src/routes/pm.ts,project
+  src/services/authorized-project-reads.ts,project
+body: ""

@@ -1,6 +1,7 @@
-/** Bounded browser history summaries over the host's explicit full projection. */
+/** Bounded browser activity summaries over exact SDK history snapshots. */
 import { createHash } from 'node:crypto';
-import { EXIT_CODE, type PmRunResult } from './pm-runner.ts';
+import type { HistoryWindowRequest, ProjectHistoryWindow } from './project-history.ts';
+import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
 
 /** One patch-free activity row; index is the stable physical stream position. */
 export interface ItemHistoryRow {
@@ -67,10 +68,11 @@ function digest(value: unknown): string {
 }
 
 /** Require the documented page size before any host read. */
-export function itemHistoryLimit(value: unknown): number {
+export function itemHistoryLimit(value: unknown, kind: 'item-history' | 'workspace-history'): number {
   if (value === undefined) return 50;
-  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > 100) {
-    throw new ItemHistoryError(400, 'invalid_history_limit', 'History limit must be an integer from 1 to 100.', 'Use limit=50 or another integer from 1 to 100.');
+  const { maxRows } = PROJECT_READ_POLICIES[kind];
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value) || Number(value) > maxRows) {
+    throw new ItemHistoryError(400, 'invalid_history_limit', `History limit must be an integer from 1 to ${maxRows}.`, `Use limit=50 or another integer from 1 to ${maxRows}.`);
   }
   return Number(value);
 }
@@ -88,58 +90,27 @@ function decodeCursor(value: unknown, scope: string): HistoryCursor | undefined 
   }
 }
 
-/** Translate host failures to typed safe refusals rather than silently returning no history. */
-async function readRows(run: (args: string[]) => Promise<PmRunResult>, itemId: string, limit: number): Promise<ItemHistoryRow[]> {
-  // pm-cli GH-1617 (2026.10.30) made display order explicit per projection with
-  // a --order option. This route's contract is a chronological page (see
-  // ItemHistoryPage.order), so request oldest_first explicitly instead of
-  // relying on the --full mode default staying oldest_first across hosts.
-  const result = await run(['history', itemId, '--full', '--diff', '--limit', String(limit), '--order', 'oldest_first']);
-  if (!result.ok) {
-    if (result.exitCode === EXIT_CODE.NOT_FOUND) throw new ItemHistoryError(404, 'history_not_found', 'The item history was not found.', 'Refresh the item list and select an existing item.');
-    throw new ItemHistoryError(503, 'history_unavailable', 'Item history is temporarily unavailable.', 'Retry after checking tracker availability and history integrity.');
-  }
-  if (!result.parsed || typeof result.parsed !== 'object') return invalidProjection();
-  const data = result.parsed as Record<string, unknown>;
-  if (data.compact !== false || !Array.isArray(data.history) || !Array.isArray(data.diff) || data.diff.length !== data.history.length) return invalidProjection();
-  return normalizeItemHistory(result.parsed);
-}
-
 /** Refuse a changed physical stream rather than skipping or duplicating entries after compaction. */
 function staleCursor(): never {
   throw new ItemHistoryError(409, 'history_cursor_stale', 'History changed since this page was loaded.', 'Restart from the latest history page without a cursor.');
 }
 
-/**
- * Read latest entries with a limit and page backwards by physical stream index.
- * Supported hosts have no backwards history cursor: older pages re-read only
- * the required latest suffix. The HTTP response always has at most limit rows
- * with bounded strings and no patches. A head probe only sizes the suffix:
- * the suffix itself must prove complete coverage of the requested interval.
- */
-export async function readItemHistoryPage(run: (args: string[]) => Promise<PmRunResult>, itemId: string, projectId: string, query: { limit?: unknown; cursor?: unknown }): Promise<ItemHistoryPage> {
-  const limit = itemHistoryLimit(query.limit);
-  const scope = digest([projectId, itemId]);
+/** Project a bounded exact stream window into the chronological patch-free wire shape. */
+export async function readNativeItemHistoryPage(read: (request: HistoryWindowRequest) => Promise<ProjectHistoryWindow>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage> {
+  const limit = itemHistoryLimit(query.limit, kind);
+  const scope = digest([scopeKey, itemId]);
   const cursor = decodeCursor(query.cursor, scope);
-  let readLimit = limit;
-  if (cursor) {
-    const head = (await readRows(run, itemId, 1)).at(-1);
-    if (!head || head.index < cursor.before) return staleCursor();
-    readLimit = head.index - cursor.before + 1 + limit;
-  }
-  let rows = await readRows(run, itemId, readLimit);
-  if (cursor) {
-    const boundary = rows.find(row => row.index === cursor.before);
-    if (!boundary || digest(boundary) !== cursor.anchor) return staleCursor();
-    rows = rows.filter(row => row.index < cursor.before);
-    const start = Math.max(1, cursor.before - limit);
-    const page = rows.slice(-limit);
-    // Appends can leave the boundary present while pushing some or all older
-    // rows out of the suffix. Never certify that partial snapshot as a page.
-    if (page.length !== cursor.before - start || page.some((row, offset) => row.index !== start + offset)) return staleCursor();
-  }
-  const history = rows.slice(-limit);
-  const first = history[0];
-  const has_more = Boolean(first && first.index > 1);
-  return { history, order: 'oldest_first', has_more, next_cursor: has_more ? Buffer.from(JSON.stringify({ scope, before: first.index, anchor: digest(first) })).toString('base64url') : null };
+  const { entries, start, anchor, nextAnchor } = await read({ limit, before: cursor?.before });
+  if (cursor && anchor !== cursor.anchor) return staleCursor();
+  const history = entries.map((entry, offset) => ({
+    index: start + offset + 1,
+    timestamp: entry.ts.slice(0, 64),
+    action: entry.op.slice(0, 128),
+    author: entry.author.slice(0, 128),
+    ...(typeof entry.message === 'string' && entry.message ? { message: entry.message.slice(0, 512) } : {}),
+  }));
+  return {
+    history, order: 'oldest_first', has_more: nextAnchor !== undefined,
+    next_cursor: nextAnchor === undefined ? null : Buffer.from(JSON.stringify({ scope, before: start + 1, anchor: nextAnchor })).toString('base64url'),
+  };
 }

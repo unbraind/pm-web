@@ -6,13 +6,17 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import fs, { existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PmClient, readSettingsWithMetadata } from '@unbrained/pm-cli/sdk';
 import { pool } from '../src/db.ts';
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from '../src/services/authorized-project-reads.ts';
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
+import { readAcrossStorageSwitch } from './helpers/workspace-alias-probe.ts';
+import { waitForProbe } from './helpers/probe.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
@@ -75,7 +79,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
   const settings = await readFile(path.join(pmRoot, 'settings.json'));
   const history = await readFile(path.join(pmRoot, 'history', `${item.id}.jsonl`));
   assert.equal(existsSync(path.join(cwd, '.git')), false);
-  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
+  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, `history/${item.id}`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
     await t.test(endpoint, async () => {
       await rm(marker, { force: true });
       const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
@@ -102,7 +106,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
 /** Returning cached capabilities never returns cached authorization or item values. */
 test('read bindings isolate principals and grants while observing independent SDK writes', async t => {
   const { viewer, owner, outsider, project, pmRoot, item, client } = await fixture(t);
-  const capture = (principal: string) => readAuthorizedProject(principal, project.id, async reader => {
+  const capture = (principal: string) => readAuthorizedProject(principal, project.id, 'item-folders', async reader => {
     assert.equal((await reader.get(item.id)).item.id, item.id);
     return reader;
   });
@@ -114,7 +118,7 @@ test('read bindings isolate principals and grants while observing independent SD
   await pool.query("UPDATE pm_project_shares SET permission='edit' WHERE project_id=$1", [project.id]);
   const editor = await capture(viewer.id);
   assert.notEqual(editor, first, 'a changed effective grant must select a different binding');
-  await readAuthorizedProject(viewer.id, project.id, async reader => {
+  await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     await change('update-item', pmRoot, item.id);
     assert.equal((await reader.get(item.id)).item.title, 'Changed by independent writer');
     assert.equal((await reader.at(item.id, '1')).document.metadata.title, item.title);
@@ -123,7 +127,7 @@ test('read bindings isolate principals and grants while observing independent SD
   assert.equal((await client.get(item.id)).item.title, 'Changed by independent writer');
   await change('revoke', project.id, viewer.id);
   let readCalled = false;
-  await assert.rejects(readAuthorizedProject(viewer.id, project.id, async () => { readCalled = true; }), error => error instanceof ProjectReadError && error.status === 404);
+  await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async () => { readCalled = true; }), error => error instanceof ProjectReadError && error.status === 404);
   assert.equal(readCalled, false, 'cached bindings must never bypass revoked access');
 });
 
@@ -133,7 +137,7 @@ test('reader capabilities expire when their owning callback settles', async t =>
   for (const outcome of ['success', 'failure', 'revoked']) {
     await seedUserShare(project.id, viewer.id, 'view');
     let captured!: ProjectItemReader;
-    const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+    const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
       captured = reader;
       assert.equal((await reader.get(item.id)).item.id, item.id);
       await reader.complete();
@@ -159,7 +163,7 @@ test('reads discard results when authorization or storage binding changes in fli
   for (const action of ['downgrade', 'rebind', 'revoke']) {
     await t.test(action, async () => {
       await pool.query("UPDATE pm_project_shares SET permission='edit' WHERE project_id=$1", [project.id]);
-      await assert.rejects(readAuthorizedProject(viewer.id, project.id, async reader => {
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
         const result = await reader.get(item.id);
         await change(action, project.id, viewer.id);
         return result;
@@ -217,12 +221,12 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
       admissions[index]!.resolve();
     })));
   try {
-    await metadataReady.promise;
+    await waitForProbe('alias metadata discovery', metadataReady.promise, queued);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(admittedEarly, false, 'no alias may be admitted while its metadata resolution is held');
     metadataReleased = true;
     releaseMetadata.resolve();
-    await Promise.all(admissions.map(admission => admission.promise));
+    await waitForProbe('directory alias admissions', Promise.all(admissions.map(a => a.promise)), queued);
     await change('update-item', pmRoot, item.id);
     assert.equal(entered, false, 'resolved read binding overtook the existing relative-root queue');
   } finally {
@@ -233,19 +237,128 @@ test('directory bindings serialize physical, relative and symlink aliases of a n
   }
 });
 
+/** Queue one read behind its physical tracker, change its fixture, and verify the callback stayed blocked. */
+async function assertQueuedStorageRefusal(cwd: string, principal: string, projectId: string, changeStamp: () => void): Promise<void> {
+  let called = false;
+  const release = deferred<void>(), selected = deferred<void>();
+  const hold = runOnPinnedStorage(await pinProjectStorage(cwd), () => release.promise);
+  const result = readAuthorizedProject(principal, projectId, 'item-folders', async () => { called = true; }, selected.resolve);
+  const refused = assert.rejects(result, error => error instanceof ProjectReadError && error.status === 409);
+  try {
+    await waitForProbe('authorized read admission', selected.promise, refused);
+    changeStamp();
+  } finally { release.resolve(); await Promise.allSettled([hold, refused]); }
+  await hold;
+  await refused;
+  assert.equal(called, false);
+}
+
+/** Recreated directory metadata invalidates queued authority even when both path strings stay identical. */
+test('authorized reads refuse changed admission stamps before invoking the reader', async t => {
+  const { viewer, project, cwd } = await fixture(t);
+  let admitted = false;
+  reportChangedInode(t, cwd, () => admitted);
+  await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { admitted = true; });
+});
+
+/** An unchanged alias is valid, but neither of its resolved directories may change identity while queued. */
+test('authorized reads refuse changed identities behind unchanged directory aliases', async t => {
+  const { root, cwd, viewer, project, item } = await fixture(t);
+  const workspace = path.join(root, 'workspace-target');
+  const tracker = path.join(root, 'tracker-target');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await rename(cwd, workspace);
+  await symlink(workspace, cwd, linkType);
+  const trackerLink = path.join(workspace, '.agents', 'pm');
+  await rename(trackerLink, tracker);
+  await symlink(tracker, trackerLink, linkType);
+  assert.equal(await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => (await reader.get(item.id)).item.id), item.id);
+
+  for (const [label, directory] of [['workspace', workspace], ['tracker', tracker]] as const) {
+    await t.test(label, async t => {
+      let changed = false;
+      reportChangedInode(t, directory, () => changed);
+      await assertQueuedStorageRefusal(cwd, viewer.id, project.id, () => { changed = true; });
+      changed = false;
+      await assert.rejects(readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
+        const id = (await reader.get(item.id)).item.id;
+        changed = true;
+        return id;
+      }), error => error instanceof ProjectReadError && error.status === 409);
+    });
+  }
+});
+
+/** Verify the transport maps a pin conflict to the documented status with no item body. */
+test('GET reports changed admission stamps as HTTP 409', async t => {
+  const { viewer, project, cwd, server, item } = await fixture(t);
+  let observations = 0;
+  reportChangedInode(t, cwd, () => ++observations > 1);
+  const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/get/${item.id}`);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+});
+
+/** Simulate a changed tracker only after the scoped complete read reaches settings metadata. */
+test('complete reads report tracker changes during the scoped operation as HTTP 409', async t => {
+  const { viewer, project, pmRoot, server } = await fixture(t);
+  const settings = path.join(fs.realpathSync(pmRoot), 'settings.json');
+  // The board also reads contracts before calling complete().
+  for (const [endpoint, precedingReads] of [['search?q=needle', 1], ['board', 2], ['export', 1], ['calendar.ics', 1]] as const) {
+    for (const method of ['GET', 'HEAD']) {
+      await t.test(`${method} ${endpoint}`, async t => {
+        let settingsObserved = false;
+        let completedSettingsReads = 0;
+        let changed = false;
+        reportChangedInode(t, pmRoot, () => {
+          if (settingsObserved) {
+            completedSettingsReads++;
+            settingsObserved = false;
+          }
+          return changed;
+        });
+        const observedStat = t.mock.method(fs.promises, 'stat', new Proxy(fs.promises.stat, {
+          async apply(target, receiver, args) {
+            const result = await Reflect.apply(target, receiver, args);
+            if (String(args[0]) === settings) {
+              if (completedSettingsReads === precedingReads) changed = true;
+              settingsObserved = true;
+            }
+            return result;
+          },
+        }));
+        // SDK cache validation samples the settings stat even on a cache hit.
+        syncBuiltinESMExports();
+        try {
+          const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`, { method });
+          assert.equal(changed, true, 'both the preflight and the scoped settings reads ran');
+          assert.equal(response.status, 409);
+          assert.equal(response.headers.get('cache-control'), 'no-store, private');
+          if (method === 'GET') assert.deepEqual(await response.json(), { error: 'Project access changed; retry the read.' });
+          else assert.equal(await response.text(), '');
+        } finally {
+          observedStat.mock.restore();
+          syncBuiltinESMExports();
+        }
+      });
+    }
+  }
+});
+
 /** Initial authorization does not permit storage reads after a separately committed queued revocation. */
 test('revocation while an authorized read is queued prevents its storage callback', async t => {
   const { viewer, project, cwd, item } = await fixture(t);
-  let release!: () => void, selected!: () => void;
-  const held = runOnPinnedStorage(await pinProjectStorage(cwd), () => new Promise<void>(resolve => { release = resolve; }));
+  let selected!: () => void;
+  const gate = deferred<void>();
+  const held = runOnPinnedStorage(await pinProjectStorage(cwd), () => gate.promise);
   const authorized = new Promise<void>(resolve => { selected = resolve; });
   let called = false;
-  const pending = readAuthorizedProject(viewer.id, project.id, async reader => { called = true; return reader.get(item.id); }, selected);
+  const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => { called = true; return reader.get(item.id); }, selected);
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
   try {
-    await authorized;
+    await waitForProbe('authorized read admission', authorized, refused);
     await change('revoke', project.id, viewer.id);
-  } finally { release(); }
+  } finally { gate.resolve(); await Promise.allSettled([held, refused]); }
   await held;
   await refused;
   assert.equal(called, false, 'final authorization alone must not allow the storage callback to run');
@@ -317,7 +430,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
     const started = new Promise<void>(resolve => { ready = resolve; });
     let continueRead!: () => void;
     const switched = new Promise<void>(resolve => { continueRead = resolve; });
-    const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+    const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
       ready();
       await switched;
       if (method === 'get') seen = (await reader.get(item.id)).item.title ?? '';
@@ -325,9 +438,10 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
       else seen = (await reader.complete()).items.find(row => row.id === item.id)?.title ?? '';
       return seen;
     });
-    await started;
-    await retarget(cwd, storageB);
-    continueRead();
+    try {
+      await waitForProbe(`authorized ${method} read`, started, pending);
+      await retarget(cwd, storageB);
+    } finally { continueRead(); await Promise.allSettled([pending]); }
     await assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 409, method);
     assert.equal(seen, item.title, method);
     assert.notEqual(seen, 'SWITCHED-TARGET', method);
@@ -335,19 +449,19 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
 
   await retarget(cwd, storageA);
   const admitted = (await pinProjectStorage(cwd));
-  let release!: () => void;
-  const held = runOnPinnedStorage(admitted, () => new Promise<void>(resolve => { release = resolve; }));
+  const gate = deferred<void>();
+  const held = runOnPinnedStorage(admitted, () => gate.promise);
   let entered = false;
   let selected!: () => void;
   const authorized = new Promise<void>(resolve => { selected = resolve; });
-  const queued = readAuthorizedProject(viewer.id, project.id, async () => { entered = true; return 1; }, selected);
+  const queued = readAuthorizedProject(viewer.id, project.id, 'item-folders', async () => { entered = true; return 1; }, selected);
   const refused = assert.rejects(queued, error => error instanceof ProjectReadError && error.status === 409);
   try {
-    await authorized;
+    await waitForProbe('authorized read admission', authorized, refused);
     await retarget(cwd, storageB);
     await new Promise<void>(resolve => { setImmediate(resolve); });
     assert.equal(entered, false, 'queued read followed the new target while holding the old tracker queue');
-  } finally { release(); }
+  } finally { gate.resolve(); await Promise.allSettled([held, refused]); }
   await held;
   await refused;
   assert.equal(entered, false);
@@ -368,66 +482,36 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
   const trackerStarted = new Promise<void>(resolve => { trackerReady = resolve; });
   let trackerContinue!: () => void;
   const trackerSwitched = new Promise<void>(resolve => { trackerContinue = resolve; });
-  const trackerRead = readAuthorizedProject(viewer.id, project.id, async reader => {
+  const trackerRead = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     trackerReady();
     await trackerSwitched;
     trackerSeen = (await reader.get(item.id)).item.title ?? '';
     return trackerSeen;
   });
-  await trackerStarted;
-  await retarget(path.join(storageA, '.agents', 'pm'), trackerB);
-  trackerContinue();
+  try {
+    await waitForProbe('authorized tracker read', trackerStarted, trackerRead);
+    await retarget(path.join(storageA, '.agents', 'pm'), trackerB);
+  } finally { trackerContinue(); await Promise.allSettled([trackerRead]); }
   await assert.rejects(trackerRead, error => error instanceof ProjectReadError && error.status === 409);
   assert.equal(trackerSeen, item.title);
   await retarget(path.join(storageA, '.agents', 'pm'), trackerA);
 
   for (const timeoutMs of [undefined, 30_000]) for (const jsonOutput of [false, true]) {
     await retarget(cwd, storageA);
-    const pin = (await pinProjectStorage(cwd));
-    let releaseCommand!: () => void;
-    const commandHeld = runOnPinnedStorage(pin, () => new Promise<void>(resolve => { releaseCommand = resolve; }));
-    let settled = false;
-    let admitted!: () => void;
-    const admission = new Promise<void>(resolve => { admitted = resolve; });
-    const command = runPm({ userId: owner.id, slug: project.slug, args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned: admitted }).then(result => { settled = true; return result; });
-    await admission;
-    await retarget(cwd, storageB);
-    assert.equal(settled, false, `json ${String(jsonOutput)} followed the retargeted workspace`);
-    releaseCommand();
-    const result = await command;
-    await commandHeld;
+    const result = await readAcrossStorageSwitch(cwd, `${timeoutMs ? 'CLI' : 'SDK'} ${jsonOutput ? 'JSON' : 'TOON'}`,
+      onStoragePinned => runPm({ userId: owner.id, slug: project.slug, args: ['get', item.id], jsonOutput, timeoutMs, onStoragePinned }),
+      () => retarget(cwd, storageB));
     assert.equal(result.ok, true, result.stderr);
     assert.match(result.stdout, new RegExp(item.title));
     assert.doesNotMatch(result.stdout, /SWITCHED-TARGET/);
   }
   await retarget(cwd, storageA);
-  const historicalPin = (await pinProjectStorage(cwd));
-  let releaseHistory!: () => void;
-  const historyHeld = runOnPinnedStorage(historicalPin, () => new Promise<void>(resolve => { releaseHistory = resolve; }));
-  let historySettled = false;
-  let historyAdmitted!: () => void;
-  const historyAdmission = new Promise<void>(resolve => { historyAdmitted = resolve; });
-  const historical = runGetItemAt(owner.id, project.slug, item.id, '1', historyAdmitted).then(result => { historySettled = true; return result; });
-  await historyAdmission;
-  await retarget(cwd, storageB);
-  assert.equal(historySettled, false, 'historical read followed the retargeted workspace');
-  releaseHistory();
-  assert.equal((await historical).document.metadata.title, item.title);
-  await historyHeld;
+  const historical = await readAcrossStorageSwitch(cwd, 'historical read',
+    admitted => runGetItemAt(owner.id, project.slug, item.id, '1', admitted), () => retarget(cwd, storageB));
+  assert.equal(historical.document.metadata.title, item.title);
   await retarget(cwd, storageA);
-  const listPin = (await pinProjectStorage(cwd));
-  let releaseList!: () => void;
-  const listHeld = runOnPinnedStorage(listPin, () => new Promise<void>(resolve => { releaseList = resolve; }));
-  let listSettled = false;
-  let listAdmitted!: () => void;
-  const listAdmission = new Promise<void>(resolve => { listAdmitted = resolve; });
-  const listed = readCompletePmItems(owner.id, project.slug, false, true, false, listAdmitted).then(result => { listSettled = true; return result; });
-  await listAdmission;
-  await retarget(cwd, storageB);
-  assert.equal(listSettled, false, 'complete read followed the retargeted workspace');
-  releaseList();
-  const complete = await listed;
-  await listHeld;
+  const complete = await readAcrossStorageSwitch(cwd, 'complete read',
+    admitted => readCompletePmItems(owner.id, project.slug, false, true, false, admitted), () => retarget(cwd, storageB));
   assert.equal(complete.ok, true, complete.ok ? '' : complete.stderr);
   assert.equal(complete.ok && complete.result.items.some(row => row.title === 'SWITCHED-TARGET'), false);
   assert.equal(complete.ok && complete.result.items.some(row => row.id === item.id), true);
@@ -440,7 +524,10 @@ test('observational reads refuse extension-defined item folders without activati
   const directory = path.join(pmRoot, 'extensions', 'custom-type');
   const marker = path.join(directory, 'activated');
   await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ name: 'custom-type', version: '1.0.0', entry: './index.mjs', capabilities: ['schema'], contributions: { schema_version: 1, item_types: ['HiddenRecord'] } }));
+  const manifestPath = path.join(directory, 'manifest.json');
+  const manifest = { name: 'custom-type', version: '1.0.0', entry: './index.mjs', capabilities: ['schema'] };
+  const declared = { ...manifest, contributions: { schema_version: 1, item_types: ['HiddenRecord'] } };
+  await writeFile(manifestPath, JSON.stringify(declared));
   await writeFile(path.join(directory, 'index.mjs'), "import { writeFileSync } from 'node:fs'; export function activate(api) { api.registerItemTypes([{ name: 'HiddenRecord', folder: 'extension-records' }]); writeFileSync(new URL('./activated', import.meta.url), 'activated'); }");
   const active = new PmClient({ cwd, pmRoot });
   const hidden = await active.create({ type: 'HiddenRecord', title: 'Extension-only record', description: 'Synthetic schema completeness proof' });
@@ -451,7 +538,7 @@ test('observational reads refuse extension-defined item folders without activati
   const incomplete = await client.listAllComplete();
   assert.equal(incomplete.complete_list.source_complete, true, 'the SDK control certifies its narrower no-extensions scan');
   assert.equal(incomplete.items.some(item => item.id === hidden.item.id), false);
-  for (const endpoint of ['board', 'search?q=Extension-only', 'export', 'calendar.ics', `get/${hidden.item.id}`, `at/${hidden.item.id}/1`]) {
+  for (const endpoint of ['board', 'search?q=Extension-only', 'export', 'calendar.ics', 'activity', `get/${hidden.item.id}`, `at/${hidden.item.id}/1`]) {
     const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
     assert.equal(response.status, 503, `${endpoint}: ${await response.clone().text()}`);
     assert.deepEqual(await response.json(), { error: 'Project items are temporarily unavailable', code: 'project_read_unavailable' });
@@ -459,6 +546,44 @@ test('observational reads refuse extension-defined item folders without activati
     assert.equal(head.status, 503, endpoint);
     assert.equal(existsSync(marker), false, 'the viewer must not activate code to discover its schema');
   }
+  const historyUrl = `/api/projects/${project.id}/pm/history/${hidden.item.id}`;
+  const history = await authedFetch(server, viewer, historyUrl);
+  assert.equal(history.status, 200, 'exact item history must not require corpus-wide folder certification');
+  assert.deepEqual((await history.json()).history.map((row: { action: string }) => row.action), ['create']);
+  assert.equal(existsSync(marker), false, 'exact history must not activate extension code');
+  // Configuration does not depend on the item corpus, so the editor must still load.
+  const configuration = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config`);
+  assert.equal(configuration.status, 200, `config: ${await configuration.clone().text()}`);
+  const keyed = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/config/id_prefix`);
+  assert.notEqual(keyed.status, 503, `config/id_prefix: ${await keyed.clone().text()}`);
+  assert.equal(existsSync(marker), false, 'configuration reads must not activate extension code');
+  for (const endpoint of ['guide', 'guide/quickstart', 'templates', 'templates/feature']) {
+    await t.test(endpoint, async () => {
+      const url = `/api/projects/${project.id}/pm/${endpoint}`;
+      const detail = await authedFetch(server, viewer, url);
+      assert.equal(detail.status, 200, `${endpoint} must not require item folders`);
+      const head = await authedFetch(server, viewer, url, { method: 'HEAD' });
+      assert.equal(head.status, 200, endpoint);
+      assert.equal(existsSync(marker), false, `${endpoint} must not activate extension code`);
+    });
+  }
+  const schemaUrl = `/api/projects/${project.id}/pm/schema`;
+  const schema = await authedFetch(server, viewer, schemaUrl);
+  assert.equal(schema.status, 200);
+  const known = await schema.json();
+  assert.ok(known.types.includes('HiddenRecord'), 'schema must expose the SDK manifest-declared type without activation');
+  assert.equal(known.extension_types_unavailable, undefined);
+  assert.equal(existsSync(marker), false, 'schema must not activate extension code');
+  await writeFile(manifestPath, JSON.stringify(manifest));
+  const opaque = await (await authedFetch(server, viewer, schemaUrl)).json();
+  assert.equal(opaque.extension_types_unavailable, true, 'unknown runtime-only types must be reported as omitted');
+  assert.ok(!opaque.types.includes('HiddenRecord'));
+  assert.equal(existsSync(marker), false, 'opaque schema discovery must not activate extension code');
+  await writeFile(manifestPath, JSON.stringify(declared));
+  await change('revoke', project.id, viewer.id);
+  assert.equal((await authedFetch(server, viewer, historyUrl)).status, 404);
+  await seedUserShare(project.id, viewer.id, 'view');
+
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });
@@ -477,13 +602,13 @@ test('revocation during the final asynchronous storage check refuses the read re
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const paused = new Promise<void>(resolve => { entered = resolve; });
-  const pending = readAuthorizedProject(viewer.id, project.id, async reader => {
+  const pending = readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     const result = await reader.get(item.id);
     fs.promises.realpath = new Proxy(original, { async apply(target, receiver, args) { entered(); await gate; return Reflect.apply(target, receiver, args); } });
     return result;
   });
   const refused = assert.rejects(pending, error => error instanceof ProjectReadError && error.status === 404);
-  try { await paused; await change('revoke', project.id, viewer.id); }
+  try { await waitForProbe('final read metadata', paused, refused); await change('revoke', project.id, viewer.id); }
   finally {
     release();
     try { await refused; } finally { Reflect.set(fs.promises, 'realpath', original); }
@@ -498,7 +623,7 @@ test('legacy json_markdown trackers remain readable without rewriting their sett
   const legacy = JSON.stringify({ ...settings, item_format: 'json_markdown' });
   await writeFile(settingsPath, legacy);
   assert.deepEqual((await readSettingsWithMetadata(pmRoot)).warnings, ['settings_item_format_legacy_json_markdown_coerced_to_toon']);
-  await readAuthorizedProject(viewer.id, project.id, async reader => {
+  await readAuthorizedProject(viewer.id, project.id, 'item-folders', async reader => {
     assert.equal((await reader.get(item.id)).item.id, item.id);
     assert.ok((await reader.complete(true)).items.some(row => row.id === item.id));
   });

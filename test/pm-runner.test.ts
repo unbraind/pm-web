@@ -1,10 +1,12 @@
 import { testTime } from "../scripts/test-time.ts";
+import { singleCommandSlot, singleSlotTests, waitForProbe } from './helpers/probe.ts';
 import { deferred } from './helpers/deferred.ts';
+import { reportChangedInode } from "./helpers/project-entry-stamp.ts";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,9 +19,13 @@ import {
   getPmClient,
   initProject,
   PmWebCompleteListReceiptError,
+  getProjectDir,
   readCompletePmItems,
+  runGetItemAt,
   runPm,
+  runSerialized,
   Semaphore,
+  type PinnedProjectStorage,
   type PmWebCompleteListReceiptFinding,
 } from "../src/services/pm-runner.ts";
 
@@ -60,8 +66,9 @@ test("semaphore hands a released slot directly to the oldest waiter", async () =
   releaseThird();
 });
 
-test("spawn fallback stays non-blocking, serializes a workspace, and overlaps independent workspaces", { timeout: testTime(20_000) }, async () => {
+test("spawn fallback stays non-blocking, serializes a workspace, and overlaps independent workspaces", { timeout: testTime(20_000) }, async t => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "pm-web-runner-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
   const fakePm = path.join(root, "fake-pm.cjs");
   const previousRoot = process.env["PROJECTS_ROOT"];
   const previousBin = process.env["PM_CLI_BIN"];
@@ -84,7 +91,8 @@ test("spawn fallback stays non-blocking, serializes a workspace, and overlaps in
       starts.get(label)?.resolve(socket);
     });
   });
-  await new Promise<void>(resolve => { server.listen(0, "127.0.0.1", resolve); });
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); }));
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   await writeFile(fakePm, `#!/usr/bin/env node
@@ -118,11 +126,11 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     const submit = (slug: string, label: string) => runPm({ userId: "user", slug, args: ["calendar", "0", label], onStoragePinned: () => { if (label === "second") secondAdmitted = true; } })
       .then(result => { entries.push(`end ${label}`); assert.equal(result.ok, true, result.stderr); return result; });
     pending.push(submit("same", "first"), submit("same", "second"), submit("other", "independent"));
-    const failed = Promise.all(pending).then(() => new Promise<never>(() => {}));
+    const commands = Promise.all(pending);
     /** Surface failed child starts immediately instead of leaving a socket acknowledgement pending. */
-    const started = (label: string) => Promise.race([starts.get(label)!.promise, failed]);
-    await secondMetadata.promise;
-    await secondTracker.promise;
+    const started = (label: string) => waitForProbe(`command slot for ${label} child`, starts.get(label)!.promise, commands);
+    await waitForProbe('second workspace metadata', secondMetadata.promise, commands);
+    await waitForProbe('second tracker metadata', secondTracker.promise, commands);
     await responsive.promise;
     assert.ok(eventLoopTicks >= 8, `expected the event loop to remain responsive, observed ${eventLoopTicks} ticks`);
     // Drain callbacks after the second lookup finished while the first is held.
@@ -130,13 +138,20 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     assert.equal(secondAdmitted, false, "second must not join the physical queue before the earlier invocation");
     assert.equal(entries.includes("start second"), false, entries.join(", "));
     firstMetadata.resolve();
-    const independent = await started("independent");
-    (await started("first")).write("release");
-    (await started("second")).write("release");
-    independent.write("release");
-    await Promise.all(pending);
+    const first = await started("first");
+    if (singleCommandSlot()) {
+      first.write("release");
+      await Promise.all(["second", "independent"].map(async label => (await started(label)).write("release")));
+    } else {
+      const independent = await started("independent");
+      first.write("release");
+      (await started("second")).write("release");
+      independent.write("release");
+    }
+    await commands;
     assert.ok(entries.indexOf("end first") < entries.indexOf("start second"), entries.join(", "));
-    assert.ok(entries.indexOf("start independent") < entries.indexOf("end first"), entries.join(", "));
+    const overlapped = entries.indexOf("start independent") < entries.indexOf("end first");
+    assert.equal(overlapped, !singleCommandSlot(), entries.join(", "));
     const timedOut = await runPm({ userId: "user", slug: "other", args: ["calendar", "0", "timeout"], timeoutMs: 30 });
     assert.equal(timedOut.ok, false);
     assert.match(timedOut.stderr, /timed out after 30ms/);
@@ -146,10 +161,8 @@ socket.once("data", () => { process.stdout.write(process.argv[4]); socket.end();
     cleaning = true;
     for (const socket of sockets) socket.destroy();
     await Promise.allSettled(pending);
-    await new Promise<void>(resolve => { server.close(() => resolve()); });
     Reflect.set(fs.promises, "realpath", originalRealpath);
     restoreEnvVars(previousRoot, previousBin);
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -220,19 +233,17 @@ const timer = setInterval(() => {
       .then((r) => { order.push("spawn:busy"); return r; });
     const queuedInProcess = createIn("busy", "queued behind the spawn")
       .then((r) => { order.push("in-process:busy"); return r; });
-    // A different workspace must NOT be blocked by the busy one.
     const independent = createIn("idle", "independent workspace")
-      .then(async (r) => {
-        order.push("in-process:idle");
-        await writeFile(releasePath, "release");
-        return r;
-      });
+      .then(r => { order.push("in-process:idle"); return r; });
+    const commands = [slowSpawn, queuedInProcess, independent] as const;
+    try {
+      if (!singleCommandSlot()) await waitForProbe('independent SDK command slot', independent);
+    } finally {
+      await writeFile(releasePath, "release");
+      await Promise.allSettled(commands);
+    }
 
-    const [spawnResult, queuedResult, independentResult] = await Promise.all([
-      slowSpawn,
-      queuedInProcess,
-      independent,
-    ]);
+    const [spawnResult, queuedResult, independentResult] = await Promise.all(commands);
 
     assert.equal(spawnResult.ok, true, spawnResult.stderr);
     assert.equal(queuedResult.ok, true, queuedResult.stderr);
@@ -242,9 +253,9 @@ const timer = setInterval(() => {
       order.indexOf("spawn:busy") < order.indexOf("in-process:busy"),
       `an in-process action must wait behind the spawn holding its workspace, observed ${order.join(" -> ")}`,
     );
-    assert.ok(
-      order.indexOf("in-process:idle") < order.indexOf("spawn:busy"),
-      `an independent workspace must not be blocked, observed ${order.join(" -> ")}`,
+    assert.equal(
+      order.indexOf("in-process:idle") < order.indexOf("spawn:busy"), !singleCommandSlot(),
+      `independent SDK work must respect available command slots, observed ${order.join(" -> ")}`,
     );
   } finally {
     restoreEnvVars(previousRoot, previousBin);
@@ -622,12 +633,90 @@ if (process.argv[2] === "extension") {
     await chmod(wrapper, 0o755);
     process.env["PROJECTS_ROOT"] = root;
     process.env["PM_CLI_BIN"] = wrapper;
-    await initProject("owner", "nested", "child");
+    const physicalOwner = path.join(root, "physical-owner");
+    await mkdir(physicalOwner);
+    await symlink(physicalOwner, path.join(root, "owner"), process.platform === "win32" ? "junction" : "dir");
+    let cleanupPin: PinnedProjectStorage | undefined;
+    const storage = await initProject("owner", "nested", "child", pin => { cleanupPin = pin; });
+    assert.equal(storage?.entry.leaf, "nested", "initialization returns its admission pin");
+    assert.equal(storage, cleanupPin, "the returned storage is also the rollback authority");
+    assert.equal(storage.entry.parent, await realpath(physicalOwner));
     const childSettings = JSON.parse(await readFile(path.join(root, "owner", "nested", ".agents", "pm", "settings.json"), "utf8")) as { id_prefix: string };
     assert.equal(childSettings.id_prefix, "child-");
     assert.equal(await readFile(ancestorSettings, "utf8"), before, "ancestor settings stay byte-identical");
   } finally {
     restoreEnvVars(previousRoot, previousBin);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** Exercise both spawned and SDK work when each child must return the sole slot to its successor. */
+test('spawn and SDK ordering probes complete with a single command slot', async () => {
+  const stdout = await singleSlotTests(import.meta.url, ['--test-name-pattern=^(spawn fallback stays|in-process dispatch waits)'], testTime(60_000));
+  assert.match(stdout, /# pass 2\b/);
+});
+
+/** The fixture compares physical parent paths without following the project leaf. */
+test("project-entry inode fixture normalizes ancestor aliases and preserves leaf aliases", async t => {
+  const root = await fs.promises.mkdtemp(path.join(tmpdir(), "pm-web-inode-fixture-"));
+  t.after(() => fs.promises.rm(root, { recursive: true, force: true }));
+  const parent = path.join(await fs.promises.realpath(root), "physical");
+  const alias = path.join(root, "parent-alias");
+  const target = path.join(root, "target");
+  const entry = path.join(parent, "entry");
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await fs.promises.mkdir(parent);
+  await fs.promises.mkdir(target);
+  await fs.promises.symlink(parent, alias, linkType);
+  await fs.promises.symlink(target, entry, linkType);
+  const oldEntry = await fs.promises.lstat(entry, { bigint: true });
+  const oldTarget = await fs.promises.lstat(target, { bigint: true });
+  reportChangedInode(t, path.join(alias, "entry"), () => true);
+  const observed = await fs.promises.lstat(entry, { bigint: true });
+  assert.equal(observed.isSymbolicLink(), true);
+  assert.equal(observed.ino, oldEntry.ino + 1n);
+  assert.equal((await fs.promises.lstat(target, { bigint: true })).ino, oldTarget.ino);
+});
+
+/** All queued SDK and subprocess dispatches refuse a different object at the admitted path. */
+test("queued SDK and CLI commands refuse changed resolved directories in both output modes", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "pm-web-command-identity-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const priorRoot = process.env.PROJECTS_ROOT, priorBin = process.env.PM_CLI_BIN;
+  t.after(() => restoreEnvVars(priorRoot, priorBin));
+  process.env.PROJECTS_ROOT = root;
+  const workspace = getProjectDir("owner", "physical");
+  const alias = getProjectDir("owner", "alias");
+  const tracker = path.join(workspace, ".agents", "pm");
+  await mkdir(workspace, { recursive: true });
+  await symlink(workspace, alias, process.platform === "win32" ? "junction" : "dir");
+  const client = await getPmClient(tracker);
+  await client.init("pin", { defaults: true, agentGuidance: "skip" });
+  const { item } = await client.create({ type: "Task", title: "Synthetic queue identity" });
+  for (const [label, target] of [["workspace", workspace], ["tracker", tracker]] as const) {
+    await t.test(label, async t => {
+      let changed = false;
+      reportChangedInode(t, target, () => changed);
+      const admission = Array.from({ length: 6 }, () => deferred<void>());
+      const release = deferred<void>();
+      const hold = runSerialized(alias, () => release.promise);
+      const runs = [false, true].flatMap((jsonOutput, index) => [undefined, 30_000].map((timeoutMs, mode) => runPm({
+        userId: "owner", slug: "alias", args: ["get", item.id], jsonOutput, timeoutMs,
+        onStoragePinned: admission[index * 2 + mode]!.resolve,
+      })));
+      const historical = assert.rejects(runGetItemAt("owner", "alias", item.id, "1", admission[4]!.resolve), /Project storage changed/);
+      const complete = readCompletePmItems("owner", "alias", false, false, false, admission[5]!.resolve);
+      const checks = Promise.all([...runs, complete, historical]);
+      try {
+        await waitForProbe('queued command admissions', Promise.all(admission.map(gate => gate.promise)), checks);
+        changed = true;
+      } finally { release.resolve(); await Promise.allSettled([hold, checks]); }
+      await hold;
+      await historical;
+      for (const result of await Promise.all([...runs, complete])) {
+        if (result.ok) assert.fail("queued command returned data from changed storage");
+        assert.match(result.stderr, /Project storage changed/);
+      }
+    });
   }
 });

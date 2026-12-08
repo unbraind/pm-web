@@ -178,7 +178,7 @@ pm web doctor --json
 | `PM_WEB_STARTUP_TIMEOUT_MS` | No | Detached health deadline (default: 30000 ms; `--startup-timeout` takes precedence) |
 | `PM_WEB_STATE_DIR` | No | Directory for the `--detach` pidfile used by `pm web stop` (default: OS temp dir) |
 | `PROJECTS_ROOT` | No | Host-mounted root for persistent pm workspaces (default: `/app/projects`) |
-| `PM_WEB_PM_CONCURRENCY` | No | Maximum concurrent child processes for CLI-only fallback commands (default: `8`); fallback commands for one workspace always serialize |
+| `PM_WEB_PM_CONCURRENCY` | No | Maximum concurrent pm commands across trackers (default `8`). Commands sharing a tracker serialize, including SDK and CLI work. |
 | `PM_WEB_PM_CLIENT_CACHE_MAX` | No | Maximum number of least-recently-used workspace `PmClient` instances retained per server process (default: `256`) |
 | `PM_CLI_BIN` | No | Explicit pm CLI executable path (default: packaged CLI, then `pm` from `PATH`) |
 | `PM_WEB_DB_POOL_MAX` | No | PostgreSQL pool size including one dedicated realtime listener (default: `20`, minimum: `2`) |
@@ -197,6 +197,12 @@ pm web doctor --json
 | `OIDC_COOKIE_SECRET` | With OIDC | Dedicated secret for signed, short-lived login state; at least 32 characters in production |
 | `OIDC_SCOPES` | No | Requested scopes (default: `openid profile email`) |
 | `OIDC_REQUIRE_VERIFIED_EMAIL` | No | Reject identities without a provider-verified email when `true` |
+
+The runner and project-deletion tests exercise one-slot serialization and canonicalize
+temporary roots before observing storage hooks. To repeat those probes against the test
+database, run `PM_WEB_PM_CONCURRENCY=1 node scripts/with-test-db.ts node --test --test-concurrency=2 test/pm-runner.test.ts test/workspace-alias.test.ts test/projects-routes.test.ts test/fixture-resources.test.ts`.
+A missed checkpoint names the child, queue admission or eviction hook. A teardown
+that interrupts acquisition disposes the resource and rejects the interrupted setup.
 
 New pm-web projects configure local Ollama search automatically and install the `pm-graph` package into the project workspace (from npm, via the per-project package catalog). Graph GET/HEAD requests only read the installed export model or the built-in fallback and never install or activate extensions. Editors can choose **Enable pm-graph** in the graph view, which calls `POST /api/projects/:projectId/pm/graph/provision` with CSRF protection; viewers keep access to the fallback graph and cannot provision. Provisioning retries are idempotent. Neo4j graph rows are scoped per pm-web project so syncing one project does not overwrite another.
 
@@ -279,7 +285,7 @@ disclosure itself, so pm-web keeps just one supplemental check: it refuses an
 `output_budget_exceeded` disclosure, which the SDK still accepts even though it
 means the rows may be short of the whole corpus. The public `/pm/list-all`
 HTTP compatibility route remains deliberately paginated for interactive clients,
-but invokes canonical `list --all` internally; consumers that need the whole
+but uses the canonical SDK list action with all statuses and a scoped cursor; consumers that need the whole
 workspace must use a complete-read endpoint rather than assembling a page as if
 it were the corpus. The standalone server exact-pins its pm CLI/SDK in
 `package.json`. The extension manifest declares a separate supported-host minimum;
@@ -332,27 +338,17 @@ and its cursor to the latest page.
 `next_cursor` back as `cursor` to read an older page; stop when `has_more` is
 false. Each response has at most `limit` patch-free rows, with timestamp strings
 bounded to 64 characters, operation/author strings to 128 characters each and
-messages to 512 characters. The route requests `history --full --diff --limit N`
-explicitly through the existing authorized project runner, then converts it to
-the browser row shape without patches or diff values. The same-snapshot diff
-supplies physical indices on older hosts while full entries preserve messages. Upstream
-`order` is honored; older hosts without it are treated as oldest first. No
-projection or display order depends on pm defaults.
+messages to 512 characters. Each page uses one exact SDK stream snapshot and verifies the
+retained history prefix before admitting the requested physical positions.
+Later appends do not change a retained page. A changed or lost prefix returns
+409 and asks the caller to restart. The payload is bounded, but the SDK currently
+materializes the full stream. Every page rechecks live project membership and
+works in a plain tracker without Git. For backend and I/O limits, see
+[authorized project reads](docs/authorized-project-reads.md).
 
-Supported pm versions do not expose a backwards cursor on the item-history
-query. Older API pages therefore re-read the necessary latest suffix with pm's
-limit before returning only the selected bounded page. Appends preserve the
-cursor boundary. Every older page proves the complete physical interval from
-the same suffix response, rather than trusting a separate head probe.
-Compaction, a changed boundary, or concurrent appends that push required rows
-out of that suffix return 409 and ask the caller to restart. An incomplete
-read never reports the end of history. This bounds the HTTP payload; it does
-not promise constant tracker read cost for deep pages. Existing project membership checks apply to
-every page, and these reads work in a plain tracker without git.
-
-History refusals include `error`, `code` and `remedy`: invalid limits/cursors
-return 400, missing history returns 404, a stale cursor returns 409, unsupported
-host output returns 502, and unavailable history returns 503. Existing missing
+History refusals include `error`, `code` and `remedy`: invalid limits and
+cursors return 400, missing history returns 404, stale cursors return 409 and
+unavailable history returns 503. Existing missing
 project/access responses retain their authorization behavior. The panel shows
 read failures with recovery guidance rather than an empty-history success.
 

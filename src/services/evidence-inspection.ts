@@ -1,4 +1,5 @@
 import { evidenceSourceKey as sourceKey, publicEvidenceSource as publicSource, readApprovedEvidence } from './evidence-source.ts';
+import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
 import { createHash } from 'node:crypto';
 import type { PmClient } from '@unbrained/pm-cli/sdk';
 import { check, criterionFacts, EvidenceError, parseCitation, replay, resolveFragmentText, tokens, type CheckOptions, type Citation, type SourceAdapter, type SourceSnapshot } from 'pm-evidence';
@@ -33,7 +34,7 @@ export async function inspectEvidence(host: EvidenceInspectionHost, raw: Evidenc
       approved.add(key);
       return snapshot;
     } }));
-    const options: CheckOptions = { client: host.client, workspace: host.workspace, root: host.root, adapters, record: false, diff: false, budget: 1_000_000, maxBytes: 262144, timeoutMs: 3000, signal: AbortSignal.timeout(8000) };
+    const options: CheckOptions = { client: host.client, workspace: host.workspace, root: host.root, adapters, record: false, diff: false, budget: 1_000_000, maxBytes: PROJECT_READ_POLICIES.evidence.maxBytes, timeoutMs: 3000, signal: AbortSignal.timeout(8000) };
     const checked = await check([before.id], options);
     const facts = await criterionFacts([before.id], { ...options, diff: false });
     if (checked.receipt.omitted || facts.receipt.omitted) throw new EvidenceInspectionError('unavailable', 'Narrow this item evidence and criterion bindings before inspection.', 503);

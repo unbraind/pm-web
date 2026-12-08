@@ -313,7 +313,7 @@ function processAlive(pid: number): boolean {
 
 export default defineExtension({
   name: "pm-web",
-  version: "2026.11.15",
+  version: "2026.12.7",
 
   activate(api: ExtensionApi) {
     registerPermissionImpactCommand(api);
@@ -351,7 +351,8 @@ export default defineExtension({
         } catch (error) { throw new CommandError((error as Error).message, 2); }
 
         // Source execution uses the emitted build; installed packages use its sibling.
-        const serverPath = path.resolve(__dirname, import.meta.url.endsWith(".ts") ? "../dist/server.js" : "server.js");
+        const moduleUrl = new URL(import.meta.url);
+        const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
         ensureRuntimeDependencies();
 
         if (detach) {
