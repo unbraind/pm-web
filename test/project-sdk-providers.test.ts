@@ -1,6 +1,6 @@
 /** Browser and history service contracts over real filesystem SDK and PostgreSQL grant fixtures. */
 import assert from 'node:assert/strict';
-import { appendFile, cp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, readFile, rename, rm, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -193,6 +193,22 @@ test('one-row history uses physical SDK positions, refuses a rewritten prefix, m
   await assert.rejects(stat(file), { code: 'ENOENT' }, 'view-only reads cannot create missing history');
 });
 
+test('viewer history leaves an absent stream untouched under both history policies', async t => {
+  const f = await setup(t);
+  const file = getHistoryPath(f.pmRoot, f.item.id);
+  const url = `/api/projects/${f.project.id}/pm/history/${f.item.id}`;
+  const settings = await readSettings(f.pmRoot);
+  assert.equal((await authedFetch(f.server, f.viewer, url)).status, 200);
+  await rm(file);
+  for (const [missing_stream, status] of [['auto_create', 503], ['strict_error', 404]] as const) {
+    await writeSettings(f.pmRoot, { ...settings, history: { ...settings.history, missing_stream } });
+    const response = await authedFetch(f.server, f.viewer, url);
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).code, status === 503 ? 'history_unavailable' : 'history_not_found');
+    await assert.rejects(stat(file), { code: 'ENOENT' });
+  }
+});
+
 test('graph and packet data cannot escape after live admission changes', async t => {
   const f = await setup(t);
   const packet = await publishAgentContext(f.project.id, f.owner.id, {
@@ -314,6 +330,10 @@ test('resume distinguishes an in-flight packet republish from lost audience or p
     const body = await result.json();
     assert.equal(body.code, change === 'republish' ? 'revision_conflict' : 'not_found');
     assert.equal('cursor' in body, false);
+    if (change !== 'republish') {
+      const hidden = await authedFetch(f.server, f.outsider, route);
+      assert.deepEqual(body, await hidden.json(), 'all hidden packets share the same refusal and remedy');
+    }
   }
 });
 
@@ -339,4 +359,104 @@ test('calendar JSON uses the native month projection and rechecks access before 
   assert.deepEqual(await result.json(), { error: 'Project not found' });
   assert.equal(calendar.view, 'month');
   assert.ok(calendar.events.some((event: { item_id: string; kind: string }) => event.item_id === f.item.id && event.kind === 'deadline'));
+});
+
+
+test('resume rejects a cursor from a byte-identical tracker replacement', async t => {
+  const f = await setup(t);
+  const packet = await publishAgentContext(f.project.id, f.owner.id, {
+    agent: 'synthetic', question: 'What changed?', items: [f.item.id], viewers: [f.viewer.id], consent: true, receipts: [], gaps: [],
+  });
+  const url = `/api/projects/${f.project.id}/pm/agent-context/${packet.id}/resume?revision=${packet.revision}`;
+  const initial = await authedFetch(f.server, f.viewer, url);
+  assert.equal(initial.status, 200);
+  const baseline = await initial.json();
+  const cursorUrl = `${url}&cursor=${baseline.cursor}`;
+  assert.equal((await authedFetch(f.server, f.viewer, cursorUrl)).status, 200);
+  const replaced = f.pmRoot + '-old';
+  await rename(f.pmRoot, replaced);
+  await cp(replaced, f.pmRoot, { recursive: true });
+  const history = getHistoryPath(f.pmRoot, f.item.id);
+  assert.deepEqual(await readFile(history), await readFile(getHistoryPath(replaced, f.item.id)));
+  const refused = await authedFetch(f.server, f.viewer, cursorUrl);
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).code, 'reorientation_required');
+  const current = await authedFetch(f.server, f.viewer, url);
+  assert.equal(current.status, 200);
+  assert.equal((await current.json()).receipt.baselineEvents, baseline.receipt.baselineEvents);
+});
+
+test('history and resume refuse a directory switched during the final SQL check', async t => {
+  for (const kind of ['workspace-alias', 'tracker-alias', 'resume'] as const) await t.test(kind, async child => {
+    const f = await setup(child);
+    const packet = kind === 'resume' ? await publishAgentContext(f.project.id, f.owner.id, {
+      agent: 'synthetic', question: 'Which tracker?', items: [f.item.id], viewers: [f.viewer.id], consent: true, receipts: [], gaps: [],
+    }) : undefined;
+    const url = `/api/projects/${f.project.id}/pm/${packet ? `agent-context/${packet.id}/resume?revision=${packet.revision}` : `history/${f.item.id}`}`;
+    const directory = kind === 'workspace-alias' ? f.cwd : f.pmRoot;
+    const original = directory + '-original', other = directory + '-other';
+    const linkKind = process.platform === 'win32' ? 'junction' : 'dir';
+    if (!packet) {
+      await rename(directory, original);
+      await cp(original, other, { recursive: true });
+      await symlink(original, directory, linkKind);
+    }
+    const request = () => authedFetch(f.server, f.viewer, url);
+    const marker = packet ? 'JOIN pm_agent_context' : 'WITH principals AS';
+    let total = 0;
+    const good = await afterQuery(child, sql => { if (sql.includes(marker)) total++; return false; }, async () => {}, request);
+    assert.equal(good.result.status, 200);
+    assert.ok(total > 1, 'calibrate the successful final SQL grant check');
+    let count = 0;
+    const { result, raced } = await afterQuery(child, sql => sql.includes(marker) && ++count === total, async () => {
+      if (packet) {
+        await rename(directory, original);
+        await cp(original, directory, { recursive: true });
+      } else {
+        await rm(directory);
+        await symlink(other, directory, linkKind);
+      }
+    }, request);
+    assert.equal(raced, true);
+    assert.equal(result.status, 409);
+    const body = await result.json();
+    assert.equal(body.cursor ?? body.history, undefined);
+    if (packet) assert.equal(body.code, 'reorientation_required');
+    assert.equal((await request()).status, 200);
+  });
+});
+
+test('provider refuses excess history bytes and shared events before decoding malformed rows', async t => {
+  const f = await setup(t);
+  const other = (await f.client.create({ type: 'Task', title: 'Second selected stream' })).item;
+  const file = getHistoryPath(f.pmRoot, f.item.id);
+  const packet = await publishAgentContext(f.project.id, f.owner.id, {
+    agent: 'synthetic', question: 'Bounded source?', items: [f.item.id, other.id], viewers: [f.viewer.id], consent: true, receipts: [], gaps: [],
+  });
+  const base = `/api/projects/${f.project.id}/pm`;
+  const timeline = () => authedFetch(f.server, f.viewer, `${base}/history/${f.item.id}?limit=1`);
+  const resume = () => authedFetch(f.server, f.viewer, `${base}/agent-context/${packet.id}/resume?revision=${packet.revision}`);
+  assert.equal(packet.items?.length, 2);
+  const [first, second] = packet.items!.map(itemId => getHistoryPath(f.pmRoot, itemId));
+  const seed = await readFile(file, 'utf8');
+  const firstSeed = await readFile(first, 'utf8'), secondSeed = await readFile(second, 'utf8');
+  await writeFile(file, '{invalid\n');
+  await truncate(file, 16 * 1024 ** 2 + 1);
+  const oversized = await timeline();
+  assert.equal(oversized.status, 503);
+  assert.equal((await oversized.json()).code, 'history_unavailable', 'byte refusal precedes JSONL decoding');
+  await writeFile(file, seed);
+  await writeFile(second, '{invalid\n');
+  await truncate(second, 16 * 1024 ** 2 - Buffer.byteLength(firstSeed) + 1);
+  const sharedBytes = await resume();
+  assert.equal(sharedBytes.status, 503);
+  assert.equal((await sharedBytes.json()).code, 'unavailable', 'remaining bytes, not a fresh per-stream allowance');
+  await writeFile(first, firstSeed.repeat(10_000));
+  await writeFile(second, '{invalid\n');
+  const sharedEvents = await resume();
+  assert.equal(sharedEvents.status, 503);
+  assert.equal((await sharedEvents.json()).code, 'unavailable', 'remaining events, not a fresh per-stream allowance');
+  await writeFile(first, firstSeed);
+  await writeFile(second, secondSeed);
+  assert.equal((await resume()).status, 200);
 });

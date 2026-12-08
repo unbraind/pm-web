@@ -79,7 +79,7 @@ test('authorized item GET and HEAD reads never activate workspace extensions', a
   const settings = await readFile(path.join(pmRoot, 'settings.json'));
   const history = await readFile(path.join(pmRoot, 'history', `${item.id}.jsonl`));
   assert.equal(existsSync(path.join(cwd, '.git')), false);
-  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
+  for (const endpoint of [`get/${item.id}`, `at/${item.id}/1`, `history/${item.id}`, 'search?q=needle', 'board', 'export', 'calendar.ics']) {
     await t.test(endpoint, async () => {
       await rm(marker, { force: true });
       const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);

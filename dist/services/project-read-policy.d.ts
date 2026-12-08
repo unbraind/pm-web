@@ -61,7 +61,7 @@ export declare const PROJECT_READ_POLICIES: {
         readonly maxBytes: number;
         readonly preflight: 'tracker';
         readonly exactness: 'exact publisher-selected streams';
-        readonly limit: `${string} events and ${number} MiB across materialized snapshots`;
+        readonly limit: `${string} events and ${number} MiB across selected streams`;
         readonly gate: 'workspace';
     };
     readonly configuration: {
@@ -80,6 +80,12 @@ export declare const PROJECT_READ_POLICIES: {
         readonly preflight: 'tracker';
         readonly exactness: 'SDK guide topics and templates';
         readonly limit: 'guide and template output';
+        readonly gate: 'workspace';
+    };
+    readonly 'mutation-receipts': {
+        readonly preflight: 'tracker';
+        readonly exactness: 'SDK mutation events under the initiating edit grant';
+        readonly limit: 'one committed episode';
         readonly gate: 'workspace';
     };
     readonly 'tracker-artifacts': {

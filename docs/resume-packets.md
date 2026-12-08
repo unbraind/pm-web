@@ -43,9 +43,9 @@ can safely resume the same cursor without a shared mutable lease. Applications
 that perform side effects must bind their own idempotency keys to both the event
 key and target revision; content alone is not a safe idempotency key.
 
-Exact SDK authoritative history snapshots are read only for the selected items.
-Prefixes hashed in physical version order validate admission. The current SDK
-materializes each exact stream before enforcing the packet limit. See
+Only the selected items’ authoritative SDK streams are read. Prefixes hashed in
+physical version order validate admission. The directory adapter enforces a
+shared byte and event allowance before reading or decoding excess rows. See
 [authorized project reads](https://github.com/unbraind/pm-web/blob/main/docs/authorized-project-reads.md)
 for the upstream bounded-read dependency. This follows
 pm-context's `since` prefix/ordinal semantics, including backdated appends;

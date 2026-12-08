@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { assertInitializedTracker } from '@unbrained/pm-cli/sdk';
-import { realpathSync, statSync } from 'node:fs';
+import { assertInitializedTracker, getSettingsPath } from '@unbrained/pm-cli/sdk';
+import { existsSync, statSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import { ProjectHistoryMalformedError, readDirectoryHistory } from './project-history.js';
+import { ProjectHistoryLimitError, ProjectHistoryMalformedError, readDirectoryHistory } from './project-history.js';
 import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 import { AgentContextError } from '../agent-context.js';
 const fallbackKey = randomBytes(32);
@@ -10,8 +10,12 @@ const fallbackKey = randomBytes(32);
 function key() { return process.env.JWT_SECRET ? createHash('sha256').update(`pm-web-resume/v1:${process.env.JWT_SECRET}`).digest() : fallbackKey; }
 /** Hash exact SDK values without implementing native-field normalization. */
 function digest(value) { return createHash('sha256').update(JSON.stringify(value)).digest('hex'); }
-/** Reorientation is mandatory whenever a cursor cannot prove the previously admitted prefix. */
-function reorient() { throw new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409); }
+/** Use the same reorientation remedy for cursor, binding and storage conflicts. */
+export function resumeReorientation() {
+    return new AgentContextError('reorientation_required', 'Reorient with the current authorized question and selected items, then admit a fresh baseline without a cursor.', 409);
+}
+/** A cursor that cannot prove the admitted prefix never advances. */
+function reorient() { throw resumeReorientation(); }
 /** Encrypt only frontier metadata, never a pending change or context snapshot. */
 function seal(state) {
     const nonce = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key(), nonce);
@@ -36,7 +40,7 @@ function open(token) {
         return reorient();
     }
 }
-/** Bound the admitted event set. The current SDK only supplies materialized snapshots (see project read docs). */
+/** Pass the shared remaining allowance to each authoritative stream, before it reads. */
 async function streams(source, items, step, authorize) {
     const result = new Map();
     let count = 0;
@@ -44,21 +48,28 @@ async function streams(source, items, step, authorize) {
     for (const item of items) {
         await step('before-authoritative-read');
         await authorize();
-        const snapshot = await source.history(item).catch((error) => {
+        const policy = PROJECT_READ_POLICIES.resume;
+        const snapshot = await source.history(item, { events: policy.maxEvents - count, bytes: policy.maxBytes - bytes }).catch((error) => {
             if (error instanceof ProjectHistoryMalformedError)
                 throw new AgentContextError(error.code, error.remedy, 503);
+            if (error instanceof ProjectHistoryLimitError)
+                throw resumeLimitRefusal();
             throw error;
         });
         await step('after-authoritative-read');
         count += snapshot.entries.length;
         bytes += snapshot.bytes;
-        if (count > PROJECT_READ_POLICIES.resume.maxEvents || bytes > PROJECT_READ_POLICIES.resume.maxBytes)
-            throw new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
+        if (count > policy.maxEvents || bytes > policy.maxBytes)
+            throw resumeLimitRefusal();
         result.set(item, snapshot.entries.map((entry, i) => ({
             item_id: item, version: i + 1, entry,
         })));
     }
     return result;
+}
+/** Report an unchanged cursor and safe recovery for any provider budget refusal. */
+function resumeLimitRefusal() {
+    return new AgentContextError('unavailable', 'Narrow the publisher-selected items to fit the retained history limits, then retry.', 503);
 }
 /** Bind a prefix to physical versions and every native history field, including relationships and exact whitespace. */
 function prefix(item, rows, count) {
@@ -179,9 +190,9 @@ async function bindExplicitResumeRoot(root) {
         /** Recheck only directory metadata after the caller's final authorization await. */
         assertIdentity() {
             try {
-                const tracker = realpathSync(root);
-                const { dev, ino } = statSync(tracker, { bigint: true });
-                if (tracker === admitted.tracker && dev.toString() === admitted.device && ino.toString() === admitted.inode)
+                const current = statSync(root, { bigint: true });
+                if (current.isDirectory() && current.dev.toString() === admitted.device && current.ino.toString() === admitted.inode
+                    && existsSync(getSettingsPath(root)))
                     return;
             }
             catch {
@@ -189,9 +200,9 @@ async function bindExplicitResumeRoot(root) {
             }
             return reorient();
         },
-        async history(item) {
+        async history(item, budget) {
             await assertCurrent();
-            return readDirectoryHistory(admitted.tracker, item);
+            return readDirectoryHistory(admitted.tracker, item, false, budget);
         },
     };
 }

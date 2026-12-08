@@ -1,11 +1,11 @@
 import { readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { projectAccessFailure } from '../services/project-read-error.js';
-import { buildResumePacketFromHistory } from '../services/resume-packets.js';
+import { buildResumePacketFromHistory, resumeReorientation } from '../services/resume-packets.js';
 import { verifyProjectAccess } from './projects.js';
 import { registerProjectRead } from './project-read-routes.js';
 import { routeParam } from './route-params.js';
 import { AgentContextError } from '../agent-context.js';
-import { getAgentContext, hiddenContext, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.js';
+import { getAgentContext, hiddenContext, hiddenContextRefusal, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.js';
 /** Validate opaque UUID bindings before PostgreSQL can produce a storage diagnostic. */
 function uuid(value) {
     if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))
@@ -22,10 +22,10 @@ function contextRefusal(error) {
     if (access.reason === 'packet_revision')
         return packetRevisionConflict(access.status);
     if (access.status === 404)
-        return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', access.status);
+        return hiddenContextRefusal();
     if (access.status === 403)
         return new AgentContextError('view_only', 'Ask a project editor to publish a consented packet.', access.status);
-    return new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', access.status);
+    return resumeReorientation();
 }
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */
 async function contextRoute(req, res, input) {

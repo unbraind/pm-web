@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Dependencies
+
+- Bump the codeql-action group across 1 directory with 2 updates ([#366](https://github.com/unbraind/pm-web/pull/366))
+
 ## 2026.12.7 - 2026-12-07
 
 ### Dependencies

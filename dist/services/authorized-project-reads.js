@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, locateItem, resolveItemTypeRegistry, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, getSettingsPath, locateItem, resolveItemTypeRegistry, PmClient, PmCliError } from '@unbrained/pm-cli/sdk';
 import { inspectEvidence } from './evidence-inspection.js';
 import { singleFlightMutationPage } from './history-read-gate.js';
 import { readPinnedProjectGraph } from './project-graph.js';
-import { readDirectoryHistory } from './project-history.js';
+import { readDirectoryHistory, readDirectoryHistoryWindow } from './project-history.js';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.js';
 import { pool } from '../db.js';
 import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.js';
@@ -41,6 +43,25 @@ async function withStorageConflict(operation) {
         throw error;
     }
 }
+/** Confirm the two logical directory bindings after final SQL, without another asynchronous gap. */
+function assertRetainedStorage(storage) {
+    const logical = join(storage.entry.logicalParent, storage.entry.leaf);
+    const tracker = join(logical, '.agents', 'pm');
+    try {
+        const directories = [[logical, storage.workspaceStamp], [tracker, storage.trackerStamp]];
+        if (directories.every(([file, stamp]) => {
+            if (!stamp?.directory)
+                return false;
+            const current = statSync(file, { bigint: true });
+            return current.isDirectory() && current.dev.toString() === stamp.device && current.ino.toString() === stamp.inode;
+        }) && existsSync(getSettingsPath(tracker)))
+            return;
+    }
+    catch {
+        // Missing storage cannot certify the admitted directories.
+    }
+    throw new ProjectReadError(409);
+}
 /** Construct only capabilities supported by the pinned directory SDK, with extension activation disabled. */
 function directoryReader(storage, key) {
     let reader = readers.get(key);
@@ -73,7 +94,8 @@ function directoryReader(storage, key) {
             settings: () => readSettings(storage.tracker),
             graph: () => readPinnedProjectGraph(storage),
             calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
-            history: (id, timeline) => readDirectoryHistory(storage.tracker, id, timeline),
+            history: (id, budget) => readDirectoryHistory(storage.tracker, id, false, budget),
+            historyWindow: (id, request) => readDirectoryHistoryWindow(storage.tracker, id, request),
             list: async (action, filters, token) => {
                 const query = [action, filters];
                 const after = openProjectCursor(key, query, token);
@@ -202,7 +224,8 @@ export async function readAuthorizedProject(principal, projectId, kind, read, on
             settings: () => invoke(() => cached.settings()),
             graph: () => invoke(() => cached.graph()),
             calendar: () => invoke(() => cached.calendar()),
-            history: (id, timeline) => invoke(() => cached.history(id, timeline)),
+            history: (...args) => invoke(() => cached.history(...args)),
+            historyWindow: (...args) => invoke(() => cached.historyWindow(...args)),
             list: (...args) => invoke(() => cached.list(...args)),
             search: (...args) => invoke(() => {
                 if (policy.gate !== 'isolated-sdk')
@@ -223,6 +246,9 @@ export async function readAuthorizedProject(principal, projectId, kind, read, on
             active = false;
         }
         await authorize();
+        // Restrict the small final metadata fence to retained history, resume and receipt publication.
+        if (kind === 'item-history' || kind === 'workspace-history' || kind === 'resume' || kind === 'mutation-receipts')
+            assertRetainedStorage(storage);
         return result;
     });
 }

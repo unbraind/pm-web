@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, locateItem, resolveItemTypeRegistry, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { runCalendar, runGuide, runTemplatesList, runTemplatesShow, runTestRunsList, readSettings, assertInitializedTracker, discoverExtensions, getContracts, getItemAt, getSettingsPath, locateItem, resolveItemTypeRegistry, PmClient, PmCliError, type ContractsResult, type GetItemAtResult, type GetResult, type PmCompleteListResult, type PmSettings, type GetContractsOptions } from '@unbrained/pm-cli/sdk';
 import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
 import { readPinnedProjectGraph } from './project-graph.ts';
-import { readDirectoryHistory, type ProjectHistorySnapshot } from './project-history.ts';
+import { readDirectoryHistory, readDirectoryHistoryWindow, type HistoryWindowRequest, type ProjectHistoryBudget, type ProjectHistorySnapshot, type ProjectHistoryWindow } from './project-history.ts';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.ts';
 import { pool } from '../db.ts';
 import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.ts';
@@ -33,7 +35,10 @@ export interface ProjectItemReader {
   settings(): Promise<PmSettings>;
   graph(): ReturnType<typeof readPinnedProjectGraph>;
   calendar(): ReturnType<typeof runCalendar>;
-  history(id: string, timeline?: boolean): Promise<ProjectHistorySnapshot>;
+  /** Read one exact selected stream within the caller's remaining allowance. */
+  history(id: string, budget?: ProjectHistoryBudget): Promise<ProjectHistorySnapshot>;
+  /** Validate one authoritative timeline while retaining a bounded window. */
+  historyWindow(id: string, request: HistoryWindowRequest): Promise<ProjectHistoryWindow>;
   list(action: ProjectListAction, filters: Record<string, string | boolean>, after?: string): Promise<unknown>;
   search(query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, after?: string): Promise<unknown>;
   command(action: ProjectReadAction, options?: Record<string, string>): Promise<unknown>;
@@ -75,6 +80,23 @@ async function withStorageConflict<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Confirm the two logical directory bindings after final SQL, without another asynchronous gap. */
+function assertRetainedStorage(storage: PinnedProjectStorage): void {
+  const logical = join(storage.entry.logicalParent, storage.entry.leaf);
+  const tracker = join(logical, '.agents', 'pm');
+  try {
+    const directories = [[logical, storage.workspaceStamp], [tracker, storage.trackerStamp]] as const;
+    if (directories.every(([file, stamp]) => {
+      if (!stamp?.directory) return false;
+      const current = statSync(file, { bigint: true });
+      return current.isDirectory() && current.dev.toString() === stamp.device && current.ino.toString() === stamp.inode;
+    }) && existsSync(getSettingsPath(tracker))) return;
+  } catch {
+    // Missing storage cannot certify the admitted directories.
+  }
+  throw new ProjectReadError(409);
+}
+
 /** Construct only capabilities supported by the pinned directory SDK, with extension activation disabled. */
 function directoryReader(storage: PinnedProjectStorage, key: string): ProjectItemReader {
   let reader = readers.get(key);
@@ -106,7 +128,8 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       settings: () => readSettings(storage.tracker),
       graph: () => readPinnedProjectGraph(storage),
       calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
-      history: (id: string, timeline?: boolean) => readDirectoryHistory(storage.tracker, id, timeline),
+      history: (id: string, budget?: ProjectHistoryBudget) => readDirectoryHistory(storage.tracker, id, false, budget),
+      historyWindow: (id: string, request: HistoryWindowRequest) => readDirectoryHistoryWindow(storage.tracker, id, request),
       list: async (action: ProjectListAction, filters: Record<string, string | boolean>, token?: string) => {
         const query = [action, filters];
         const after = openProjectCursor(key, query, token);
@@ -214,7 +237,8 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
       settings: () => invoke(() => cached.settings()),
       graph: () => invoke(() => cached.graph()),
       calendar: () => invoke(() => cached.calendar()),
-      history: (id: string, timeline?: boolean) => invoke(() => cached.history(id, timeline)),
+      history: (...args: Parameters<ProjectItemReader['history']>) => invoke(() => cached.history(...args)),
+      historyWindow: (...args: Parameters<ProjectItemReader['historyWindow']>) => invoke(() => cached.historyWindow(...args)),
       list: (...args: Parameters<ProjectItemReader['list']>) => invoke(() => cached.list(...args)),
       search: (...args: Parameters<ProjectItemReader['search']>) => invoke(() => {
         if (policy.gate !== 'isolated-sdk') throw new Error('Ranked search requires its own read policy');
@@ -230,6 +254,8 @@ export async function readAuthorizedProject<T>(principal: string, projectId: str
     try { result = await read(scoped, access); }
     finally { active = false; }
     await authorize();
+    // Restrict the small final metadata fence to retained history, resume and receipt publication.
+    if (kind === 'item-history' || kind === 'workspace-history' || kind === 'resume' || kind === 'mutation-receipts') assertRetainedStorage(storage);
     return result;
   });
 }

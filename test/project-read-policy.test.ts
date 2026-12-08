@@ -21,6 +21,7 @@ const expected = {
   configuration: ['tracker', 'workspace', undefined, 'SDK project configuration'],
   contracts: ['tracker', 'workspace', undefined, 'SDK capability discovery'],
   reference: ['tracker', 'workspace', undefined, 'SDK guide topics and templates'],
+  'mutation-receipts': ['tracker', 'workspace', undefined, 'SDK mutation events under the initiating edit grant'],
   'tracker-artifacts': ['tracker', 'workspace', undefined, 'SDK test-run receipts, package preview, or mutation history'],
   'project-metadata': ['grant', 'service', undefined, 'consented packets or realtime session metadata'],
   'item-folders': ['inventory', 'workspace', undefined, 'SDK item and workspace projections'],

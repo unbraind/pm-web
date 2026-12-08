@@ -32,17 +32,18 @@ with `node scripts/project-read-policy-doc.ts`.
 | Read kind | Preflight | Exactness | Size limit | Gate |
 | --- | --- | --- | --- | --- |
 | `item-identity` | Initialized tracker | SDK-resolved selected item identities without extension activation | up to 20 selected IDs per publication | Per-workspace |
-| `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
-| `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per materialized snapshot | Per-workspace |
+| `item-history` | Initialized tracker | exact item stream | 100 rows per page and 16 MiB per fixed history stream | Per-workspace |
+| `workspace-history` | Initialized tracker | exact reserved stream | 100 rows per page and 16 MiB per fixed history stream | Per-workspace |
 | `evidence` | Initialized tracker | selected item and approved sources | 256 KiB per approved source plus evidence page budget | Per-workspace |
 | `activity` | Initialized tracker + item-folder inventory | SDK history with item metadata | SDK row limits only, no 16 MiB history snapshot cap | Per-workspace |
 | `search-complete` | Initialized tracker + item-folder inventory | certified corpus for GET search | no web corpus-size cap | Per-workspace |
 | `search-ranked` | Initialized tracker + item-folder inventory | ranked SDK page for POST search | 500 rows and a 32 MiB / 30 s process bound | Per-workspace + isolated SDK process |
 | `graph` | Initialized tracker + item-folder inventory | certified corpus and native order | no web corpus-size cap | Per-workspace |
-| `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across materialized snapshots | Per-workspace |
+| `resume` | Initialized tracker | exact publisher-selected streams | 10,000 events and 16 MiB across selected streams | Per-workspace |
 | `configuration` | Initialized tracker | SDK project configuration | SDK configuration read; no item corpus | Per-workspace |
 | `contracts` | Initialized tracker | SDK capability discovery | contract explorer page limits | Per-workspace |
 | `reference` | Initialized tracker | SDK guide topics and templates | guide and template output | Per-workspace |
+| `mutation-receipts` | Initialized tracker | SDK mutation events under the initiating edit grant | one committed episode | Per-workspace |
 | `tracker-artifacts` | Initialized tracker | SDK test-run receipts, package preview, or mutation history | operation-specific SDK limits | Per-workspace |
 | `project-metadata` | Project access or consent only | consented packets or realtime session metadata | operation-specific page and session limits | Project service admission |
 | `item-folders` | Initialized tracker + item-folder inventory | SDK item and workspace projections | operation-specific SDK or view limits | Per-workspace |
@@ -151,20 +152,37 @@ canonical history streams.
 
 ## History and backend limits
 
-History pages use one exact SDK stream snapshot, preserve its one-based physical
-positions and reject a changed cursor prefix. The browser gets at most 100 summary
-rows with no raw patches. Legacy rows with no patch retain their physical
-position and contribute no changed fields. A malformed record refuses the read
-with `history_invalid_entry`, even outside the requested page. A missing stream
-never starts repair or initialization. Resume checks grant, packet audience and
-revision together. A stale revision yields a conflict only while the caller
-still has both project access and packet consent. The history page and resume
-snapshot limits above are admission limits, not I/O or allocation bounds. The
-shipped SDK still materializes the full stream.
-A synthetic 10,001-entry stream of about 10.75 MB was consumed for both a
-one-row page and an oversized resume refusal. The bounded producer work is
+History pages scan one fixed extent of the SDK-addressed stream, preserve
+one-based physical positions, and reject a changed cursor prefix. The directory
+adapter caps reads at 16 MiB per timeline and retains only the requested window
+of up to 100 summary rows. It still validates all rows within that extent. Legacy
+rows with no patch retain their position and contribute no changed fields. A
+malformed record returns 503 `history_invalid_entry`, even outside the requested
+page. A missing stream never starts repair or initialization. An existing item
+with an absent stream returns 503 under `auto_create` and 404 under `strict_error`.
+
+Resume enforces a shared 16 MiB and 10,000-event allowance across its selected
+streams before reading excess bytes or decoding excess rows. An HTTP resume with
+an oversized or changed stream returns 503 without an advanced cursor. A timeline
+returns its own 503 `history_unavailable` in those cases. The standalone service
+raises a typed budget refusal and propagates other storage failures. The pinned
+SDK still materializes its exact snapshots. A bounded upstream producer is
 tracked in [pm-cli #1830](https://github.com/unbraind/pm-cli/issues/1830) and
 [pm-cli #1679](https://github.com/unbraind/pm-cli/issues/1679).
+
+History, resume and request-triggered mutation receipts use asynchronous
+storage preflight and compare logical workspace and tracker metadata once after
+the final grant query. This narrow synchronous check closes the async gap for
+retained data without redoing path discovery on ordinary reads. A same-byte
+tracker replacement still requires a fresh resume baseline. Resume checks grant,
+packet audience and revision together. A stale revision yields a conflict only
+while the caller still has both project access and packet consent.
+
+A successful item mutation acknowledges independently of its advisory receipt
+read. The route wakes the durable follower and schedules graph refresh, then
+reads only the initiating edit's matching SDK episode receipts under a live
+grant. At most eight detached reads per project are pending. The durable follower
+can recover committed events when the advisory queue is full or a read is refused.
 
 The pinned SDK (2026.12.2) and the published 2026.12.6 SDK expose directory
 options `pmRoot`, `cwd`, `author` and `noExtensions`, but no native database

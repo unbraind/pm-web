@@ -1,6 +1,6 @@
 /** Bounded browser activity summaries over exact SDK history snapshots. */
 import { createHash } from 'node:crypto';
-import type { ProjectHistoryEntry, ProjectHistorySnapshot } from './project-history.ts';
+import type { HistoryWindowRequest, ProjectHistoryWindow } from './project-history.ts';
 import { PROJECT_READ_POLICIES } from './project-read-policy.ts';
 
 /** One patch-free activity row; index is the stable physical stream position. */
@@ -95,24 +95,14 @@ function staleCursor(): never {
   throw new ItemHistoryError(409, 'history_cursor_stale', 'History changed since this page was loaded.', 'Restart from the latest history page without a cursor.');
 }
 
-/** Authenticate the entire retained prefix so an unchanged anchor cannot hide a prior rewrite. */
-function prefixDigest(entries: ProjectHistoryEntry[], end: number): string {
-  const hash = createHash('sha256');
-  for (let index = 0; index < end; index++) hash.update(JSON.stringify(entries[index])).update('\n');
-  return hash.digest('hex');
-}
-
-/** Project one exact SDK snapshot, matching the old chronological patch-free wire shape. */
-export async function readNativeItemHistoryPage(read: () => Promise<ProjectHistorySnapshot>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage> {
+/** Project a bounded exact stream window into the chronological patch-free wire shape. */
+export async function readNativeItemHistoryPage(read: (request: HistoryWindowRequest) => Promise<ProjectHistoryWindow>, scopeKey: string, itemId: string, query: { limit?: unknown; cursor?: unknown }, kind: 'item-history' | 'workspace-history'): Promise<ItemHistoryPage> {
   const limit = itemHistoryLimit(query.limit, kind);
   const scope = digest([scopeKey, itemId]);
   const cursor = decodeCursor(query.cursor, scope);
-  const { entries, bytes } = await read();
-  if (bytes > PROJECT_READ_POLICIES[kind].maxBytes) throw new ItemHistoryError(503, 'history_unavailable', 'Item history exceeds the supported snapshot size.', 'Ask a project operator to review history retention, then retry.');
-  if (cursor && (!entries[cursor.before - 1] || prefixDigest(entries, cursor.before) !== cursor.anchor)) return staleCursor();
-  const end = cursor ? cursor.before - 1 : entries.length;
-  const start = Math.max(0, end - limit);
-  const history = entries.slice(start, end).map((entry, offset) => ({
+  const { entries, start, anchor, nextAnchor } = await read({ limit, before: cursor?.before });
+  if (cursor && anchor !== cursor.anchor) return staleCursor();
+  const history = entries.map((entry, offset) => ({
     index: start + offset + 1,
     timestamp: entry.ts.slice(0, 64),
     action: entry.op.slice(0, 128),
@@ -120,7 +110,7 @@ export async function readNativeItemHistoryPage(read: () => Promise<ProjectHisto
     ...(typeof entry.message === 'string' && entry.message ? { message: entry.message.slice(0, 512) } : {}),
   }));
   return {
-    history, order: 'oldest_first', has_more: start > 0,
-    next_cursor: start > 0 ? Buffer.from(JSON.stringify({ scope, before: start + 1, anchor: prefixDigest(entries, start + 1) })).toString('base64url') : null,
+    history, order: 'oldest_first', has_more: nextAnchor !== undefined,
+    next_cursor: nextAnchor === undefined ? null : Buffer.from(JSON.stringify({ scope, before: start + 1, anchor: nextAnchor })).toString('base64url'),
   };
 }

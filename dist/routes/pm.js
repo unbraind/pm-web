@@ -22,7 +22,7 @@ import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject } 
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.js";
 import { PROJECT_READ_POLICIES } from '../services/project-read-policy.js';
 import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.js';
-import { ProjectHistoryMalformedError } from '../services/project-history.js';
+import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.js';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.js';
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
@@ -466,57 +466,59 @@ async function runMutation(res, project, args, fallback, jsonOutput = true) {
     }
     return { ...result, mutationSince, mutationEpisodeId };
 }
-/**
- * Broadcast an item lifecycle event to the project's SSE clients and queue a
- * graph sync for the same project.
- *
- * @param req - Authenticated request carrying the project and user ids.
- * @param project - Verified project that owns the workspace.
- * @param type - Event name to broadcast and graph-sync reason.
- * @param result - Successful command with its exact invocation identity and read boundary.
- * @param itemId - Item the event is about; defaults to the route's `itemId`.
- */
-async function emitItemEvent(req, project, type, result, itemId = routeParam(req, "itemId")) {
+/** The durable follower covers work omitted by the bounded advisory receipt queue. */
+const MAX_PENDING_RECEIPT_READS = 8;
+const pendingReceiptReads = new Map();
+/** Wake durable delivery and detach the advisory read from the committed HTTP response. */
+function scheduleItemEvent(req, project, type, result) {
+    const projectId = routeParam(req, "projectId");
+    signalMutationRead(projectId);
+    scheduleGraphSync(projectId, project, type);
+    const pending = pendingReceiptReads.get(projectId) ?? 0;
+    if (!result.mutationEpisodeId || pending >= MAX_PENDING_RECEIPT_READS)
+        return;
+    pendingReceiptReads.set(projectId, pending + 1);
+    void emitItemEvent(projectId, req.user.userId, project, type, routeParam(req, "itemId"), result)
+        .catch((error) => logError("mutation_delivery_read_error", error))
+        .finally(() => {
+        const remaining = (pendingReceiptReads.get(projectId) ?? 1) - 1;
+        if (remaining > 0)
+            pendingReceiptReads.set(projectId, remaining);
+        else
+            pendingReceiptReads.delete(projectId);
+    });
+}
+/** Publish matching durable receipts only after checking the initiating edit grant and the pinned provider. */
+async function emitItemEvent(projectId, principal, project, type, itemId, { mutationSince, mutationEpisodeId }) {
     let author = "Project member";
     try {
-        const user = await pool.query("SELECT display_name FROM pm_users WHERE id = $1", [req.user.userId]);
+        const user = await pool.query("SELECT display_name FROM pm_users WHERE id = $1", [principal]);
         author = user.rows[0]?.display_name?.trim() || author;
     }
     catch {
-        // Attribution is advisory; a committed edit must still be acknowledged.
+        // Attribution is advisory and never blocks the committed response.
     }
-    const projectId = routeParam(req, "projectId");
-    signalMutationRead(projectId);
-    try {
-        const events = await readAuthorizedProject(req.user.userId, projectId, 'tracker-artifacts', async (reader, access) => {
-            if (access.permission !== "edit" || access.ownerUserId !== project.ownerUserId || access.slug !== project.slug)
-                return [];
-            const receipts = [];
-            let since = result.mutationSince;
-            for (;;) {
-                const page = await reader.mutationPage(itemId, since);
-                for (const event of page.events) {
-                    if (!result.mutationEpisodeId || event.entry?.agent_episode?.id !== result.mutationEpisodeId)
-                        continue;
-                    receipts.push({ id: mutationEventIdentity(event), type,
-                        data: { itemId, userId: req.user.userId, author, surface: "pm-web" } });
-                }
-                if (!page.has_more)
-                    return receipts;
-                if (!page.next_cursor || page.next_cursor === since)
-                    throw new Error("Mutation announcement pagination made no progress");
-                since = page.next_cursor;
+    const events = await readAuthorizedProject(principal, projectId, 'mutation-receipts', async (reader, access) => {
+        if (project.permission !== "edit" || access.permission !== project.permission || access.ownerUserId !== project.ownerUserId || access.slug !== project.slug)
+            return [];
+        const receipts = [];
+        let since = mutationSince;
+        for (;;) {
+            const page = await reader.mutationPage(itemId, since);
+            for (const event of page.events) {
+                if (event.entry?.agent_episode?.id !== mutationEpisodeId)
+                    continue;
+                receipts.push({ id: mutationEventIdentity(event), type, data: { itemId, userId: principal, author, surface: "pm-web" } });
             }
-        });
-        for (const event of events)
-            broadcastProjectEvent(projectId, event);
-    }
-    catch (error) {
-        // The durable follower retries committed facts; a read failure must neither
-        // turn a successful write into an HTTP failure nor emit an identity-free duplicate.
-        logError("mutation_delivery_read_error", error);
-    }
-    scheduleGraphSync(routeParam(req, "projectId"), project, type);
+            if (!page.has_more)
+                return receipts;
+            if (!page.next_cursor || page.next_cursor === since)
+                throw new Error("Mutation announcement pagination made no progress");
+            since = page.next_cursor;
+        }
+    });
+    for (const event of events)
+        broadcastProjectEvent(projectId, event);
 }
 /**
  * Queue a graph sync and broadcast a dependency event for one graph edge.
@@ -579,7 +581,7 @@ async function runTextBodyMutation(req, res, project, cmd, errorMsg, failedMsg) 
     }
     const result = await runMutation(res, project, [cmd, routeParam(req, "itemId"), text.trim()], failedMsg);
     if (result)
-        await emitItemEvent(req, project, "item-updated", result);
+        scheduleItemEvent(req, project, "item-updated", result);
     return result;
 }
 /** Validate a `reason` body field and run a mutation with it. Used by the
@@ -939,7 +941,7 @@ router.patch("/update/:itemId", async (req, res) => {
     if (!result)
         return;
     // Broadcast SSE update event
-    await emitItemEvent(req, project, "item-updated", result);
+    scheduleItemEvent(req, project, "item-updated", result);
     res.json(result.parsed || {});
 });
 // POST /api/projects/:projectId/pm/close/:itemId
@@ -950,7 +952,7 @@ router.post("/close/:itemId", async (req, res) => {
     const result = await runReasonBodyMutation(req, res, project, "close", "Close reason is required", "Failed to close item");
     if (!result)
         return;
-    await emitItemEvent(req, project, "item-closed", result);
+    scheduleItemEvent(req, project, "item-closed", result);
     res.json(result.parsed || {});
 });
 // DELETE /api/projects/:projectId/pm/delete/:itemId
@@ -961,7 +963,7 @@ router.delete("/delete/:itemId", async (req, res) => {
     const result = await runMutation(res, project, ["delete", routeParam(req, "itemId"), "--yes"], "Failed to delete item", false);
     if (!result)
         return;
-    await emitItemEvent(req, project, "item-deleted", result);
+    scheduleItemEvent(req, project, "item-deleted", result);
     res.json({ ok: true });
 });
 // POST /api/projects/:projectId/pm/comments/:itemId
@@ -1088,7 +1090,7 @@ async function sendItemHistory(req, res, kind) {
     res.setHeader("Cache-Control", "no-store, private");
     const itemId = kind === 'workspace-history' ? WORKSPACE_HISTORY_ID : routeParam(req, "itemId");
     try {
-        const result = await readAuthorizedProject(req.user.userId, routeParam(req, "projectId"), kind, reader => readNativeItemHistoryPage(() => reader.history(itemId, true), reader.scope, itemId, req.query, kind));
+        const result = await readAuthorizedProject(req.user.userId, routeParam(req, "projectId"), kind, reader => readNativeItemHistoryPage(window => reader.historyWindow(itemId, window), reader.scope, itemId, req.query, kind));
         res.json(result);
     }
     catch (error) {
@@ -1111,7 +1113,9 @@ async function sendItemHistory(req, res, kind) {
                 res.status(mapped.status).json(mapped.body);
             return;
         }
-        res.status(503).json({ error: "Item history is temporarily unavailable.", code: "history_unavailable", remedy: "Retry after checking tracker availability and history integrity." });
+        logReadUnavailable(res, 'project_read_unavailable', error instanceof ProjectReadUnavailableError ? error.reason : 'sdk_read_failed');
+        const remedy = error instanceof ProjectHistoryLimitError ? 'Ask a project operator to review history retention, then retry.' : 'Retry after checking tracker availability and history integrity.';
+        res.status(503).json({ error: "Item history is temporarily unavailable.", code: "history_unavailable", remedy });
     }
 }
 // GET /api/projects/:projectId/pm/deps/:itemId

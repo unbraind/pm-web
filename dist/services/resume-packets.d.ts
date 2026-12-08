@@ -1,5 +1,5 @@
-import { type ProjectHistorySnapshot } from './project-history.ts';
-import { type AgentContextPacket, type ResumePacket } from '../agent-context.ts';
+import { type ProjectHistoryBudget, type ProjectHistorySnapshot } from './project-history.ts';
+import { AgentContextError, type AgentContextPacket, type ResumePacket } from '../agent-context.ts';
 /** Identity verified by the route, including the exact consented question revision. */
 export interface ResumeBinding {
     project: string;
@@ -12,10 +12,12 @@ export interface ResumeOptions {
     cursor?: string;
     budget?: number;
 }
+/** Use the same reorientation remedy for cursor, binding and storage conflicts. */
+export declare function resumeReorientation(): AgentContextError;
 /** Authorized SDK capability for the exact streams selected by the packet publisher. */
 export interface ResumeHistory {
     readonly scope: string;
-    history(item: string): Promise<ProjectHistorySnapshot>;
+    history(item: string, budget: ProjectHistoryBudget): Promise<ProjectHistorySnapshot>;
 }
 /**
  * Admit or resume an authorized question. Callers recheck live authorization at both boundaries.

@@ -8,8 +8,8 @@ import { readNativeItemHistoryPage as readBuiltHistoryPage } from '../dist/servi
 import { authedRequest, startEphemeralServer } from './helpers/ephemeral-server.ts';
 import { itemHistoryHarness } from './helpers/item-history-harness.ts';
 import { runPm } from '../src/services/pm-runner.ts';
-import { readDirectoryHistory } from '../src/services/project-history.ts';
-import { readDirectoryHistory as readBuiltHistory } from '../dist/services/project-history.js';
+import { readDirectoryHistory, readDirectoryHistoryWindow, type HistoryWindowRequest } from '../src/services/project-history.ts';
+import { readDirectoryHistoryWindow as readBuiltHistoryWindow } from '../dist/services/project-history.js';
 import { signToken } from '../src/auth.ts';
 
 after(() => pool.end());
@@ -133,7 +133,7 @@ test('normalizer validates refusals and retains older full and compact data, inc
     assert.deepEqual(normalizeItemHistory({ history: [] }), []);
     assert.equal(itemHistoryLimit(undefined, 'item-history'), 50); assert.equal(itemHistoryLimit('100', 'item-history'), 100);
     for (const invalid of ['', '-1', '1e2', 'Infinity', ' 5 ', [], '0']) assert.throws(() => itemHistoryLimit(invalid, 'item-history'), ItemHistoryError);
-    const read = () => readDirectoryHistory(h.pmRoot, h.itemId, true);
+    const read = (window: HistoryWindowRequest) => readDirectoryHistoryWindow(h.pmRoot, h.itemId, window);
     const limited = await readNativeItemHistoryPage(read, h.project, h.itemId, { limit: '2' }, 'item-history');
     assert.ok(limited.next_cursor);
     const cursor = JSON.parse(Buffer.from(limited.next_cursor, 'base64url').toString()) as { anchor: string; before: number };
@@ -150,8 +150,8 @@ test('every page uses one exact SDK snapshot even when native writes race the re
     await h.client.update(h.itemId, { title: 'Fifth entry' });
     await h.client.update(h.itemId, { title: 'Sixth entry' });
     let schedules = 0;
-    for (const [readPage, history] of [[readNativeItemHistoryPage, readDirectoryHistory], [readBuiltHistoryPage, readBuiltHistory]] as const) {
-      const read = () => history(h.pmRoot, h.itemId, true);
+    for (const [readPage, history] of [[readNativeItemHistoryPage, readDirectoryHistoryWindow], [readBuiltHistoryPage, readBuiltHistoryWindow]] as const) {
+      const read = (window: HistoryWindowRequest) => history(h.pmRoot, h.itemId, window);
       for (const limit of [2, 1, 3]) {
         for (const appends of [2, 1, 3, 4, 0]) {
           const latest = await readPage(read, h.project, h.itemId, { limit: String(limit) }, 'item-history');
@@ -161,9 +161,9 @@ test('every page uses one exact SDK snapshot even when native writes race the re
           const lines = (await readFile(path.join(h.pmRoot, 'history', `${h.itemId}.jsonl`), 'utf8')).trim().split('\n');
           const expected = lines.map((_, offset) => offset + 1).filter(index => index < before).slice(-limit);
           let reads = 0;
-          const page = await readPage(async () => {
+          const page = await readPage(async window => {
             reads++;
-            const snapshot = await read();
+            const snapshot = await read(window);
             for (let append = 0; append < appends; append++) await h.client.update(h.itemId, { title: `Schedule ${schedules}, append ${append}` });
             return snapshot;
           }, h.project, h.itemId, { limit: String(limit), cursor: latest.next_cursor }, 'item-history');
@@ -181,7 +181,7 @@ test('every page uses one exact SDK snapshot even when native writes race the re
         page = await readPage(read, h.project, h.itemId, { limit: '10', cursor: page.next_cursor }, 'item-history');
         seen.unshift(...page.history.map(row => row.index));
       }
-      assert.equal(seen.length, (await read()).entries.length);
+      assert.equal(seen.length, (await readDirectoryHistory(h.pmRoot, h.itemId)).entries.length);
       assert.deepEqual(seen, Array.from({ length: seen.at(-1)! }, (_, index) => index + 1));
     }
     t.diagnostic(`${schedules} real non-git schedules, source and built package, 3 page sizes and 5 append counts`);

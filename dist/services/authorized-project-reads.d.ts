@@ -3,7 +3,7 @@ import type { EvidenceInspectionInput } from '../evidence-inspection.ts';
 import { inspectEvidence } from './evidence-inspection.ts';
 import { singleFlightMutationPage } from './history-read-gate.ts';
 import { readPinnedProjectGraph } from './project-graph.ts';
-import { type ProjectHistorySnapshot } from './project-history.ts';
+import { type HistoryWindowRequest, type ProjectHistoryBudget, type ProjectHistorySnapshot, type ProjectHistoryWindow } from './project-history.ts';
 import { type TrackerReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
@@ -28,7 +28,10 @@ export interface ProjectItemReader {
     settings(): Promise<PmSettings>;
     graph(): ReturnType<typeof readPinnedProjectGraph>;
     calendar(): ReturnType<typeof runCalendar>;
-    history(id: string, timeline?: boolean): Promise<ProjectHistorySnapshot>;
+    /** Read one exact selected stream within the caller's remaining allowance. */
+    history(id: string, budget?: ProjectHistoryBudget): Promise<ProjectHistorySnapshot>;
+    /** Validate one authoritative timeline while retaining a bounded window. */
+    historyWindow(id: string, request: HistoryWindowRequest): Promise<ProjectHistoryWindow>;
     list(action: ProjectListAction, filters: Record<string, string | boolean>, after?: string): Promise<unknown>;
     search(query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, after?: string): Promise<unknown>;
     command(action: ProjectReadAction, options?: Record<string, string>): Promise<unknown>;

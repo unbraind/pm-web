@@ -3,6 +3,8 @@ import { AgentContextError, type AgentContextInput, type AgentContextPacket } fr
 export declare function validateAgentContext(input: unknown): AgentContextInput;
 /** Refuse hidden and absent scopes identically, including revoked snapshots. */
 export declare function hiddenContext(): never;
+/** Indistinguishable refusal for absent packets and unavailable project or packet access. */
+export declare function hiddenContextRefusal(): AgentContextError;
 /** Share the authoritative audience predicate across packet retrieval, discovery and impact previews. */
 export declare function contextAudience(parameter: '$2' | '$3'): string;
 /** List authorized metadata only; PostgreSQL applies the audience predicate before projection. */

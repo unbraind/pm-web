@@ -1,13 +1,13 @@
 import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
 import { projectAccessFailure } from '../services/project-read-error.ts';
-import { buildResumePacketFromHistory } from '../services/resume-packets.ts';
+import { buildResumePacketFromHistory, resumeReorientation } from '../services/resume-packets.ts';
 import type { Router, Response } from 'express';
 import type { AuthRequest } from '../middleware/auth.ts';
 import { verifyProjectAccess } from './projects.ts';
 import { registerProjectRead } from './project-read-routes.ts';
 import { routeParam } from './route-params.ts';
 import { AgentContextError } from '../agent-context.ts';
-import { getAgentContext, hiddenContext, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.ts';
+import { getAgentContext, hiddenContext, hiddenContextRefusal, listAgentContexts, packetRevisionConflict, publishAgentContext, revokeAgentContext } from '../services/agent-context.ts';
 
 /** Validate opaque UUID bindings before PostgreSQL can produce a storage diagnostic. */
 function uuid(value: unknown): string {
@@ -21,9 +21,9 @@ function contextRefusal(error: unknown): AgentContextError {
   const access = projectAccessFailure(error);
   if (!access) return new AgentContextError('unavailable', 'Check project storage availability and retry.', 503);
   if (access.reason === 'packet_revision') return packetRevisionConflict(access.status);
-  if (access.status === 404) return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', access.status);
+  if (access.status === 404) return hiddenContextRefusal();
   if (access.status === 403) return new AgentContextError('view_only', 'Ask a project editor to publish a consented packet.', access.status);
-  return new AgentContextError('reorientation_required', 'Reorient with the current project access and admit a fresh baseline.', access.status);
+  return resumeReorientation();
 }
 
 /** Recheck project access and packet consent on every request; generic pm reads never see the packet store. */

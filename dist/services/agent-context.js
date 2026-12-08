@@ -17,7 +17,11 @@ export function validateAgentContext(input) {
     return { agent: row.agent, ...(row.items === undefined ? {} : { items: [...row.items].sort() }), question: row.question, consent: true, viewers: row.viewers, receipts: row.receipts.map(receipt => ({ source: receipt.source, receiptId: receipt.receiptId, revision: receipt.revision, servedAt: receipt.servedAt, omission: receipt.omission.map(entry => ({ reason: entry.reason, remedy: entry.remedy })) })), gaps: row.gaps.map(entry => ({ reason: entry.reason, remedy: entry.remedy })) };
 }
 /** Refuse hidden and absent scopes identically, including revoked snapshots. */
-export function hiddenContext() { throw new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404); }
+export function hiddenContext() { throw hiddenContextRefusal(); }
+/** Indistinguishable refusal for absent packets and unavailable project or packet access. */
+export function hiddenContextRefusal() {
+    return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404);
+}
 /** Share the authoritative audience predicate across packet retrieval, discovery and impact previews. */
 export function contextAudience(parameter) {
     return `(publisher=ANY(${parameter}::uuid[]) OR viewers && ${parameter}::uuid[])`;

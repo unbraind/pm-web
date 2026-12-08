@@ -1,0 +1,16 @@
+id: pm-web-h70d
+title: Move retained project admission metadata checks off the request loop
+description: Evaluate a nonblocking provider admission fence for slow or remote project filesystems without reintroducing a grant or tracker replacement window.
+type: Chore
+status: open
+priority: 3
+tags[3]: follow-up,performance,project-reads
+created_at: "2026-12-08T09:42:31.072Z"
+updated_at: "2026-12-08T09:44:05.397Z"
+author: codex-sol
+files[2]{path,scope}:
+  src/services/authorized-project-reads.ts,project
+  src/services/resume-packets.ts,project
+docs[1]{path,scope}:
+  docs/authorized-project-reads.md,project
+body: "PR #383 keeps asynchronous discovery and a single final directory metadata comparison for retained history, resume and receipt publication. Two stat calls and the settings existence check can still block on slow mounts. Preserve the final grant and physical identity boundary and prove it with deterministic replacement and revocation tests before changing the fence. Related to native provider work in #380."

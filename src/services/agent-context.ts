@@ -19,7 +19,12 @@ export function validateAgentContext(input: unknown): AgentContextInput {
 }
 
 /** Refuse hidden and absent scopes identically, including revoked snapshots. */
-export function hiddenContext(): never { throw new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404); }
+export function hiddenContext(): never { throw hiddenContextRefusal(); }
+
+/** Indistinguishable refusal for absent packets and unavailable project or packet access. */
+export function hiddenContextRefusal(): AgentContextError {
+  return new AgentContextError('not_found', 'Ask the publisher to consent to this viewer and share the current packet revision; verify project access.', 404);
+}
 
 /** Share the authoritative audience predicate across packet retrieval, discovery and impact previews. */
 export function contextAudience(parameter: '$2' | '$3'): string {
