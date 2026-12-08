@@ -221,6 +221,17 @@ test("resolveTrustProxy honours hops, booleans and IP allowlists", () => {
   );
 });
 
+test("explicit loopback proxy trust uses the nearest untrusted client and ignores forged earlier hops", async (t) => {
+  const trust = resolveTrustProxy({ PM_WEB_TRUST_PROXY: "loopback" });
+  const server = await setupRateLimitApp(t, createRateLimiter({ windowMs: 60_000, limit: 1, identifier: "loopback-proxy-test" }), trust);
+  const first = await fetch(server.url("/x"), { headers: { "x-forwarded-for": "192.0.2.1, 198.51.100.1, 127.0.0.2" } });
+  assert.equal(first.status, 200);
+  const forged = await fetch(server.url("/x"), { headers: { "x-forwarded-for": "192.0.2.2, 198.51.100.1, 127.0.0.2" } });
+  assert.equal(forged.status, 429, "an earlier forged hop cannot reset the real client's bucket");
+  const other = await fetch(server.url("/x"), { headers: { "x-forwarded-for": "192.0.2.2, 198.51.100.2, 127.0.0.2" } });
+  assert.equal(other.status, 200, "a different untrusted client has its own bucket behind the same trusted hops");
+});
+
 test("csrfProtection sets the csrf cookie and lets same-origin/authenticated reads pass", async (t) => {
   const server = await setupCsrfApp(t, "GET", "/me");
 

@@ -350,7 +350,9 @@ export default defineExtension({
           timeout = integerSetting(String(configuredTimeout), "--startup-timeout / PM_WEB_STARTUP_TIMEOUT_MS", 1, 300000);
         } catch (error) { throw new CommandError((error as Error).message, 2); }
 
-        const serverPath = path.resolve(__dirname, "server.js");
+        // Source execution uses the emitted build; installed packages use its sibling.
+        const moduleUrl = new URL(import.meta.url);
+        const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
         ensureRuntimeDependencies();
 
         if (detach) {
