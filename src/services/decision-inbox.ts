@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE, type PlanCommandResult, type PmCompleteListResult } from '@unbrained/pm-cli/sdk';
-import { ProjectReadError } from './project-read-error.ts';
+import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.ts';
 import { getPmClient } from './pm-runner.ts';
 
 /** Explicit alternatives and evidence attached to a core Plan decision log entry. */
@@ -54,11 +54,13 @@ export class DecisionInboxError extends Error {
   readonly remedy: string;
   /** HTTP status used by the route adapter. */
   readonly status: number;
+  /** Optional server-only reason when a repeated inventory check refuses the corpus. */
+  readonly preflightReason?: ProjectInventoryPreflightError['code'];
   /** Build a transport-neutral refusal without exposing storage details. */
-  constructor(code: DecisionInboxError['code'], remedy: string, status: number) {
+  constructor(code: DecisionInboxError['code'], remedy: string, status: number, preflightReason?: ProjectInventoryPreflightError['code']) {
     super(code.replaceAll('_', ' '));
     this.name = 'DecisionInboxError';
-    this.code = code; this.remedy = remedy; this.status = status;
+    this.code = code; this.remedy = remedy; this.status = status; this.preflightReason = preflightReason;
   }
 }
 
@@ -161,7 +163,8 @@ export async function readDecisionInboxSnapshot(pmRoot: string): Promise<Decisio
 async function decisionInboxSnapshot(read: () => Promise<PmCompleteListResult>): Promise<DecisionInboxSnapshot> {
   const corpus = await read().catch((error: unknown) => {
     if (error instanceof ProjectReadError) throw error;
-    throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
+    throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503,
+      error instanceof ProjectInventoryPreflightError ? error.code : undefined);
   });
   const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))
     .filter(request => request.status === 'pending').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));

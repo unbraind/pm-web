@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE } from '@unbrained/pm-cli/sdk';
-import { ProjectReadError } from './project-read-error.js';
+import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.js';
 import { getPmClient } from './pm-runner.js';
 /** Stable refusals with a concrete next action for human and agent clients. */
 export class DecisionInboxError extends Error {
@@ -10,13 +10,16 @@ export class DecisionInboxError extends Error {
     remedy;
     /** HTTP status used by the route adapter. */
     status;
+    /** Optional server-only reason when a repeated inventory check refuses the corpus. */
+    preflightReason;
     /** Build a transport-neutral refusal without exposing storage details. */
-    constructor(code, remedy, status) {
+    constructor(code, remedy, status, preflightReason) {
         super(code.replaceAll('_', ' '));
         this.name = 'DecisionInboxError';
         this.code = code;
         this.remedy = remedy;
         this.status = status;
+        this.preflightReason = preflightReason;
     }
 }
 const PREFIX = 'pm-web:decision-inbox:v1:';
@@ -134,7 +137,7 @@ async function decisionInboxSnapshot(read) {
     const corpus = await read().catch((error) => {
         if (error instanceof ProjectReadError)
             throw error;
-        throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503);
+        throw new DecisionInboxError('unavailable', 'Inspect tracker health and availability before refreshing the inbox.', 503, error instanceof ProjectInventoryPreflightError ? error.code : undefined);
     });
     const requests = corpus.items.filter(item => item.type === 'Plan').flatMap(item => project({ id: item.id, decisions: item.plan_decisions ?? [] }))
         .filter(request => request.status === 'pending').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));

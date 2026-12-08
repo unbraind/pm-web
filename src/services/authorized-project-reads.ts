@@ -7,7 +7,7 @@ import { readPinnedProjectGraph } from './project-graph.ts';
 import { readDirectoryHistory, type ProjectHistorySnapshot } from './project-history.ts';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.ts';
 import { pool } from '../db.ts';
-import { ProjectReadError } from './project-read-error.ts';
+import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.ts';
 import { PROJECT_READ_POLICIES, type TrackerReadKind } from './project-read-policy.ts';
 export { ProjectReadError } from './project-read-error.ts';
 import { readProjectAccess, type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
@@ -52,7 +52,8 @@ export class ProjectReadUnavailableError extends Error {
     super('Project tracker unavailable');
     this.name = 'ProjectReadUnavailableError';
     const allowed = ['tracker_root_missing', 'tracker_root_unreadable', 'tracker_not_initialized', 'tracker_root_not_directory'];
-    this.reason = error instanceof PmCliError && error.code && allowed.includes(error.code) ? error.code : 'tracker_preflight_failed';
+    this.reason = error instanceof ProjectInventoryPreflightError ? error.code
+      : error instanceof PmCliError && error.code && allowed.includes(error.code) ? error.code : 'tracker_preflight_failed';
   }
 }
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
@@ -16,6 +16,7 @@ import { signToken } from '../src/auth.ts';
 import { broadcastProjectEvent } from '../src/services/sse.ts';
 import { requestDecision } from '../src/services/decision-inbox.ts';
 import { startEphemeralServer } from '../test/helpers/ephemeral-server.ts';
+import { installFixtureGraph } from '../test/helpers/fixture-graph.ts';
 import { archiveBrowserTree } from './browser-build-tree.ts';
 
 
@@ -121,10 +122,7 @@ try {
   await mkdir(freshCwd, { recursive: true });
   const freshClient = new PmClient({ pmRoot: freshRoot, cwd: freshCwd, noExtensions: true, author: 'fixture-agent' });
   await freshClient.init('owner', { defaults: true, agentGuidance: 'skip' });
-  await mkdir(path.join(freshRoot, 'extensions'), { recursive: true });
-  const graphCopy = path.join(freshRoot, 'extensions', 'pm-graph');
-  await cp(path.resolve('node_modules/pm-graph'), graphCopy, { recursive: true, filter: source => path.basename(source) !== 'node_modules' });
-  await symlink(path.resolve('node_modules'), path.join(graphCopy, 'node_modules'), 'junction');
+  await installFixtureGraph(freshCwd);
   await freshClient.packageActivate('pm-graph', { project: true });
   await editorPage.locator('#cp-name').fill(newName);
   await editorPage.locator('#cp-prefix').fill('owner');

@@ -138,6 +138,11 @@ canonical history streams.
   effective manifest inventory to the non-activating runtime schema. It does not
   present declarations as proof of activation. A schema-capable extension with
   no declarative type inventory sets `extension_types_unavailable: true`.
+  Server logs name inventory refusals with `inventory_settings_warning` or
+  `inventory_extension_types_unavailable`, without warning details or extension
+  identities. Managed installations can supply type inventories through their
+  activation receipts. Merely copying a legacy schema-capable extension into
+  a tracker does not establish that inventory.
   Activity uses the corpus to attach item metadata to history events. Evidence
   inspects a single SDK-resolved item with its own approved-source policy, and
   does not certify the item corpus. Directory-specific

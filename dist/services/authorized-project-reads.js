@@ -6,7 +6,7 @@ import { readPinnedProjectGraph } from './project-graph.js';
 import { readDirectoryHistory } from './project-history.js';
 import { bindProjectCursor, openProjectCursor } from './project-query-cursor.js';
 import { pool } from '../db.js';
-import { ProjectReadError } from './project-read-error.js';
+import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.js';
 import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
@@ -19,7 +19,8 @@ export class ProjectReadUnavailableError extends Error {
         super('Project tracker unavailable');
         this.name = 'ProjectReadUnavailableError';
         const allowed = ['tracker_root_missing', 'tracker_root_unreadable', 'tracker_not_initialized', 'tracker_root_not_directory'];
-        this.reason = error instanceof PmCliError && error.code && allowed.includes(error.code) ? error.code : 'tracker_preflight_failed';
+        this.reason = error instanceof ProjectInventoryPreflightError ? error.code
+            : error instanceof PmCliError && error.code && allowed.includes(error.code) ? error.code : 'tracker_preflight_failed';
     }
 }
 // Cache immutable SDK bindings only, never grants, item results or authorization decisions.

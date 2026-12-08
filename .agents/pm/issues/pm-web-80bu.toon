@@ -1,0 +1,59 @@
+id: pm-web-80bu
+title: Restore the seeded decision inbox browser capture
+description: Reproduce the CI Deep decision inbox refusal introduced by PR #401 and cover the repair with a focused regression.
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-web#408"
+created_at: "2026-12-07T16:42:54.017Z"
+updated_at: "2026-12-07T17:04:30.269Z"
+author: codex-sol
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-web-github-ec206b5ea075-380,related,"2026-12-07T16:43:16.694Z",codex-sol,"cli:update:dep",detected
+comments[8]{created_at,author,text}:
+  "2026-12-07T16:43:17.698Z",codex-sol,"Read issue #408 and associated PR #401. Use the Deep browser step on a separate local PostgreSQL 17 service, then identify the specific SDK admission refusal before changing either the fixture or the provider."
+  "2026-12-07T16:46:48.730Z",codex-sol,"Reproduced the exact browser step with Node 26 and disposable PostgreSQL 17. Only the second tracker (the new-owner case) refused. The local server caught observationalItemFolders rejecting a schema-capable extension with no declared item-type inventory. The preseed copied pm-graph and activated it without a managed install. A separate real npm:pm-graph project installation persisted an empty item_types inventory, and the same preflight admitted it. Preserve the refusal and repair synthetic provisioning."
+  "2026-12-07T16:49:44.021Z",codex-sol,"Confirmed the real managed-install control through HTTP. The npm-installed pm-graph 2026.12.1 publishes item_types=[] and the decision inbox returned 200 with one pending request. The synthetic copy now publishes its measured item-type declaration before activation. Unknown inventories still refuse and logs carry inventory_extension_types_unavailable without tracker or extension data."
+  "2026-12-07T16:49:53.622Z",codex-sol,"Revert proof: removed only the offline seed inventory generation while retaining the diagnostic change and regression. Running the named decision-inbox route test then failed at its success assertion with 503 !== 200 (exit 1). Restored the seed implementation. The full browser capture passed on PostgreSQL 17 and produced five screenshots, with desktop/mobile, immediate owner, viewer, acknowledgment, and approval checks."
+  "2026-12-07T16:53:17.671Z",codex-sol,"Linked commands passed via pm test: 1 focused HTTP regression, 75 tests across the five named files, and the CI Deep browser capture with five screenshots. Server and test compilation, lint, and typecheck passed. Item remains open for review and exact-head CI."
+  "2026-12-07T16:59:57.405Z",codex-sol,Sourcery flagged a second inventory check inside reader.complete(). An inventory refusal there is translated to DecisionInboxError and loses its diagnostic code. Cover a real manifest change after admission and retain only the safe code alongside the existing response contract.
+  "2026-12-07T17:02:46.382Z",codex-sol,"The added HTTP phase deletes the graph declaration at the provider grant recheck, after admission. On the first PR commit the focused test failed because only the subsequent admission refusal appeared in the logs. The fix preserves the safe reason through the inbox error adapter and keeps both existing HTTP error envelopes. The focused test now sees both sanitized, request-correlated log entries."
+  "2026-12-07T17:04:26.563Z",codex-sol,"After the review fix all three linked commands passed again: the focused regression, 75 tests across the five named files, and browser capture with five screenshots. Server and test compilation, lint, and typecheck passed again."
+files[9]{path,scope}:
+  scripts/decision-inbox-browser.ts,project
+  src/routes/pm.ts,project
+  src/services/authorized-project-reads.ts,project
+  src/services/decision-inbox.ts,project
+  src/services/pm-runner.ts,project
+  src/services/project-read-error.ts,project
+  test/decision-inbox-routes.test.ts,project
+  test/graph-export-fidelity.test.ts,project
+  test/helpers/fixture-graph.ts,project
+tests[3]:
+  - command: "node scripts/with-test-db.ts node --test --test-name-pattern=\"decision inbox admits the graph seed\" test/decision-inbox-routes.test.ts"
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T16:49:37.970Z"
+      source_kind: local_mutation
+      source_ref: fix/decision-inbox-preflight-408
+  - command: node scripts/with-test-db.ts node --test --test-concurrency=2 test/authorized-project-reads.test.ts test/decision-inbox.test.ts test/decision-inbox-routes.test.ts test/graph-export-fidelity.test.ts test/project-sdk-providers.test.ts
+    scope: project
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T16:49:40.405Z"
+      source_kind: local_mutation
+      source_ref: fix/decision-inbox-preflight-408
+  - command: node scripts/with-test-db.ts node scripts/decision-inbox-browser.ts
+    scope: project
+    timeout_seconds: 180
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-07T16:49:42.233Z"
+      source_kind: local_mutation
+      source_ref: fix/decision-inbox-preflight-408
+docs[1]{path,scope}:
+  docs/authorized-project-reads.md,project
+github_number: 408
+github_url: "https://github.com/unbraind/pm-web/issues/408"
+body: ""
