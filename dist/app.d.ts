@@ -63,6 +63,13 @@ export interface CreateAppDeps {
      * are down — the exact failure this handler was written to close.
      */
     readonly health?: HealthProbeDeps;
+    /** Override the project-work deadline for a controlled embedding. */
+    readonly projectWorkTimeoutMs?: number;
+}
+/** An Express application that owns detached project work until its listener shuts down. */
+export interface PmWebApp extends Express {
+    /** Stop admitting requests, cancel debounced work, and wait within the app's deadline. */
+    settleProjectWork(stopProducer?: () => Promise<void>): Promise<void>;
 }
 /**
  * Build the Express application with all middleware, static assets, legal
@@ -75,4 +82,4 @@ export interface CreateAppDeps {
  *   surface (the route then answers 503 `ok:false`, never `ok:true`).
  * @returns The configured Express application, not yet listening on a port.
  */
-export declare function createApp(deps?: CreateAppDeps): Express;
+export declare function createApp(deps?: CreateAppDeps): PmWebApp;

@@ -2,6 +2,7 @@ import { recordConnection, recordDisconnection, recordBroadcast } from "./realti
 import { logError } from "../observability.ts";
 import type { Response } from "express";
 import { signalMutationRead } from "./mutation-read-signals.ts";
+import { runProjectWork } from "./project-work.ts";
 import { attachFanout, clearFanout, hasFanoutProject, prepareFanout, retainedFanoutProjects, type FanoutSink } from "./sse-fanout.ts";
 export { canResumeFanout, heartbeatFanout } from "./sse-fanout.ts";
 
@@ -253,9 +254,8 @@ export function broadcastProjectEvent(projectId: string, event: SSEEvent): void 
     }
   }
   deliverProjectEvent(projectId, event);
-  if (projectEventPublisher) {
-    void projectEventPublisher(projectId, event).catch(() => undefined);
-  }
+  const publish = projectEventPublisher;
+  if (publish) runProjectWork(() => publish(projectId, event), "realtime_publish_error");
 }
 
 /**

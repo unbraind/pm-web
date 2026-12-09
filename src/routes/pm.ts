@@ -32,6 +32,7 @@ import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-hi
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
+import { currentProjectWork, runProjectWork } from "../services/project-work.ts";
 import path from "node:path";
 import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
@@ -75,7 +76,9 @@ function getNeo4jDriver(): ReturnType<typeof neo4j.driver> {
   const key = `${uri}:${user}:${createHash("sha256").update(password).digest("hex")}`;
   if (!_neo4jDriver || _neo4jDriverKey !== key) {
     if (_neo4jDriver) {
-      void _neo4jDriver.close().catch(() => undefined);
+      const previous = _neo4jDriver;
+      const close = () => previous.close();
+      if (!runProjectWork(close, "graph_driver_close_error")) void close().catch(() => undefined);
     }
     _neo4jDriver = neo4j.driver(uri, neo4j.auth.basic(user, password));
     _neo4jDriverKey = key;
@@ -169,8 +172,6 @@ type ProjectRef = {
   ownerUserId: string;
   permission: string;
 };
-
-const pendingGraphSyncs = new Map<string, NodeJS.Timeout>();
 
 router.use(async (req: AuthRequest, res, next) => {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method) || (req.method === "PATCH" && req.path.startsWith("/presence/"))) {
@@ -333,33 +334,20 @@ async function syncProjectGraph(project: ProjectRef): Promise<{ syncedNodes: num
  * @param reason - Free-text cause included in the broadcast event.
  */
 function scheduleGraphSync(projectId: string, project: ProjectRef, reason: string): void {
-  const existing = pendingGraphSyncs.get(projectId);
-  if (existing) clearTimeout(existing);
-
-  pendingGraphSyncs.set(projectId, setTimeout(() => {
-    pendingGraphSyncs.delete(projectId);
-    syncProjectGraph(project)
-      .then((result) => {
-        broadcastProjectEvent(projectId, {
-          type: "graph-synced",
-          data: { reason, ...result },
-        });
-      })
-      .catch((err: unknown) => {
-        // Use `%s` specifiers and pass the values as arguments instead of
-        // interpolating them into the format string, so a tainted `reason` or
-        // `projectId` cannot inject `console` format specifiers.
-        logError("graph_auto_sync_error", err);
-        broadcastProjectEvent(projectId, {
-          type: "graph-sync-failed",
-          data: { reason, error: err instanceof Error ? err.message : String(err) },
-        });
-        broadcastProjectEvent(projectId, {
-          type: "graph_sync_failed",
-          data: { reason, error: err instanceof Error ? err.message : String(err) },
-        });
+  currentProjectWork()?.debounce(projectId, 750, async () => {
+    try {
+      const result = await syncProjectGraph(project);
+      broadcastProjectEvent(projectId, {
+        type: "graph-synced",
+        data: { reason, ...result },
       });
-  }, 750));
+    } catch (error) {
+      logError("graph_auto_sync_error", error);
+      const data = { reason, error: error instanceof Error ? error.message : String(error) };
+      broadcastProjectEvent(projectId, { type: "graph-sync-failed", data });
+      broadcastProjectEvent(projectId, { type: "graph_sync_failed", data });
+    }
+  }, "graph_auto_sync_error");
 }
 
 type DependencyEventKind = "dependency-added" | "dependency-removed";
@@ -567,14 +555,18 @@ function scheduleItemEvent(req: AuthRequest, project: ProjectRef, type: string, 
   scheduleGraphSync(projectId, project, type);
   const pending = pendingReceiptReads.get(projectId) ?? 0;
   if (!result.mutationEpisodeId || pending >= MAX_PENDING_RECEIPT_READS) return;
-  pendingReceiptReads.set(projectId, pending + 1);
-  void emitItemEvent(projectId, req.user!.userId, project, type, routeParam(req, "itemId"), result)
-    .catch((error: unknown) => logError("mutation_delivery_read_error", error))
-    .finally(() => {
+  const principal = req.user!.userId;
+  const itemId = routeParam(req, "itemId");
+  const admitted = runProjectWork(async () => {
+    try {
+      await emitItemEvent(projectId, principal, project, type, itemId, result);
+    } finally {
       const remaining = (pendingReceiptReads.get(projectId) ?? 1) - 1;
       if (remaining > 0) pendingReceiptReads.set(projectId, remaining);
       else pendingReceiptReads.delete(projectId);
-    });
+    }
+  }, "mutation_delivery_read_error");
+  if (admitted) pendingReceiptReads.set(projectId, pending + 1);
 }
 
 /** Publish matching durable receipts only after checking the initiating edit grant and the pinned provider. */

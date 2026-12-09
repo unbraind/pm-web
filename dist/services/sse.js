@@ -1,6 +1,7 @@
 import { recordConnection, recordDisconnection, recordBroadcast } from "./realtime-observability.js";
 import { logError } from "../observability.js";
 import { signalMutationRead } from "./mutation-read-signals.js";
+import { runProjectWork } from "./project-work.js";
 import { attachFanout, clearFanout, hasFanoutProject, prepareFanout, retainedFanoutProjects } from "./sse-fanout.js";
 export { canResumeFanout, heartbeatFanout } from "./sse-fanout.js";
 // Clients are indexed two ways so that per-event work scales with the number of
@@ -222,9 +223,9 @@ export function broadcastProjectEvent(projectId, event) {
         }
     }
     deliverProjectEvent(projectId, event);
-    if (projectEventPublisher) {
-        void projectEventPublisher(projectId, event).catch(() => undefined);
-    }
+    const publish = projectEventPublisher;
+    if (publish)
+        runProjectWork(() => publish(projectId, event), "realtime_publish_error");
 }
 /**
  * Deliver an event to the local SSE clients of one project.

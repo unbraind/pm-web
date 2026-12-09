@@ -59,7 +59,10 @@ export function createMutationEventReconciler(deps = {}) {
     const onError = deps.onError ?? (() => undefined);
     const subs = new Map();
     const dirCache = new Map();
-    let inFlight = false;
+    const loops = new Set();
+    let reconciling;
+    let stopped = false;
+    let stopping;
     // Start (or restart after error) a detached async loop that consumes the SDK
     // generator for one project. Runs independently of reconcile; errors abort
     // the subscription and the next reconcile re-establishes it from the stored cursor.
@@ -70,11 +73,13 @@ export function createMutationEventReconciler(deps = {}) {
         const pmRoot = path.join(dir, ".agents", "pm");
         const releaseSignal = onMutationReadSignal(projectId, () => replay.readGate.invalidate());
         // Detached async loop — intentionally not awaited by reconcile.
-        void (async () => {
+        const loop = (async () => {
             try {
                 const options = { pmRoot, since, intervalMs, signal: controller.signal };
                 const gen = subscribe ? subscribe(options) : followCommittedMutations(options, replay);
                 for await (const event of gen) {
+                    if (controller.signal.aborted)
+                        break;
                     if (event.cursor !== undefined)
                         sub.cursor = event.cursor;
                     // An exact receipt cannot consume a different same-item mutation.
@@ -92,58 +97,62 @@ export function createMutationEventReconciler(deps = {}) {
                 releaseSignal();
                 sub.done = true;
             }
-        })();
+        })().finally(() => { loops.delete(loop); });
+        loops.add(loop);
     }
-    const reconcile = async () => {
-        if (inFlight)
-            return; // never overlap reconciles
-        inFlight = true;
-        try {
-            const ids = getIds();
-            const active = new Set(ids);
-            // Abort and drop subscriptions for projects no longer active.
-            for (const [id, sub] of subs) {
-                if (!active.has(id)) {
-                    sub.controller.abort();
-                    subs.delete(id);
-                    dirCache.delete(id);
-                }
-            }
-            // Clean up dir cache for inactive projects.
-            dropInactive(dirCache, active);
-            for (const projectId of ids) {
-                try {
-                    const dir = await cachedProjectDir(projectId, dirCache, resolveDir);
-                    if (!dir)
-                        continue;
-                    const existing = subs.get(projectId);
-                    if (existing) {
-                        // If the loop exited (e.g. after an error), restart from the stored cursor.
-                        if (existing.done) {
-                            startLoop(projectId, dir, existing.cursor, existing.replay);
-                        }
-                        // Otherwise the loop is still running — leave it alone.
-                    }
-                    else {
-                        // Newly-active project: start at the tail (no history replay).
-                        startLoop(projectId, dir, new Date().toISOString());
-                    }
-                }
-                catch (err) {
-                    onError(err);
-                }
+    /** Reconcile active ids without admitting a subscription after shutdown. */
+    async function reconcileProjects() {
+        const ids = getIds();
+        const active = new Set(ids);
+        for (const [id, sub] of subs) {
+            if (!active.has(id)) {
+                sub.controller.abort();
+                subs.delete(id);
+                dirCache.delete(id);
             }
         }
-        finally {
-            inFlight = false;
+        dropInactive(dirCache, active);
+        for (const projectId of ids) {
+            if (stopped)
+                return;
+            try {
+                const dir = await cachedProjectDir(projectId, dirCache, resolveDir);
+                if (stopped)
+                    return;
+                if (!dir)
+                    continue;
+                const existing = subs.get(projectId);
+                if (existing?.done) {
+                    startLoop(projectId, dir, existing.cursor, existing.replay);
+                }
+                else if (!existing) {
+                    // Newly-active project: start at the tail (no history replay).
+                    startLoop(projectId, dir, new Date().toISOString());
+                }
+            }
+            catch (err) {
+                onError(err);
+            }
         }
-    };
-    const stopAll = async () => {
+    }
+    /** Ignore overlapping ticks, but retain the admitted tick for shutdown. */
+    function reconcile() {
+        if (stopped || reconciling)
+            return Promise.resolve();
+        reconciling = reconcileProjects().finally(() => { reconciling = undefined; });
+        return reconciling;
+    }
+    /** Abort active readers and join even previously aborted subscriptions still unwinding. */
+    function stopAll() {
+        if (stopping)
+            return stopping;
+        stopped = true;
         for (const sub of subs.values())
             sub.controller.abort();
         subs.clear();
-        dirCache.clear();
-    };
+        stopping = Promise.allSettled([reconciling, ...loops]).then(() => { dirCache.clear(); });
+        return stopping;
+    }
     return { reconcile, stopAll };
 }
 /**
@@ -152,7 +161,7 @@ export function createMutationEventReconciler(deps = {}) {
  */
 export function startMutationEventWatcher(deps = {}) {
     if (process.env.PM_REALTIME_MUTATION_EVENTS === "false")
-        return () => undefined;
+        return () => Promise.resolve();
     const reconcileMs = Math.max(MIN_RECONCILE_MS, deps.reconcileMs ?? positiveIntEnv("PM_MUTATION_EVENT_RECONCILE_MS", DEFAULT_RECONCILE_MS));
     const onError = deps.onError ?? ((err) => logError("mutation_watcher_error", err));
     const { reconcile, stopAll } = createMutationEventReconciler({ ...deps, onError });
@@ -160,7 +169,7 @@ export function startMutationEventWatcher(deps = {}) {
     timer.unref();
     return () => {
         clearInterval(timer);
-        void stopAll();
+        return stopAll();
     };
 }
 //# sourceMappingURL=mutation-event-watcher.js.map

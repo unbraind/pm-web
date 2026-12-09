@@ -61,16 +61,18 @@ initSchema()
     const staleClientTimer = setInterval(cleanupStaleClients, 5 * 60 * 1000);
     server.on("close", () => {
       clearInterval(staleClientTimer);
-      stopProjectWatcher();
-      stopMutationEventWatcher();
       void closeRealtimeBus()
         .finally(() => pool.end())
         .finally(() => process.exit(0));
     });
-    /** End streaming responses before waiting for the HTTP server to close. */
+    let shuttingDown = false;
+    /** End streaming responses and settle project work before closing the listener. */
     const shutdown = (): void => {
+      if (shuttingDown) return;
+      shuttingDown = true;
       closeAllSSEClients();
-      server.close();
+      stopProjectWatcher();
+      void app.settleProjectWork(stopMutationEventWatcher).then(() => { server.close(); }, fatalError);
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);

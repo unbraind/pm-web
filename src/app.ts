@@ -19,6 +19,7 @@ import { createTierLimiters, resolveTrustProxy } from "./rate-limit.ts";
 import { csrfProtection } from "./csrf.ts";
 import { requestLogging, logRoutePrefix, unhandledErrorLogging } from "./observability.ts";
 import { idempotencyGuard } from "./idempotency.ts";
+import { ProjectWork } from "./services/project-work.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -138,6 +139,14 @@ export interface CreateAppDeps {
    * are down — the exact failure this handler was written to close.
    */
   readonly health?: HealthProbeDeps;
+  /** Override the project-work deadline for a controlled embedding. */
+  readonly projectWorkTimeoutMs?: number;
+}
+
+/** An Express application that owns detached project work until its listener shuts down. */
+export interface PmWebApp extends Express {
+  /** Stop admitting requests, cancel debounced work, and wait within the app's deadline. */
+  settleProjectWork(stopProducer?: () => Promise<void>): Promise<void>;
 }
 
 /**
@@ -151,8 +160,9 @@ export interface CreateAppDeps {
  *   surface (the route then answers 503 `ok:false`, never `ok:true`).
  * @returns The configured Express application, not yet listening on a port.
  */
-export function createApp(deps?: CreateAppDeps): Express {
-  const app = express();
+export function createApp(deps?: CreateAppDeps): PmWebApp {
+  const projectWork = new ProjectWork(deps?.projectWorkTimeoutMs);
+  const app = Object.assign(express(), { settleProjectWork: projectWork.settle.bind(projectWork) });
   const legalPagesDir = resolveLegalPagesDir();
 
   // Direct launches trust no proxy. Proxied deployments explicitly configure
@@ -167,6 +177,7 @@ export function createApp(deps?: CreateAppDeps): Express {
   const limiters = createTierLimiters(process.env);
 
   app.use(requestLogging());
+  app.use(projectWork.middleware());
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 

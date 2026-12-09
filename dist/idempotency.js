@@ -1,5 +1,6 @@
-import { ReplayAccessError } from './idempotency-access.js';
+import { currentProjectWork, runProjectWork } from "./services/project-work.js";
 import { logError } from "./observability.js";
+import { ReplayAccessError } from './idempotency-access.js';
 import crypto from "node:crypto";
 import { pool } from "./db.js";
 import { extractToken, verifyToken } from "./auth.js";
@@ -243,13 +244,17 @@ function captureOutcome(rowId, res) {
         return originalSend(body);
     };
     let finished = false;
+    const projectWork = currentProjectWork();
     /** Finish and premature close share one persistence path, avoiding conflicting writes. */
     const settle = (statusCode) => {
         const contentType = res.getHeader("Content-Type");
-        void persistOutcome(rowId, statusCode, capturedBody, typeof contentType === "string" ? contentType : null, preCommitFailures.has(res)).catch((error) => {
-            // Do not log response bodies, tokens or database error details.
-            logError("idempotency_persist_error", error);
-        });
+        const body = capturedBody;
+        const preCommitFailure = preCommitFailures.has(res);
+        /** Persist the committed outcome even if a disconnect outlasted the app's drain. */
+        const persist = () => persistOutcome(rowId, statusCode, body, typeof contentType === "string" ? contentType : null, preCommitFailure);
+        if (!runProjectWork(persist, "idempotency_persist_error", projectWork)) {
+            void persist().catch(error => logError("idempotency_persist_error", error));
+        }
     };
     res.on("finish", () => {
         finished = true;

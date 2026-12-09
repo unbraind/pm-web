@@ -1,0 +1,15 @@
+id: pm-web-rmzu
+title: Isolate the idempotency retention fixture from concurrent app sweeps
+description: "The combined replay-access and idempotency run on the disposable database intermittently removes a backdated record before the hot-path throttling assertion. The production sweep is intentionally global, but the throttle is per app, so a second test app can delete the row. Preserve the production sweep and isolate the test so its assertion cannot depend on unrelated test workers. The same targeted suite passed with file concurrency one."
+type: Issue
+status: open
+priority: 2
+tags[2]: ci,tests
+created_at: "2026-12-09T14:11:57.955Z"
+updated_at: "2026-12-09T14:11:59.883Z"
+author: codex-sol
+files[3]{path,scope}:
+  src/idempotency.ts,project
+  test/idempotency-access.test.ts,project
+  test/idempotency.test.ts,project
+body: ""
