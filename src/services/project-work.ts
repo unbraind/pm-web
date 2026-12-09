@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { RequestHandler, Response } from "express";
 import type { AuthRequest } from "../middleware/auth.ts";
+import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.ts";
 import { logError, logEvent } from "../observability.ts";
 import { isUnsafeMethod } from "../rate-limit.ts";
 
@@ -24,6 +25,8 @@ export function ownProjectMutation(handler: (req: AuthRequest, res: Response) =>
   return async (req, res) => {
     const owner = currentProjectWork();
     if (owner?.isClosing) {
+      // The keyed-write guard may already have claimed this request's key; nothing ran, so keep the key retryable.
+      markIdempotencyPreCommitFailure(res);
       if (!res.destroyed && !res.writableEnded) sendClosing(res);
       return;
     }

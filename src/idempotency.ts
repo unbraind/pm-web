@@ -1,4 +1,5 @@
 import { currentProjectWork, runProjectWork } from "./services/project-work.ts";
+import { isIdempotencyPreCommitFailure } from "./idempotency-precommit.ts";
 import { logError } from "./observability.ts";
 import { ReplayAccessError, type ReplayAuthorization, type IdempotencySuccessReceipt } from './idempotency-access.ts';
 import crypto from "node:crypto";
@@ -75,13 +76,7 @@ interface IdempotencyRecord {
   outcome_state: 'pending' | 'completed' | 'outcome_unknown';
 }
 
-/** Handler assertions are process-local and cannot be forged through request headers. */
-const preCommitFailures = new WeakSet<Response>();
-
-/** Mark a failure only after proving no mutation committed (for example, confirmed rollback before COMMIT was attempted). */
-export function markIdempotencyPreCommitFailure(res: Response): void {
-  preCommitFailures.add(res);
-}
+export { markIdempotencyPreCommitFailure } from "./idempotency-precommit.ts";
 
 /** Machine-readable refusal reused by failure settlement and stale-intent recovery. */
 const UNKNOWN_OUTCOME = JSON.stringify({
@@ -315,7 +310,7 @@ function captureOutcome(rowId: string, res: Response): void {
   const settle = (statusCode: number): void => {
     const contentType = res.getHeader("Content-Type");
     const body = capturedBody;
-    const preCommitFailure = preCommitFailures.has(res);
+    const preCommitFailure = isIdempotencyPreCommitFailure(res);
     /** Persist the committed outcome even if a disconnect outlasted the app's drain. */
     const persist = () => persistOutcome(rowId, statusCode, body, typeof contentType === "string" ? contentType : null, preCommitFailure);
     if (!runProjectWork(persist, "idempotency_persist_error", projectWork)) {

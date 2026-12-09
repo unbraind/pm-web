@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.js";
 import { logError, logEvent } from "../observability.js";
 import { isUnsafeMethod } from "../rate-limit.js";
 const scope = new AsyncLocalStorage();
@@ -19,6 +20,8 @@ export function ownProjectMutation(handler) {
     return async (req, res) => {
         const owner = currentProjectWork();
         if (owner?.isClosing) {
+            // The keyed-write guard may already have claimed this request's key; nothing ran, so keep the key retryable.
+            markIdempotencyPreCommitFailure(res);
             if (!res.destroyed && !res.writableEnded)
                 sendClosing(res);
             return;
