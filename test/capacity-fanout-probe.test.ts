@@ -68,12 +68,13 @@ test("probe reset discards cached buffer counts and all strong string payloads",
 });
 
 test("fanout probes count non-journaled snapshot encoding and actual snapshot writes", async (t) => {
-  const compiled = readFileSync(new URL("../dist/services/sse-fanout.js", import.meta.url), "utf8");
+  const compiledUrl = new URL("../dist/services/sse-fanout.js", import.meta.url);
+  const compiled = readFileSync(compiledUrl, "utf8");
   // Inspect retained buffers in the actual module without adding a production diagnostics API.
   const inspection = "\nexport function retainedPresenceBytes() { return [...projects.values()].reduce((sum, state) => sum + (state.presence?.length ?? 0), 0); }";
   const observed = instrumentFanoutCpu(compiled + inspection, false);
   const module = { exports: {} as { attachFanout: typeof attachFanout; clearFanout: typeof clearFanout; prepareFanout: typeof prepareFanout; retainedPresenceBytes: () => number } };
-  const realm = { module, exports: module.exports, require: createRequire(import.meta.url), Buffer, setTimeout, clearTimeout, setImmediate, process };
+  const realm = { module, exports: module.exports, require: createRequire(compiledUrl), Buffer, setTimeout, clearTimeout, setImmediate, process };
   Reflect.set(realm, Symbol.for("pm-web.capacity.fanout"), Reflect.get(globalThis, Symbol.for("pm-web.capacity.fanout")));
   runInNewContext(transformSync(observed, { format: "cjs", target: "es2022" }).code, realm);
   const service = module.exports;

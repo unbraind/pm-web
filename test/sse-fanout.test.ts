@@ -2,11 +2,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import type { Response } from "express";
 import { attachFanout, canResumeFanout, clearFanout, FANOUT_LIMITS, heartbeatFanout, prepareFanout, retainedFanoutProjects } from "../src/services/sse-fanout.ts";
 import { waitUntil } from "../scripts/capacity-wait.ts";
+import { ProjectWork } from "../src/services/project-work.ts";
+import { deferred } from "./helpers/deferred.ts";
 
 /** A response with real drain events and controllable backpressure, retaining buffer identity. */
 function sink(block = false, fail = false) {
@@ -465,4 +467,40 @@ test("a presence snapshot arriving during authorization requires a later decisio
   assert.equal(viewer.destroyed(), true);
   assert.equal(reads, 2);
   assert.equal(frames(viewer.writes).some((frame) => frame.type === "presence"), false);
+});
+
+test("shutdown joins a fanout authorization fired by a committed event", async t => {
+  t.after(clearFanout);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const project = randomUUID();
+  const work = new ProjectWork();
+  const viewer = sink();
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  attachFanout(project, {
+    ...viewer,
+    /** Delay an admitted authorization until after SSE listeners are closed. */
+    async authorizeProject() {
+      entered.resolve();
+      await release.promise;
+      return new Set([viewer.userId]);
+    },
+  }, () => {});
+  work.inScope(() => {
+    prepareFanout(project, { type: "test-commit", data: {} });
+    t.mock.timers.tick(FANOUT_LIMITS.windowMs);
+  });
+  await entered.promise;
+
+  clearFanout();
+  let stopped = false;
+  const stopping = work.settle().then(() => { stopped = true; });
+  try {
+    await nextTurn();
+    assert.equal(stopped, false);
+  } finally {
+    release.resolve();
+    await stopping;
+  }
+  assert.deepEqual(frames(viewer.writes).map(frame => frame.type), ["connected"]);
 });

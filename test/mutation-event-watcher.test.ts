@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate as nextTurn, setTimeout as pollDelay } from "node:timers/promises";
 
 import { createMutationEventReconciler, startMutationEventWatcher } from "../src/services/mutation-event-watcher.ts";
 import type { MutationEvent } from "@unbrained/pm-cli/sdk";
 import { stdWatcherCallbacks, type EmitRecord } from "./helpers/watcher-callbacks.ts";
+import { deferred } from "./helpers/deferred.ts";
+import { signalMutationRead } from "../src/services/mutation-read-signals.ts";
 
 const PID_A = "11111111-1111-4111-8111-111111111111";
 const PID_B = "22222222-2222-4221-8222-222222222222";
@@ -18,16 +21,6 @@ function makeSubscribeHarness() {
     ended: boolean;
   }> = [];
 
-  // Empty-read delay mirroring the SDK's `intervalMs` contract. The timer is
-  // `unref`'d so a subscription a test leaves running can never hold the process
-  // open after the suite finishes — without this the detached loops keep the
-  // event loop alive forever and `node --test` never reports.
-  const delay = (ms: number): Promise<void> =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      timer.unref();
-    });
-
   const subscribe = (options: { pmRoot: string; since: string; intervalMs: number; signal: AbortSignal }): AsyncGenerator<MutationEvent, void, void> => {
     const inst = { options, events: [] as MutationEvent[], ended: false };
     instances.push(inst);
@@ -38,7 +31,7 @@ function makeSubscribeHarness() {
           if (next === undefined) {
             // Wait out the empty-read delay rather than spinning: a zero-delay
             // re-check saturates the event loop and starves the test reporter.
-            await delay(Math.max(1, options.intervalMs));
+            await pollDelay(Math.max(1, options.intervalMs), undefined, { ref: false, signal: options.signal });
             continue;
           }
           yield next;
@@ -337,8 +330,6 @@ test("mutation-event watcher: AbortError from deliberate stop is NOT reported as
 
   await reconcile();
   await stopAll();
-  // Give the loop time to process the abort.
-  await new Promise((r) => { setTimeout(r, 50); });
   assert.equal(errors.length, 0, "AbortError must not be reported");
 });
 
@@ -486,4 +477,59 @@ test("mutation-event watcher: stopAll aborts all subscriptions", async () => {
   assert.equal(instances[0].options.signal.aborted, true);
   assert.equal(instances[1].options.signal.aborted, true);
   assert.equal(errors.length, 0, "no errors from deliberate abort");
+});
+
+test("shutdown joins an admitted mutation follower read and discards a late fact", async () => {
+  const started = deferred<void>();
+  const unwind = deferred<void>();
+  const emitted: string[] = [];
+  let signal: AbortSignal | undefined;
+  const { reconcile, stopAll } = createMutationEventReconciler({
+    getActiveProjectIds: () => [PID_A],
+    resolveProjectDir: async () => "project",
+    /** Hold a provider read until shutdown has cancelled the subscription. */
+    async *subscribe(options) {
+      signal = options.signal;
+      started.resolve();
+      await unwind.promise;
+      yield makeEvent("demo-1", "cursor");
+    },
+    emit: (_id, event) => { emitted.push(event.type); },
+  });
+  await reconcile();
+  await started.promise;
+  signalMutationRead(PID_A);
+  let stopped = false;
+  const stopping = stopAll().then(() => { stopped = true; });
+  try {
+    assert.equal(signal?.aborted, true);
+    await nextTurn();
+    assert.equal(stopped, false);
+  } finally {
+    unwind.resolve();
+    await stopping;
+  }
+  assert.deepEqual(emitted, []);
+});
+
+test("shutdown joins a resolving reconcile without admitting a new follower", async () => {
+  const resolving = deferred<string>();
+  let subscribed = 0;
+  const { reconcile, stopAll } = createMutationEventReconciler({
+    getActiveProjectIds: () => [PID_A],
+    resolveProjectDir: () => resolving.promise,
+    /** Count a subscription that should never be started. */
+    async *subscribe() { subscribed++; },
+  });
+  const reconciling = reconcile();
+  let stopped = false;
+  const stopping = stopAll().then(() => { stopped = true; });
+  try {
+    await nextTurn();
+    assert.equal(stopped, false);
+  } finally {
+    resolving.resolve("project");
+    await Promise.all([stopping, reconciling]);
+  }
+  assert.equal(subscribed, 0);
 });

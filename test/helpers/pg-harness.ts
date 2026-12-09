@@ -124,7 +124,7 @@ export interface AppServer {
    * target so tests never hardcode a port.
    */
   url(path: string): string;
-  /** Stops the underlying `http.Server` listener. */
+  /** Settles application work and stops the underlying HTTP listener. */
   close(): Promise<void>;
 }
 
@@ -239,10 +239,8 @@ export async function ensureSchema(): Promise<void> {
  * loopback port and returns a handle for issuing requests. The caller is
  * responsible for closing the server (typically via `t.after`).
  *
- * `createApp` starts no watchers and holds no event-loop handles, so closing
- * the `http.Server` returned here is all the cleanup a test needs. The pool
- * is ended by this module's file-level after hook once all tests and their
- * server teardowns finish.
+ * The shared listener helper settles the app's detached work before closing.
+ * The file-level after hook ends the pool after all server teardowns.
  */
 export async function startApp(deps?: CreateAppDeps): Promise<AppServer> {
   const { port, url, close } = await startEphemeralServer(createApp(deps));

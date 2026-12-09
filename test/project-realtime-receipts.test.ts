@@ -28,11 +28,11 @@ async function fixture(t: TestContext) {
   const cwd = path.join(root, owner.id, project.slug);
   const { pmRoot, client } = await createPlainContractTracker(cwd);
   const { item } = await client.create({ type: 'Task', title: 'Synthetic receipt fixture' });
-  return { cwd, pmRoot, client, item, project, viewer };
+  return { cwd, pmRoot, client, item, project, viewer, resources };
 }
 
 test('post-commit announcements require the initiating grant throughout receipt lookup', async t => {
-  const { client, cwd, pmRoot, item, project, viewer } = await fixture(t);
+  const { client, cwd, pmRoot, item, project, viewer, resources } = await fixture(t);
   const requireFixture = createRequire(import.meta.url);
   // Admission's source-only copied fixtures never execute this compiled-server test.
   const { instrumentCapacityModule } = requireFixture('../scripts/capacity-trace.ts') as typeof CapacityTraceModule;
@@ -47,15 +47,13 @@ test('post-commit announcements require the initiating grant throughout receipt 
       const source = instrumentCapacityModule(url, readFileSync(new URL(url), 'utf8'));
       const probe = 'globalThis[Symbol.for("pm-web.capacity.trace")]("route-classified"';
       const committedReturn = 'return { ...result, mutationSince, mutationEpisodeId };';
-      const receiptCall = 'emitItemEvent(projectId, req.user.userId, project, type, routeParam(req, "itemId"), result)';
-      const legacyFinish = 'scheduleGraphSync(routeParam(req, "projectId"), project, type);';
-      const finish = source.includes(receiptCall) ? receiptCall : legacyFinish;
+      const receiptCall = 'emitItemEvent(projectId, principal, project, type, itemId, result)';
       const notify = 'globalThis[Symbol.for("pm-web.test.receipt-finished")]?.()';
-      const callback = finish === receiptCall ? `${receiptCall}.finally(() => ${notify})` : `${legacyFinish} ${notify};`;
-      for (const anchor of [probe, committedReturn, finish]) assert.equal(source.split(anchor).length, 2, anchor);
+      const callback = `${receiptCall}.finally(() => ${notify})`;
+      for (const anchor of [probe, committedReturn, receiptCall]) assert.equal(source.split(anchor).length, 2, anchor);
       return { ...loaded, source: source.replace(probe, 'await ' + probe)
         .replace(committedReturn, 'await globalThis[Symbol.for("pm-web.test.committed")]?.(); ' + committedReturn)
-        .replace(finish, callback) };
+        .replace(receiptCall, callback) };
     },
   });
   const built = (() => {
@@ -63,10 +61,9 @@ test('post-commit announcements require the initiating grant throughout receipt 
     finally { hooks.deregister(); }
   })();
   const { pool: builtPool } = requireFixture('../dist/db.js') as typeof BuiltDb;
-  t.after(() => builtPool.end());
+  resources.defer(() => builtPool.end());
   const sse = requireFixture('../dist/services/sse.js') as typeof BuiltSse;
-  const server = await startEphemeralServer(built.createApp());
-  t.after(() => server.close());
+  const server = await resources.acquire(() => startEphemeralServer(built.createApp()), server => server.close());
   const broadcasts: (string | undefined)[] = [];
   sse.configureProjectEventPublisher(async (destination, event) => {
     if (destination === project.id && event.type === 'item-updated') broadcasts.push(event.id);

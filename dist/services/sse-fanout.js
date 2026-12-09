@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { runProjectWork } from "./project-work.js";
 /** Bounds apply to shared replay, pending response bytes, and stalled sockets independently. */
 export const FANOUT_LIMITS = { windowMs: 4, queueBytes: 1024 * 1024, queueBatches: 64, stallMs: 15_000, replayBytes: 8 * 1024 * 1024, replayEvents: 10_000, replayMs: 60_000 };
 const projects = new Map();
@@ -157,7 +158,6 @@ function writeFanoutBatch(state, allowed, throughSequence, throughRegistration, 
 }
 /** Authorize once per project burst, then apply the membership decision separately to every sink. */
 async function flushFanout(state) {
-    state.timer = undefined;
     if (state.flushing) {
         schedule(state);
         return;
@@ -168,7 +168,7 @@ async function flushFanout(state) {
     const batches = new Map();
     let slice = [];
     try {
-        for (;;) {
+        while (state.viewers.size) {
             // Bound socket work in one turn. A large roster otherwise submits gigabytes
             // before readiness, pending joins and transport drain callbacks can run.
             slice = [];
@@ -207,7 +207,10 @@ async function flushFanout(state) {
 /** Use a fixed window from the first event; continuous writes cannot postpone a flush forever. */
 function schedule(state) {
     if (!state.timer) {
-        state.timer = setTimeout(() => { void flushFanout(state); }, FANOUT_LIMITS.windowMs);
+        state.timer = setTimeout(() => {
+            state.timer = undefined;
+            runProjectWork(() => flushFanout(state), "sse_fanout_flush_error");
+        }, FANOUT_LIMITS.windowMs);
         state.timer.unref();
     }
 }

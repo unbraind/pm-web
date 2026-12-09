@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { type SSEEvent } from "./sse.ts";
+import { deliverProjectEvent, type SSEEvent } from "./sse.ts";
 interface RealtimeEnvelope {
     projectId: string;
     type: string;
@@ -58,7 +58,8 @@ export declare function handleIncomingEnvelope(raw: string | undefined, instance
  * undoes all of it.
  *
  * @param database - PostgreSQL pool used for listening and publishing.
+ * @param deliver - App-owned event sink for peer notifications and reconnects.
  * @returns A function that stops the bus and releases the listener.
  */
-export declare function startRealtimeBus(database?: Pick<Pool, "connect" | "query">): Promise<() => Promise<void>>;
+export declare function startRealtimeBus(database?: Pick<Pool, "connect" | "query">, deliver?: typeof deliverProjectEvent): Promise<() => Promise<void>>;
 export {};

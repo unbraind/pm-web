@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.js";
 import { invalidateMaintenanceCapabilities, readMaintenanceCapabilities } from "../services/maintenance-providers.js";
 // ═══════════════════════════════════════════════════════════════
 // EXTENSIONS ROUTES — per-project pm package catalog management
@@ -185,7 +186,7 @@ export function createExtensionsRouter(readCapabilities = readMaintenanceCapabil
         res.json({ packages: rows, maintenance, capabilities, canManagePackages: project.permission === "edit", ...(ok ? {} : { stateError: error }) });
     });
     // POST /api/projects/:projectId/extensions/:name/install
-    router.post("/:name/install", async (req, res) => {
+    router.post("/:name/install", ownProjectMutation(async (req, res) => {
         const project = await requireEditableProject(req, res);
         if (!project)
             return;
@@ -217,9 +218,9 @@ export function createExtensionsRouter(readCapabilities = readMaintenanceCapabil
         invalidateMaintenanceCapabilities(getProjectDir(project.ownerUserId, project.slug));
         broadcastExtensionsChanged(routeParam(req, "projectId"), req.user.userId, entry.name, "install");
         res.status(201).json(result.parsed || { ok: true, name: entry.name });
-    });
+    }));
     /** Execute a documented extension command in the editable project's real runtime. */
-    router.post("/:name/run", async (req, res) => {
+    router.post("/:name/run", ownProjectMutation(async (req, res) => {
         const project = await requireEditableProject(req, res);
         if (!project)
             return;
@@ -255,19 +256,19 @@ export function createExtensionsRouter(readCapabilities = readMaintenanceCapabil
             timeoutMs: INSTALL_COMMAND_TIMEOUT_MS,
         });
         res.status(result.ownershipRefused ? 409 : result.ok ? 200 : 400).json({ ok: result.ok, output: result.parsed ?? result.stdout, error: result.stderr });
-    });
+    }));
     // POST /api/projects/:projectId/extensions/:name/activate
-    router.post("/:name/activate", async (req, res) => {
+    router.post("/:name/activate", ownProjectMutation(async (req, res) => {
         await runExtensionCommand(req, res, "activate");
-    });
+    }));
     // POST /api/projects/:projectId/extensions/:name/deactivate
-    router.post("/:name/deactivate", async (req, res) => {
+    router.post("/:name/deactivate", ownProjectMutation(async (req, res) => {
         await runExtensionCommand(req, res, "deactivate");
-    });
+    }));
     // DELETE /api/projects/:projectId/extensions/:name
-    router.delete("/:name", async (req, res) => {
+    router.delete("/:name", ownProjectMutation(async (req, res) => {
         await runExtensionCommand(req, res, "uninstall");
-    });
+    }));
     return router;
 }
 /** Default project package router using real command ownership reads. */

@@ -19,6 +19,7 @@ import { createTierLimiters, resolveTrustProxy } from "./rate-limit.js";
 import { csrfProtection } from "./csrf.js";
 import { requestLogging, logRoutePrefix, unhandledErrorLogging } from "./observability.js";
 import { idempotencyGuard } from "./idempotency.js";
+import { ProjectWork } from "./services/project-work.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
 /**
@@ -127,7 +128,11 @@ export function readPackageVersion() {
  * @returns The configured Express application, not yet listening on a port.
  */
 export function createApp(deps) {
-    const app = express();
+    const projectWork = new ProjectWork(deps?.projectWorkTimeoutMs);
+    const app = Object.assign(express(), {
+        settleProjectWork: projectWork.settle.bind(projectWork),
+        withProjectWork: projectWork.inScope.bind(projectWork),
+    });
     const legalPagesDir = resolveLegalPagesDir();
     // Direct launches trust no proxy. Proxied deployments explicitly configure
     // PM_WEB_TRUST_PROXY with their hop count or an address such as loopback;
@@ -139,6 +144,7 @@ export function createApp(deps) {
     // against.
     const limiters = createTierLimiters(process.env);
     app.use(requestLogging());
+    app.use(projectWork.middleware());
     app.use(express.json({ limit: "1mb" }));
     app.use(cookieParser());
     app.get("/sw.js", limiters.staticAssets, (_req, res) => {

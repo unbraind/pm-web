@@ -15,9 +15,13 @@ import { idempotencyGuard, requestFingerprint } from '../src/idempotency.ts';
 import { signToken } from '../src/auth.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedUser, seedProject, seedUserShare, seedGroup, startApp, type SeedUser } from './helpers/pg-harness.ts';
 import { startEphemeralServer } from './helpers/ephemeral-server.ts';
+import type { CreateAppDeps } from '../src/app.ts';
+import { ProjectWork } from '../src/services/project-work.ts';
+import { deferred } from './helpers/deferred.ts';
+import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
 
 /** Allocate only synthetic principals and a real plain tracker; every permission decision uses SQL. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, deps?: CreateAppDeps) {
   const resources = new ProjectFixtureResources(t);
   await ensureSchema();
   const root = await resources.directory('replay-access-', true);
@@ -27,7 +31,7 @@ async function fixture(t: TestContext) {
   const cwd = path.join(root, owner.id, project.slug); await mkdir(cwd, { recursive: true });
   const pm = new PmClient({ cwd, pmRoot: path.join(cwd, '.agents', 'pm'), noExtensions: true });
   await pm.init('replay', { defaults: true, agentGuidance: 'skip' });
-  const server = await resources.server();
+  const server = await resources.server(deps);
 
   const base = `/api/projects/${project.id}`;
   const input = { agent: 'review-agent', question: 'A revoked packet must disappear', consent: true, viewers: [owner.id], receipts: [], gaps: [{ reason: 'Private gap', remedy: 'Obtain authorized evidence.' }] };
@@ -140,6 +144,75 @@ test('cached item creation settles without deleted item content or another execu
   assert.equal((await f.request(f.editor, route, body, key)).status, 201);
   assert.equal((await authedFetch(f.server, f.editor, `${f.base}/pm/delete/${result.id}`, { method: 'DELETE' })).status, 200);
   await acknowledged(await f.request(f.editor, route, body, key), 201, body.title);
+});
+
+/** Delete a real item and consume its response without waiting on the advisory receipt. */
+async function deleteForShutdown(f: Awaited<ReturnType<typeof fixture>>): Promise<void> {
+  const { item } = await f.pm.create({ type: 'Task', title: 'Shutdown receipt target' });
+  const result = await authedFetch(f.server, f.editor, `${f.base}/pm/delete/${item.id}`, { method: 'DELETE' });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true });
+}
+
+test('app close joins the delete receipt before releasing the fixture', async t => {
+  const release = deferred<void>();
+  const complete = deferred<void>();
+  let admitted = 0;
+  let completed = 0;
+  const start = ProjectWork.prototype.start;
+  t.mock.method(ProjectWork.prototype, 'start', function (this: ProjectWork, task: () => Promise<unknown>, event: string) {
+    if (event !== 'mutation_delivery_read_error') return start.call(this, task, event);
+    admitted++;
+    return start.call(this, async () => {
+      await release.promise;
+      try {
+        await task();
+        completed++;
+      } finally {
+        complete.resolve();
+      }
+    }, event);
+  });
+  const settle = ProjectWork.prototype.settle;
+  t.mock.method(ProjectWork.prototype, 'settle', function (this: ProjectWork) {
+    const closing = settle.call(this);
+    release.resolve();
+    return closing;
+  });
+
+  const f = await fixture(t);
+  try {
+    await deleteForShutdown(f);
+    assert.equal(admitted, 1, 'delete admitted exactly one detached receipt');
+    assert.equal(completed, 0, 'the HTTP response did not wait for the receipt');
+    await f.server.close();
+    assert.equal(completed, 1, 'the real receipt finished before close returned');
+  } finally {
+    release.resolve();
+    if (admitted) await complete.promise;
+  }
+});
+
+test('app close logs and returns when detached delete work misses the deadline', { timeout: 10_000 }, async t => {
+  setLogLevel(t, 'warn');
+  const logs = captureLogs(t);
+  const start = ProjectWork.prototype.start;
+  const stuck = deferred<void>();
+  t.mock.method(ProjectWork.prototype, 'start', function (this: ProjectWork, task: () => Promise<unknown>, event: string) {
+    return start.call(this, event === 'mutation_delivery_read_error' ? () => stuck.promise : task, event);
+  });
+
+  const f = await fixture(t, { projectWorkTimeoutMs: 20 });
+  try {
+    await deleteForShutdown(f);
+    await f.server.close();
+    await f.server.close();
+    const timeouts = logs.map(line => JSON.parse(line) as { event: string; timeout_ms?: number; pending?: number })
+      .filter(row => row.event === 'project_work_shutdown_timeout');
+    assert.deepEqual(timeouts.map(({ timeout_ms, pending }) => ({ timeout_ms, pending })), [{ timeout_ms: 20, pending: 1 }]);
+  } finally {
+    stuck.resolve();
+  }
 });
 
 test('group creation replay withholds content after ownership transfer and deletion', async t => {

@@ -47,4 +47,4 @@ export declare function createMutationEventReconciler(deps?: MutationEventWatche
  * Start the mutation-event watcher. Returns a stop function, mirroring
  * `startProjectWatcher`. Disabled entirely when `PM_REALTIME_MUTATION_EVENTS=false`.
  */
-export declare function startMutationEventWatcher(deps?: MutationEventWatcherDeps): () => void;
+export declare function startMutationEventWatcher(deps?: MutationEventWatcherDeps): () => Promise<void>;

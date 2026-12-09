@@ -131,7 +131,10 @@ pm web status --port 8080 --json
 Stops a server started with `pm web --detach`. The detached PID is recorded in a
 pidfile (under `PM_WEB_STATE_DIR` if set, otherwise the OS temp dir, keyed by
 port). `pm web stop` reads the pidfile, sends `SIGTERM`, and clears the pidfile.
-If nothing is running it reports `not_running` gracefully and cleans up any stale
+The server refuses new requests, cancels graph syncs that have not started,
+and gives in-flight project work up to five seconds to finish before closing
+the listener. If that deadline expires it logs `project_work_shutdown_timeout`.
+If nothing is running, the command reports `not_running` and cleans up any stale
 pidfile.
 
 ```bash

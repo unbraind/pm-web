@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.ts";
 import { logError } from "../observability.ts";
 import { Router, type Response as ExpressResponse } from "express";
 import { pool } from "../db.ts";
@@ -327,7 +328,7 @@ router.get("/", async (req: AuthRequest, res) => {
 });
 
 // PATCH /api/projects/:id/github — link or unlink a repo
-router.patch("/", async (req: AuthRequest, res) => {
+router.patch("/", ownProjectMutation(async (req: AuthRequest, res) => {
   const access = await requireGithubEditAccess(req, res);
   if (!access) return;
 
@@ -352,7 +353,7 @@ router.patch("/", async (req: AuthRequest, res) => {
     logError("github_link_error", err);
     res.status(500).json({ error: "Failed to link GitHub repository" });
   }
-});
+}));
 
 // GET /api/projects/:id/github/issues — list GitHub issues
 router.get("/issues", async (req: AuthRequest, res) => {
@@ -383,7 +384,7 @@ router.get("/issues", async (req: AuthRequest, res) => {
 });
 
 // POST /api/projects/:id/github/import — import selected GitHub issues as pm items
-router.post("/import", async (req: AuthRequest, res) => {
+router.post("/import", ownProjectMutation(async (req: AuthRequest, res) => {
   const access = await requireGithubEditAccess(req, res);
   if (!access) return;
 
@@ -457,7 +458,7 @@ router.post("/import", async (req: AuthRequest, res) => {
   }
 
   res.json({ created, errors, total: issueNumbers.length });
-});
+}));
 
 // GET /api/projects/:id/github/links — fetch pm-item ↔ GitHub-issue links
 router.get("/links", async (req: AuthRequest, res) => {
@@ -472,7 +473,7 @@ router.get("/links", async (req: AuthRequest, res) => {
 });
 
 // POST /api/projects/:id/github/push — push pm items as new GitHub issues
-router.post("/push", async (req: AuthRequest, res) => {
+router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
   const access = await requireGithubEditAccess(req, res);
   if (!access) return;
 
@@ -537,10 +538,10 @@ router.post("/push", async (req: AuthRequest, res) => {
   }
 
   res.json({ pushed, errors, total: itemIds.length });
-});
+}));
 
 // PATCH /api/projects/:id/github/push/:itemId — update an existing linked GitHub issue from pm item
-router.patch("/push/:itemId", async (req: AuthRequest, res) => {
+router.patch("/push/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const access = await requireGithubEditAccess(req, res);
   if (!access) return;
 
@@ -585,7 +586,7 @@ router.patch("/push/:itemId", async (req: AuthRequest, res) => {
   );
 
   res.json({ ok: true, issueNumber: issue.number, issueUrl: issue.html_url });
-});
+}));
 
 // GET /api/projects/:id/github/repo-info — validate and get repo metadata
 router.get("/repo-info", async (req: AuthRequest, res) => {

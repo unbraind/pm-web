@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Settle detached project work before shutdown and fixture teardown (pm-web-h9o1)
+
 ## 2026.12.9 - 2026-12-09
 
 ### Dependencies

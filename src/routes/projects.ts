@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.ts";
 import { readProjectAccess } from '../services/project-access.ts';
 import { invalidateProjectAccess } from '../services/access-invalidation.ts';
 import { logError, logEvent, opaqueHash } from "../observability.ts";
@@ -53,7 +54,7 @@ router.get("/", async (req: AuthRequest, res) => {
   }
 });
 
-router.post("/", async (req: AuthRequest, res) => {
+router.post("/", ownProjectMutation(async (req: AuthRequest, res) => {
   const { name, description, prefix } = req.body as {
     name?: string;
     description?: string;
@@ -111,7 +112,7 @@ router.post("/", async (req: AuthRequest, res) => {
       res.status(500).json({ error: "Failed to create project" });
     }
   }
-});
+}));
 
 router.get("/:id", async (req: AuthRequest, res) => {
   try {
@@ -127,7 +128,7 @@ router.get("/:id", async (req: AuthRequest, res) => {
   }
 });
 
-router.patch("/:id", async (req: AuthRequest, res) => {
+router.patch("/:id", ownProjectMutation(async (req: AuthRequest, res) => {
   const { name, description } = req.body as { name?: string; description?: string };
   try {
     const updateArgs: unknown[] = [
@@ -148,7 +149,7 @@ router.patch("/:id", async (req: AuthRequest, res) => {
     logError("update_project_error", err);
     res.status(500).json({ error: "Failed to update project" });
   }
-});
+}));
 
 /** Remove owned storage under both a row transaction and its physical queue, including failed-init cleanup. */
 async function removeOwnedProject(userId: string, projectId: string, createdStorage?: PinnedProjectStorage): Promise<boolean> {
@@ -184,7 +185,7 @@ async function removeOwnedProject(userId: string, projectId: string, createdStor
   return removed;
 }
 
-router.delete("/:id", async (req: AuthRequest, res) => {
+router.delete("/:id", ownProjectMutation(async (req: AuthRequest, res) => {
   try {
     if (!await removeOwnedProject(req.user!.userId, routeParam(req, 'id'))) {
       res.status(404).json({ error: 'Project not found' });
@@ -199,6 +200,6 @@ router.delete("/:id", async (req: AuthRequest, res) => {
     logError('delete_project_error', err);
     res.status(500).json({ error: 'Failed to delete project' });
   }
-});
+}));
 
 export { router as projectsRouter };

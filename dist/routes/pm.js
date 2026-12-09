@@ -27,6 +27,7 @@ import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-hi
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
 import { signalMutationRead } from "../services/mutation-read-signals.js";
+import { currentProjectWork, ownProjectMutation, runProjectWork } from "../services/project-work.js";
 import path from "node:path";
 import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
@@ -67,7 +68,10 @@ function getNeo4jDriver() {
     const key = `${uri}:${user}:${createHash("sha256").update(password).digest("hex")}`;
     if (!_neo4jDriver || _neo4jDriverKey !== key) {
         if (_neo4jDriver) {
-            void _neo4jDriver.close().catch(() => undefined);
+            const previous = _neo4jDriver;
+            const close = () => previous.close();
+            if (!runProjectWork(close, "graph_driver_close_error"))
+                void close().catch(() => undefined);
         }
         _neo4jDriver = neo4j.driver(uri, neo4j.auth.basic(user, password));
         _neo4jDriverKey = key;
@@ -128,7 +132,6 @@ function pmErrorStatus(result) {
         return 424;
     return 500;
 }
-const pendingGraphSyncs = new Map();
 router.use(async (req, res, next) => {
     if (["GET", "HEAD", "OPTIONS"].includes(req.method) || (req.method === "PATCH" && req.path.startsWith("/presence/"))) {
         next();
@@ -269,33 +272,21 @@ async function syncProjectGraph(project) {
  * @param reason - Free-text cause included in the broadcast event.
  */
 function scheduleGraphSync(projectId, project, reason) {
-    const existing = pendingGraphSyncs.get(projectId);
-    if (existing)
-        clearTimeout(existing);
-    pendingGraphSyncs.set(projectId, setTimeout(() => {
-        pendingGraphSyncs.delete(projectId);
-        syncProjectGraph(project)
-            .then((result) => {
+    currentProjectWork()?.debounce(projectId, 750, async () => {
+        try {
+            const result = await syncProjectGraph(project);
             broadcastProjectEvent(projectId, {
                 type: "graph-synced",
                 data: { reason, ...result },
             });
-        })
-            .catch((err) => {
-            // Use `%s` specifiers and pass the values as arguments instead of
-            // interpolating them into the format string, so a tainted `reason` or
-            // `projectId` cannot inject `console` format specifiers.
-            logError("graph_auto_sync_error", err);
-            broadcastProjectEvent(projectId, {
-                type: "graph-sync-failed",
-                data: { reason, error: err instanceof Error ? err.message : String(err) },
-            });
-            broadcastProjectEvent(projectId, {
-                type: "graph_sync_failed",
-                data: { reason, error: err instanceof Error ? err.message : String(err) },
-            });
-        });
-    }, 750));
+        }
+        catch (error) {
+            logError("graph_auto_sync_error", error);
+            const data = { reason, error: error instanceof Error ? error.message : String(error) };
+            broadcastProjectEvent(projectId, { type: "graph-sync-failed", data });
+            broadcastProjectEvent(projectId, { type: "graph_sync_failed", data });
+        }
+    }, "graph_auto_sync_error");
 }
 /**
  * Announce a dependency change to a project's SSE clients.
@@ -477,16 +468,22 @@ function scheduleItemEvent(req, project, type, result) {
     const pending = pendingReceiptReads.get(projectId) ?? 0;
     if (!result.mutationEpisodeId || pending >= MAX_PENDING_RECEIPT_READS)
         return;
-    pendingReceiptReads.set(projectId, pending + 1);
-    void emitItemEvent(projectId, req.user.userId, project, type, routeParam(req, "itemId"), result)
-        .catch((error) => logError("mutation_delivery_read_error", error))
-        .finally(() => {
-        const remaining = (pendingReceiptReads.get(projectId) ?? 1) - 1;
-        if (remaining > 0)
-            pendingReceiptReads.set(projectId, remaining);
-        else
-            pendingReceiptReads.delete(projectId);
-    });
+    const principal = req.user.userId;
+    const itemId = routeParam(req, "itemId");
+    const admitted = runProjectWork(async () => {
+        try {
+            await emitItemEvent(projectId, principal, project, type, itemId, result);
+        }
+        finally {
+            const remaining = (pendingReceiptReads.get(projectId) ?? 1) - 1;
+            if (remaining > 0)
+                pendingReceiptReads.set(projectId, remaining);
+            else
+                pendingReceiptReads.delete(projectId);
+        }
+    }, "mutation_delivery_read_error");
+    if (admitted)
+        pendingReceiptReads.set(projectId, pending + 1);
 }
 /** Publish matching durable receipts only after checking the initiating edit grant and the pinned provider. */
 async function emitItemEvent(projectId, principal, project, type, itemId, { mutationSince, mutationEpisodeId }) {
@@ -683,7 +680,7 @@ function isSafeTypeFolder(folder) {
  * Mutating, so the router-level guard above has already rejected view-only
  * collaborators with 403 before this handler runs.
  */
-router.post("/schema/add-type", async (req, res) => {
+router.post("/schema/add-type", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -727,7 +724,7 @@ router.post("/schema/add-type", async (req, res) => {
         return;
     }
     res.json(result.parsed || { ok: true, name });
-});
+}));
 /**
  * POST /api/projects/:projectId/pm/items/:itemId/history-repair
  *
@@ -736,7 +733,7 @@ router.post("/schema/add-type", async (req, res) => {
  * impact before writing. Like add-type above, the health view rendered Repair and
  * Dry Run controls against a route that was never mounted.
  */
-router.post("/items/:itemId/history-repair", async (req, res) => {
+router.post("/items/:itemId/history-repair", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -758,7 +755,7 @@ router.post("/items/:itemId/history-repair", async (req, res) => {
         return;
     }
     res.json(result.parsed || { ok: true, id: itemId });
-});
+}));
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
 registerProjectRead(router, "/list", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
@@ -788,7 +785,7 @@ registerProjectRead(router, "/search", 'search-complete', async (req, res, kind)
         res.json(result.value);
 });
 // POST /api/projects/:projectId/pm/create
-router.post("/create", async (req, res) => {
+router.post("/create", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -872,7 +869,7 @@ router.post("/create", async (req, res) => {
     });
     scheduleGraphSync(routeParam(req, "projectId"), project, "item-created");
     res.status(201).json(result.parsed || {});
-});
+}));
 // GET /api/projects/:projectId/pm/get/:itemId
 registerProjectRead(router, "/get/:itemId", 'item-folders', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, reader => reader.get(routeParam(req, "itemId")));
@@ -903,7 +900,7 @@ registerProjectRead(router, "/at/:itemId/:ref", 'item-folders', async (req, res,
     });
 });
 // PATCH /api/projects/:projectId/pm/update/:itemId
-router.patch("/update/:itemId", async (req, res) => {
+router.patch("/update/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -943,9 +940,9 @@ router.patch("/update/:itemId", async (req, res) => {
     // Broadcast SSE update event
     scheduleItemEvent(req, project, "item-updated", result);
     res.json(result.parsed || {});
-});
+}));
 // POST /api/projects/:projectId/pm/close/:itemId
-router.post("/close/:itemId", async (req, res) => {
+router.post("/close/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -954,9 +951,9 @@ router.post("/close/:itemId", async (req, res) => {
         return;
     scheduleItemEvent(req, project, "item-closed", result);
     res.json(result.parsed || {});
-});
+}));
 // DELETE /api/projects/:projectId/pm/delete/:itemId
-router.delete("/delete/:itemId", async (req, res) => {
+router.delete("/delete/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -965,9 +962,9 @@ router.delete("/delete/:itemId", async (req, res) => {
         return;
     scheduleItemEvent(req, project, "item-deleted", result);
     res.json({ ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/comments/:itemId
-router.post("/comments/:itemId", async (req, res) => {
+router.post("/comments/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -975,13 +972,13 @@ router.post("/comments/:itemId", async (req, res) => {
     if (!result)
         return;
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/comments/:itemId
 registerProjectRead(router, "/comments/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "comments", { id: routeParam(req, "itemId") }));
 // GET /api/projects/:projectId/pm/notes/:itemId
 registerProjectRead(router, "/notes/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "notes", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/notes/:itemId
-router.post("/notes/:itemId", async (req, res) => {
+router.post("/notes/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -989,7 +986,7 @@ router.post("/notes/:itemId", async (req, res) => {
     if (!result)
         return;
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/context
 registerProjectRead(router, "/context", 'item-folders', (req, res, kind) => {
     const depth = String(req.query["depth"] ?? "");
@@ -1005,7 +1002,7 @@ registerProjectRead(router, "/stats", 'item-folders', (req, res, kind) => sendPr
 // GET /api/projects/:projectId/pm/aggregate
 registerProjectRead(router, "/aggregate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "aggregate"));
 // POST /api/projects/:projectId/pm/search
-router.post("/search", async (req, res) => {
+router.post("/search", ownProjectMutation(async (req, res) => {
     const body = req.body;
     const query = typeof body?.["query"] === "string" ? body["query"].trim() : "";
     if (!query) {
@@ -1032,7 +1029,7 @@ router.post("/search", async (req, res) => {
     });
     if (result)
         res.json(result.value);
-});
+}));
 // GET /api/projects/:projectId/pm/calendar
 registerProjectRead(router, "/calendar", 'item-folders', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, reader => reader.calendar());
@@ -1072,7 +1069,7 @@ registerProjectRead(router, "/calendar.ics", 'item-folders', async (req, res, ki
 // GET /api/projects/:projectId/pm/health
 registerProjectRead(router, "/health", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "health"));
 // POST /api/projects/:projectId/pm/append/:itemId
-router.post("/append/:itemId", async (req, res) => {
+router.post("/append/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1081,7 +1078,7 @@ router.post("/append/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "item-appended");
     res.json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/history/:itemId
 registerProjectRead(router, `/history/${WORKSPACE_HISTORY_ID}`, 'workspace-history', sendItemHistory);
 registerProjectRead(router, "/history/:itemId", 'item-history', sendItemHistory);
@@ -1121,7 +1118,7 @@ async function sendItemHistory(req, res, kind) {
 // GET /api/projects/:projectId/pm/deps/:itemId
 registerProjectRead(router, "/deps/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "deps", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/deps/:itemId
-router.post("/deps/:itemId", async (req, res) => {
+router.post("/deps/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1133,9 +1130,9 @@ router.post("/deps/:itemId", async (req, res) => {
         return;
     emitDependencyEvent(req, project, "dependency-added", "dependency-added", routeParam(req, "itemId"), dep.targetId, dep.depRel);
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // DELETE /api/projects/:projectId/pm/deps/:itemId
-router.delete("/deps/:itemId", async (req, res) => {
+router.delete("/deps/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1148,23 +1145,9 @@ router.delete("/deps/:itemId", async (req, res) => {
         return;
     emitDependencyEvent(req, project, "dependency-removed", "dependency-removed", routeParam(req, "itemId"), dep.targetId, dep.depRel);
     res.status(200).json({ ok: true, from: routeParam(req, "itemId"), to: dep.targetId, type: dep.depRel, result: result.parsed || null });
-});
-// POST /api/projects/:projectId/pm/rel — Create a relationship between two items
-router.post("/rel", async (req, res) => {
-    const project = await requireProject(req, res);
-    if (!project)
-        return;
-    const rel = parseRelBody(req, res);
-    if (!rel)
-        return;
-    const result = await runMutation(res, project, ["update", rel.from, "--dep", `id=${rel.to},kind=${rel.depRel}`], "Failed to create relationship");
-    if (!result)
-        return;
-    emitDependencyEvent(req, project, "rel-created", "dependency-added", rel.from, rel.to, rel.depRel);
-    res.status(201).json({ ok: true, from: rel.from, to: rel.to, type: rel.depRel });
-});
-// DELETE /api/projects/:projectId/pm/rel — Remove a relationship between two items
-router.delete("/rel", async (req, res) => {
+}));
+/** Admit a relationship change once, preserving the create and remove response contracts. */
+async function runRelationshipMutation(req, res, create) {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1172,12 +1155,24 @@ router.delete("/rel", async (req, res) => {
     if (!rel)
         return;
     const selector = `id=${rel.to},kind=${rel.depRel}`;
-    const result = await runMutation(res, project, ["update", rel.from, "--dep-remove", selector, "--message", `Remove ${rel.depRel} dependency on ${rel.to}`], "Failed to remove relationship");
+    const args = ["update", rel.from, create ? "--dep" : "--dep-remove", selector];
+    if (!create)
+        args.push("--message", `Remove ${rel.depRel} dependency on ${rel.to}`);
+    const result = await runMutation(res, project, args, create ? "Failed to create relationship" : "Failed to remove relationship");
     if (!result)
         return;
-    emitDependencyEvent(req, project, "rel-removed", "dependency-removed", rel.from, rel.to, rel.depRel);
-    res.json({ ok: true, from: rel.from, to: rel.to, type: rel.depRel, result: result.parsed || null });
-});
+    const body = { ok: true, from: rel.from, to: rel.to, type: rel.depRel };
+    if (create) {
+        emitDependencyEvent(req, project, "rel-created", "dependency-added", rel.from, rel.to, rel.depRel);
+        res.status(201).json(body);
+    }
+    else {
+        emitDependencyEvent(req, project, "rel-removed", "dependency-removed", rel.from, rel.to, rel.depRel);
+        res.json({ ...body, result: result.parsed || null });
+    }
+}
+router.post("/rel", ownProjectMutation((req, res) => runRelationshipMutation(req, res, true)));
+router.delete("/rel", ownProjectMutation((req, res) => runRelationshipMutation(req, res, false)));
 // GET /api/projects/:projectId/pm/graph
 registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, async (reader, access) => {
@@ -1189,7 +1184,7 @@ registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
 });
 // POST /api/projects/:projectId/pm/graph/provision
 // Global CSRF protection and the router's unsafe-method edit check run first.
-router.post("/graph/provision", async (req, res) => {
+router.post("/graph/provision", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1200,9 +1195,9 @@ router.post("/graph/provision", async (req, res) => {
     catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
     }
-});
+}));
 // POST /api/projects/:projectId/pm/graph/sync
-router.post("/graph/sync", async (req, res) => {
+router.post("/graph/sync", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1232,7 +1227,7 @@ router.post("/graph/sync", async (req, res) => {
         });
         res.status(400).json({ error: err instanceof Error ? err.message : "Graph sync failed." });
     }
-});
+}));
 // GET /api/projects/:projectId/pm/graph/neighbors/:nodeId
 registerProjectRead(router, "/graph/neighbors/:nodeId", 'graph', async (req, res, kind) => {
     const nodeId = routeParam(req, "nodeId");
@@ -1266,7 +1261,7 @@ registerProjectRead(router, "/graph/neighbors/:nodeId", 'graph', async (req, res
         res.json(result.value);
 });
 // POST /api/projects/:projectId/pm/graph/query
-router.post("/graph/query", async (req, res) => {
+router.post("/graph/query", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1287,11 +1282,11 @@ router.post("/graph/query", async (req, res) => {
     catch {
         res.status(500).json({ error: "pm-graph query returned invalid JSON" });
     }
-});
+}));
 // GET /api/projects/:projectId/pm/learnings/:itemId
 registerProjectRead(router, "/learnings/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "learnings", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/learnings/:itemId
-router.post("/learnings/:itemId", async (req, res) => {
+router.post("/learnings/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1299,9 +1294,9 @@ router.post("/learnings/:itemId", async (req, res) => {
     if (!result)
         return;
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/claim/:itemId
-router.post("/claim/:itemId", async (req, res) => {
+router.post("/claim/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1310,9 +1305,9 @@ router.post("/claim/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "item-claimed");
     res.json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/release/:itemId
-router.post("/release/:itemId", async (req, res) => {
+router.post("/release/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1321,9 +1316,9 @@ router.post("/release/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "item-released");
     res.json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/start-task/:itemId
-router.post("/start-task/:itemId", async (req, res) => {
+router.post("/start-task/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1332,9 +1327,9 @@ router.post("/start-task/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "task-started");
     res.json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/pause-task/:itemId
-router.post("/pause-task/:itemId", async (req, res) => {
+router.post("/pause-task/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1343,11 +1338,11 @@ router.post("/pause-task/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "task-paused");
     res.json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/tests/:itemId
 registerProjectRead(router, "/tests/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "test", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/tests/:itemId
-router.post("/tests/:itemId", async (req, res) => {
+router.post("/tests/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1367,13 +1362,13 @@ router.post("/tests/:itemId", async (req, res) => {
     if (!result)
         return;
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/dedupe-audit
 registerProjectRead(router, "/dedupe-audit", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "dedupe-audit"));
 // GET /api/projects/:projectId/pm/validate
 registerProjectRead(router, "/validate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "validate"));
 // POST /api/projects/:projectId/pm/restore/:itemId
-router.post("/restore/:itemId", async (req, res) => {
+router.post("/restore/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1387,9 +1382,9 @@ router.post("/restore/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "item-restored");
     res.json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/close-task/:itemId
-router.post("/close-task/:itemId", async (req, res) => {
+router.post("/close-task/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1398,7 +1393,7 @@ router.post("/close-task/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "task-closed");
     res.json(result.parsed || { ok: true });
-});
+}));
 /** Refuse unavailable provider commands with role-aware project package guidance. */
 async function requireMaintenanceProvider(req, res, project, action) {
     try {
@@ -1413,7 +1408,7 @@ async function requireMaintenanceProvider(req, res, project, action) {
     return false;
 }
 // POST /api/projects/:projectId/pm/reindex
-router.post("/reindex", async (req, res) => {
+router.post("/reindex", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1430,7 +1425,7 @@ router.post("/reindex", async (req, res) => {
         return;
     }
     res.json({ ok: true, mode: safeMode });
-});
+}));
 /** Execute a provider-backed report with a non-success status on dispatch failure. */
 async function runMaintenanceReport(req, res, action) {
     const project = await requireProject(req, res);
@@ -1440,9 +1435,9 @@ async function runMaintenanceReport(req, res, action) {
     res.status(result.ok ? 200 : pmErrorStatus(result)).json(result.ok ? (result.parsed || {}) : { error: result.stderr });
 }
 // POST /api/projects/:projectId/pm/normalize
-router.post("/normalize", async (req, res) => {
+router.post("/normalize", ownProjectMutation(async (req, res) => {
     await runMaintenanceReport(req, res, "normalize");
-});
+}));
 // GET /api/projects/:projectId/pm/comments-audit
 registerProjectRead(router, "/comments-audit", 'item-folders', async (req, res, kind) => {
     const project = await requireProject(req, res);
@@ -1451,7 +1446,7 @@ registerProjectRead(router, "/comments-audit", 'item-folders', async (req, res, 
     await sendProjectRead(req, res, kind, "comments-audit");
 });
 // POST /api/projects/:projectId/pm/files/:itemId
-router.post("/files/:itemId", async (req, res) => {
+router.post("/files/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1469,7 +1464,7 @@ router.post("/files/:itemId", async (req, res) => {
         return;
     scheduleGraphSync(routeParam(req, "projectId"), project, "file-linked");
     res.status(201).json(result.parsed || { ok: true });
-});
+}));
 // GET /api/projects/:projectId/pm/files/:itemId
 registerProjectRead(router, "/files/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "files", { id: routeParam(req, "itemId") }));
 // GET /api/projects/:projectId/pm/guide — list guide topics
@@ -1577,7 +1572,7 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
     }
 });
 // POST /api/projects/:projectId/pm/import — import JSON items
-router.post("/import", async (req, res) => {
+router.post("/import", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1641,9 +1636,9 @@ router.post("/import", async (req, res) => {
     if (created.length > 0)
         scheduleGraphSync(routeParam(req, "projectId"), project, "items-imported");
     res.json({ created, errors, total: items.length });
-});
+}));
 // POST /api/projects/:projectId/pm/update-many
-router.post("/update-many", async (req, res) => {
+router.post("/update-many", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1691,12 +1686,12 @@ router.post("/update-many", async (req, res) => {
     });
     scheduleGraphSync(routeParam(req, "projectId"), project, "items-bulk-updated");
     res.json(result.parsed || {});
-});
+}));
 // POST /api/projects/:projectId/pm/close-many
 // Bulk-close items matching filter criteria using pm close <id> <reason> for each matched item.
 // Accepts same filter options as update-many plus a required `reason` field.
 // Returns { closed_count, failed_count, skipped_count, rows }.
-router.post("/close-many", async (req, res) => {
+router.post("/close-many", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1777,11 +1772,11 @@ router.post("/close-many", async (req, res) => {
         matched_count: matchedIds.length,
         rows,
     });
-});
+}));
 // GET /api/projects/:projectId/pm/docs/:itemId
 registerProjectRead(router, "/docs/:itemId", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "docs", { id: routeParam(req, "itemId") }));
 // POST /api/projects/:projectId/pm/docs/:itemId
-router.post("/docs/:itemId", async (req, res) => {
+router.post("/docs/:itemId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1812,9 +1807,9 @@ router.post("/docs/:itemId", async (req, res) => {
     }
     scheduleGraphSync(routeParam(req, "projectId"), project, "docs-updated");
     res.json(result.parsed || { ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/test-all
-router.post("/test-all", async (req, res) => {
+router.post("/test-all", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1832,7 +1827,7 @@ router.post("/test-all", async (req, res) => {
         return;
     }
     res.json(result.parsed || {});
-});
+}));
 // GET /api/projects/:projectId/pm/test-runs
 registerProjectRead(router, "/test-runs", 'tracker-artifacts', (req, res, kind) => {
     const { status, limit } = req.query;
@@ -1842,13 +1837,13 @@ registerProjectRead(router, "/test-runs", 'tracker-artifacts', (req, res, kind) 
     });
 });
 // POST /api/projects/:projectId/pm/gc
-router.post("/gc", async (req, res) => {
+router.post("/gc", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
     const result = await projectPm(project, ["gc"], true);
     res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+}));
 // GET /api/projects/:projectId/pm/templates
 registerProjectRead(router, "/templates", 'reference', (req, res, kind) => sendProjectRead(req, res, kind, "templates"));
 // GET /api/projects/:projectId/pm/templates/:name
@@ -1879,7 +1874,7 @@ registerProjectRead(router, "/config/:key", 'configuration', async (req, res, ki
         res.json(result.value);
 });
 // PATCH /api/projects/:projectId/pm/config/:key
-router.patch("/config/:key", async (req, res) => {
+router.patch("/config/:key", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1894,7 +1889,7 @@ router.patch("/config/:key", async (req, res) => {
         args.push("--format", body.format);
     const result = await projectPm(project, args, true);
     res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+}));
 // ─── List status shortcut routes ───
 // These wrap pm list-draft, list-open, etc.
 /** Bind each list shortcut to the SDK's own status and dependency semantics. */
@@ -1947,10 +1942,10 @@ async function decisionRoute(req, res, input) {
     }
 }
 registerProjectRead(router, "/decision-inbox", 'item-folders', (req, res, kind) => decisionRoute(req, res, { action: 'list', kind }));
-router.post('/decision-inbox/requests', (req, res) => decisionRoute(req, res, { action: 'request' }));
-router.post('/decision-inbox/responses', (req, res) => decisionRoute(req, res, { action: 'respond' }));
+router.post('/decision-inbox/requests', ownProjectMutation((req, res) => decisionRoute(req, res, { action: 'request' })));
+router.post('/decision-inbox/responses', ownProjectMutation((req, res) => decisionRoute(req, res, { action: 'respond' })));
 // POST /api/projects/:projectId/pm/plan
-router.post("/plan", async (req, res) => {
+router.post("/plan", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -1980,7 +1975,7 @@ router.post("/plan", async (req, res) => {
         data: { result: result.parsed, userId: req.user.userId },
     });
     res.status(201).json(result.parsed || {});
-});
+}));
 // GET /api/projects/:projectId/pm/plan/:planId
 registerProjectRead(router, "/plan/:planId", 'item-folders', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, reader => reader.plan(routeParam(req, "planId")));
@@ -1988,16 +1983,16 @@ registerProjectRead(router, "/plan/:planId", 'item-folders', async (req, res, ki
         res.json(result.value);
 });
 // PATCH /api/projects/:projectId/pm/plan/:planId
-router.patch("/plan/:planId", async (req, res) => {
+router.patch("/plan/:planId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
     const args = ["update", routeParam(req, "planId")];
     pushTitleDescArgs(args, req.body);
     await runPlanMutation(req, res, project, args, "Failed to update plan");
-});
+}));
 // DELETE /api/projects/:projectId/pm/plan/:planId
-router.delete("/plan/:planId", async (req, res) => {
+router.delete("/plan/:planId", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2011,9 +2006,9 @@ router.delete("/plan/:planId", async (req, res) => {
         data: { itemId: routeParam(req, "planId"), userId: req.user.userId },
     });
     res.json({ ok: true });
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/steps
-router.post("/plan/:planId/steps", async (req, res) => {
+router.post("/plan/:planId/steps", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2032,9 +2027,9 @@ router.post("/plan/:planId/steps", async (req, res) => {
     if (dependsOn)
         args.push("--depends-on", dependsOn);
     await runPlanMutation(req, res, project, args, "Failed to add step", 201);
-});
+}));
 // PATCH /api/projects/:projectId/pm/plan/:planId/steps/:stepRef
-router.patch("/plan/:planId/steps/:stepRef", async (req, res) => {
+router.patch("/plan/:planId/steps/:stepRef", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2049,16 +2044,16 @@ router.patch("/plan/:planId/steps/:stepRef", async (req, res) => {
     if (body.description !== undefined)
         args.push("--step-body", body.description);
     await runPlanMutation(req, res, project, args, "Failed to update step");
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/complete
-router.post("/plan/:planId/steps/:stepRef/complete", async (req, res) => {
+router.post("/plan/:planId/steps/:stepRef/complete", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
     await runPlanMutation(req, res, project, ["plan", "complete-step", routeParam(req, "planId"), routeParam(req, "stepRef")], "Failed to complete step");
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/block
-router.post("/plan/:planId/steps/:stepRef/block", async (req, res) => {
+router.post("/plan/:planId/steps/:stepRef/block", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2068,23 +2063,23 @@ router.post("/plan/:planId/steps/:stepRef/block", async (req, res) => {
         return;
     }
     await runPlanMutation(req, res, project, ["plan", "block-step", routeParam(req, "planId"), routeParam(req, "stepRef"), "--step-blocked-reason", reason.trim()], "Failed to block step");
-});
+}));
 // DELETE /api/projects/:projectId/pm/plan/:planId/steps/:stepRef
-router.delete("/plan/:planId/steps/:stepRef", async (req, res) => {
+router.delete("/plan/:planId/steps/:stepRef", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
     await runPlanMutation(req, res, project, ["plan", "remove-step", routeParam(req, "planId"), routeParam(req, "stepRef")], "Failed to remove step");
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/approve
-router.post("/plan/:planId/approve", async (req, res) => {
+router.post("/plan/:planId/approve", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
     await runPlanMutation(req, res, project, ["plan", "approve", routeParam(req, "planId")], "Failed to approve plan");
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/materialize
-router.post("/plan/:planId/materialize", async (req, res) => {
+router.post("/plan/:planId/materialize", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2106,9 +2101,9 @@ router.post("/plan/:planId/materialize", async (req, res) => {
         data: { result: result.parsed, userId: req.user.userId },
     });
     res.json(result.parsed || {});
-});
+}));
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/reorder
-router.post("/plan/:planId/steps/:stepRef/reorder", async (req, res) => {
+router.post("/plan/:planId/steps/:stepRef/reorder", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2118,7 +2113,7 @@ router.post("/plan/:planId/steps/:stepRef/reorder", async (req, res) => {
         return;
     }
     await runPlanMutation(req, res, project, ["plan", "reorder-step", routeParam(req, "planId"), routeParam(req, "stepRef"), String(reorderTo)], "Failed to reorder step");
-});
+}));
 /** Execute plan linking or unlinking with the CLI's required step positional. */
 async function mutatePlanLink(req, res, action) {
     const project = await requireProject(req, res);
@@ -2145,18 +2140,18 @@ async function mutatePlanLink(req, res, action) {
     }
     await runPlanMutation(req, res, project, args, `Failed to ${action} plan`, action === "link" ? 201 : 200);
 }
-router.post("/plan/:planId/link", async (req, res) => {
+router.post("/plan/:planId/link", ownProjectMutation(async (req, res) => {
     await mutatePlanLink(req, res, "link");
-});
-router.delete("/plan/:planId/link", async (req, res) => {
+}));
+router.delete("/plan/:planId/link", ownProjectMutation(async (req, res) => {
     await mutatePlanLink(req, res, "unlink");
-});
+}));
 // GET /api/projects/:projectId/pm/upgrade
 // Returns a dry-run preview of what upgrade would do (safe, read-only).
 // POST /api/projects/:projectId/pm/upgrade
 // Runs pm upgrade --packages-only (never upgrades the CLI itself via the web UI).
 registerProjectRead(router, "/upgrade", 'tracker-artifacts', (req, res, kind) => sendProjectRead(req, res, kind, "upgrade-preview"));
-router.post("/upgrade", async (req, res) => {
+router.post("/upgrade", ownProjectMutation(async (req, res) => {
     const project = await requireProject(req, res);
     if (!project)
         return;
@@ -2167,9 +2162,9 @@ router.post("/upgrade", async (req, res) => {
         return;
     }
     res.json(result.parsed || { ok: true });
-});
+}));
 // PATCH /api/projects/:projectId/pm/presence/:clientId
-router.patch("/presence/:clientId", async (req, res) => {
+router.patch("/presence/:clientId", ownProjectMutation(async (req, res) => {
     const projectId = routeParam(req, "projectId");
     const access = await verifyProjectAccess(req.user.userId, projectId);
     if (!access) {
@@ -2188,7 +2183,7 @@ router.patch("/presence/:clientId", async (req, res) => {
         return;
     }
     res.json({ ok: true });
-});
+}));
 // ─── SSE endpoint ───
 // GET /api/projects/:projectId/pm/events
 const admitEvents = createSSEAdmission(Math.max(1, Math.min(16, (pool.options.max ?? 20) - 4)), 4096);
@@ -2225,6 +2220,10 @@ async function connectProjectEvents(req, res) {
     }
     if (res.destroyed || res.writableEnded)
         return;
+    if (currentProjectWork()?.isClosing) {
+        res.status(503).json({ error: "Server is shutting down" });
+        return;
+    }
     setupSSEHeaders(res);
     const unsubscribe = addSSEClient({
         id: clientId,
