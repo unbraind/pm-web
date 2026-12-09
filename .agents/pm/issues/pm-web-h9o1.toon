@@ -2,12 +2,17 @@ id: pm-web-h9o1
 title: Settle detached project work before shutdown and fixture teardown
 description: Own post-commit project work through bounded shutdown. The replay-access delete path can otherwise race fixture disposal.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-web#410"
 created_at: "2026-12-09T13:50:19.592Z"
-updated_at: "2026-12-09T15:02:06.255Z"
+updated_at: "2026-12-09T15:23:48.895Z"
+closed_at: "2026-12-09T15:23:48.883Z"
+completed_at: "2026-12-09T15:23:48.883Z"
 author: codex-sol
+resolution: Implemented and merged in #412 (87464cc).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #412 as 87464cc; checks successful at head 64664f5: CodeQL, codeql, test (22), test (26)."
 comments[17]{created_at,author,text}:
   "2026-12-09T13:50:41.837Z",codex-sol,"Read #410, current #403 and its linked runs, and #369 and #386. The delete route commits the mutation, admits its advisory receipt read and graph timer, then sends JSON. Fixture teardown currently closes only the listener. Running baseline traces on the exact main and Dependabot heads before editing."
   "2026-12-09T13:51:36.182Z",codex-sol,"Filesystem trace on the recreated #403 head confirms the teardown overlaps receipt work with Neo4j disabled: creation of locks/history-event-index-invalidation.lock.stale-cleanup and locks/history-event-index.lock.stale-cleanup and publication of runtime/history-event-index.sqlite. On some runs recursive removal returns successfully before the read recreates the tracker. The graph timer is a separate lifecycle leak. The mutation watcher is not running in this harness."
@@ -57,4 +62,5 @@ tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/with-test-db.ts node --test --test-concurrency=2 test/project-work.test.ts test/capacity-fanout-probe.test.ts test/mutation-event-watcher.test.ts test/project-realtime-receipts.test.ts test/idempotency-access.test.ts test/sse-fanout.test.ts,project,codex-sol,"2026-12-09T14:25:51.755Z",local_mutation,fix/settle-detached-work-410
 docs[1]{path,scope,note}:
   README.md,project,Document the server shutdown deadline and timeout event
+close_reason: "Delivered by #412 \"Settle detached project work before shutdown and fixture teardown (fixes #410)\" (merged as 87464cc). Checks successful at the PR head 64664f5: CodeQL, codeql, test (22), test (26)."
 body: ""
