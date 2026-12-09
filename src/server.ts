@@ -4,7 +4,7 @@ import { realtimeHealth } from "./services/realtime-observability.ts";
 import { initSchema, pool } from "./db.ts";
 import { createApp, readPackageVersion } from "./app.ts";
 import { projectsRoot } from "./services/pm-runner.ts";
-import { cleanupStaleClients, closeAllSSEClients } from "./services/sse.ts";
+import { cleanupStaleClients, closeAllSSEClients, deliverProjectEvent, type SSEEvent } from "./services/sse.ts";
 import { startRealtimeBus } from "./services/realtime-bus.ts";
 import { startProjectWatcher } from "./services/project-watcher.ts";
 import { startMutationEventWatcher } from "./services/mutation-event-watcher.ts";
@@ -37,9 +37,13 @@ const app = createApp({
 // Init DB schema, then start server
 initSchema()
   .then(async () => {
-    const closeRealtimeBus = await startRealtimeBus();
-    const stopProjectWatcher = startProjectWatcher();
-    const stopMutationEventWatcher = startMutationEventWatcher();
+    /** Background project sources enter the same ownership scope as request-driven fanout. */
+    const emit = (projectId: string, event: SSEEvent): void => {
+      app.withProjectWork(() => deliverProjectEvent(projectId, event));
+    };
+    const closeRealtimeBus = await startRealtimeBus(pool, emit);
+    const stopProjectWatcher = startProjectWatcher({ emit });
+    const stopMutationEventWatcher = startMutationEventWatcher({ emit });
     // Express 5 invokes the listen callback WITH the error (it is installed
     // as the server's 'error' handler), so ignoring the argument turns
     // EADDRINUSE into a false "running" message and a process that idles

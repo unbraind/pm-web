@@ -6,9 +6,9 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-web#410"
 created_at: "2026-12-09T13:50:19.592Z"
-updated_at: "2026-12-09T14:12:09.897Z"
+updated_at: "2026-12-09T14:30:04.349Z"
 author: codex-sol
-comments[11]{created_at,author,text}:
+comments[16]{created_at,author,text}:
   "2026-12-09T13:50:41.837Z",codex-sol,"Read #410, current #403 and its linked runs, and #369 and #386. The delete route commits the mutation, admits its advisory receipt read and graph timer, then sends JSON. Fixture teardown currently closes only the listener. Running baseline traces on the exact main and Dependabot heads before editing."
   "2026-12-09T13:51:36.182Z",codex-sol,"Filesystem trace on the recreated #403 head confirms the teardown overlaps receipt work with Neo4j disabled: creation of locks/history-event-index-invalidation.lock.stale-cleanup and locks/history-event-index.lock.stale-cleanup and publication of runtime/history-event-index.sqlite. On some runs recursive removal returns successfully before the read recreates the tracker. The graph timer is a separate lifecycle leak. The mutation watcher is not running in this harness."
   "2026-12-09T13:55:35.027Z",codex-sol,"Baseline with filesystem tracing, five full replay-access runs per head and runtime: main 74f028c Node 22 had 3 teardown failures and Node 26 had 2. Dependabot 7de33fd Node 22 had no hook failure and Node 26 had 3. Every baseline run had a successful tracker creation or rename after delete-fixture teardown began. Older #403 CI failed this row on both versions. Recreated #403 CI passes this row on both and fails the two release-publish attestation rows."
@@ -20,26 +20,40 @@ comments[11]{created_at,author,text}:
   "2026-12-09T14:12:03.374Z",codex-sol,"Final replay-access repetition: Node 22.23.4 20/20 file runs, 280/280 rows; Node 26.13.0 20/20 file runs, 280/280 rows. Zero failures, skips, cancellations or teardown errors. One additional syscall-traced target run on each runtime showed zero tracker mkdir or rename calls succeeding after teardown began."
   "2026-12-09T14:12:05.148Z",codex-sol,"Pinned PM linked commands passed 14/14 replay-access rows, 39/39 work, mutation watcher and SSE fanout rows, 2/2 production signal smoke rows, and 78/78 serial mixed project rows. Fresh tracked build and test typecheck, typecheck, lint, zero duplication, docstrings, 82/82 docs tests, release date and publish-attestation gates passed. Strict tracker health passed after installing the same pinned managed extension as CI. Full Node 22 and 26 and CI Deep runs are tracked on the fix branch Actions view."
   "2026-12-09T14:12:06.558Z",codex-sol,"No published changelog sections, dependency pins, workflows, or GH369 tracker rows are in scope. The known reopening and versioned changelog drift remain. CI run view: https://github.com/unbraind/pm-web/actions?query=branch%3Afix%2Fsettle-detached-work-410"
-files[14]{path,scope}:
+  "2026-12-09T14:18:35.848Z",codex-sol,"After the single push, an exact-head docs check found that the Unreleased entry generated with the default main item-link base referenced a new tracker item absent from main. The pending-only local regeneration omits that link; the PR body keeps its required branch-specific item link. Published sections are unchanged. Pushed CI: https://github.com/unbraind/pm-web/actions/runs/48321257807 and https://github.com/unbraind/pm-web/actions/runs/48321273153. Do not push this correction without renewed authorization."
+  "2026-12-09T14:25:46.027Z",codex-sol,"Hosted Node 22 reproduced three shutdown-related fixture issues on the first pushed head: the compiled fanout probe resolved its new sibling import relative to the test, the mock follower could remain blocked on an unreferenced timer after abort, and the compiled receipt test expected the old source anchor. Corrected the fixtures without sleeps or retries. Targeted Node 22 passed 59/59. The unlinked Unreleased entry passed 17/17 published-link checks. The change remains local pending authorization for any additional push."
+  "2026-12-09T14:25:47.674Z",codex-sol,"Verified review findings in the local correction: owning only an HTTP response did not own an active handler after disconnect, so project handlers now retain their own execution count. Production watcher and bus event sinks explicitly enter the app ownership scope before scheduling fanout. Late SSE joins are refused during the drain."
+  "2026-12-09T14:29:58.839Z",codex-sol,"Local correction proof for review 4857894727: bypassing the handler join makes the active HTTP disconnect row fail because the close resolves before the mutation. Review 4857894744: bypassing the ownership scope makes the fanout authorization row fail because the close resolves before the read. Both rows passed when restored. Related compiled probes and the abortable watcher fixture passed 59/59 on Node 22 and again via pinned PM on Node 26. The collaboration smoke passed 10/10 and docs suite passed 82/82, including the corrected Unreleased row."
+  "2026-12-09T14:30:00.473Z",codex-sol,"Repeated the replay-access file on the corrected candidate: 20/20 file runs and 280/280 test rows on each of Node 22.23.4 and 26.13.0, with zero teardown failures. Build, source and test typechecks, lint, zero duplication, docstrings, changelog check and release static checks pass. The first pushed head fails both Node jobs for the corrected fixture and documentation reasons, not the cached-create replay row. The CI Deep receipt is for the first pushed head. No published section, GH369 record, or dependency pin changed."
+files[22]{path,scope}:
   src/app.ts,project
   src/idempotency.ts,project
+  src/routes/agent-context.ts,project
+  src/routes/extensions.ts,project
+  src/routes/github.ts,project
   src/routes/pm.ts,project
+  src/routes/projects.ts,project
+  src/routes/sharing.ts,project
   src/server.ts,project
   src/services/mutation-event-watcher.ts,project
   src/services/project-work.ts,project
+  src/services/realtime-bus.ts,project
   src/services/sse-fanout.ts,project
   src/services/sse.ts,project
+  test/capacity-fanout-probe.test.ts,project
   test/helpers/ephemeral-server.ts,project
   test/helpers/pg-harness.ts,project
   test/idempotency-access.test.ts,project
   test/mutation-event-watcher.test.ts,project
+  test/project-realtime-receipts.test.ts,project
   test/project-work.test.ts,project
   test/sse-fanout.test.ts,project
-tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[5]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/with-test-db.ts node --test --test-concurrency=2 test/idempotency-access.test.ts,project,codex-sol,"2026-12-09T13:59:17.501Z",local_mutation,fix/settle-detached-work-410
   node --test --test-concurrency=2 test/sse-fanout.test.ts test/project-work.test.ts test/mutation-event-watcher.test.ts,project,codex-sol,"2026-12-09T14:02:43.514Z",local_mutation,fix/settle-detached-work-410
   node scripts/with-test-db.ts node --test --test-concurrency=2 --test-name-pattern=^SIG test/server-bootstrap.test.ts,project,codex-sol,"2026-12-09T14:06:31.680Z",local_mutation,fix/settle-detached-work-410
   node scripts/with-test-db.ts node --test --test-concurrency=1 test/idempotency-access.test.ts test/project-work.test.ts test/mutation-event-watcher.test.ts test/realtime-delivery.test.ts test/sse.test.ts test/idempotency.test.ts,project,codex-sol,"2026-12-09T14:10:40.849Z",local_mutation,fix/settle-detached-work-410
+  node scripts/with-test-db.ts node --test --test-concurrency=2 test/project-work.test.ts test/capacity-fanout-probe.test.ts test/mutation-event-watcher.test.ts test/project-realtime-receipts.test.ts test/idempotency-access.test.ts test/sse-fanout.test.ts,project,codex-sol,"2026-12-09T14:25:51.755Z",local_mutation,fix/settle-detached-work-410
 docs[1]{path,scope,note}:
   README.md,project,Document the server shutdown deadline and timeout event
 body: ""

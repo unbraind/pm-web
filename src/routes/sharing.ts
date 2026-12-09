@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.ts";
 import { invalidateProjectAccess } from '../services/access-invalidation.ts';
 import { logError } from "../observability.ts";
 import { Router, type Response } from "express";
@@ -86,7 +87,7 @@ sharesRouter.get("/", async (req: AuthRequest, res) => {
 });
 
 // POST /api/projects/:id/shares - share project
-sharesRouter.post("/", async (req: AuthRequest, res) => {
+sharesRouter.post("/", ownProjectMutation(async (req: AuthRequest, res) => {
   const { email, groupId, permission } = req.body as {
     email?: string;
     groupId?: string;
@@ -174,10 +175,10 @@ sharesRouter.post("/", async (req: AuthRequest, res) => {
     logError("create_share_error", err);
     res.status(500).json({ error: "Failed to share project" });
   }
-});
+}));
 
 // DELETE /api/projects/:id/shares/:shareId - remove a share
-sharesRouter.delete("/:shareId", async (req: AuthRequest, res) => {
+sharesRouter.delete("/:shareId", ownProjectMutation(async (req: AuthRequest, res) => {
   try {
     const projectId = await requireShareOwner(req, res);
     if (!projectId) return;
@@ -196,7 +197,7 @@ sharesRouter.delete("/:shareId", async (req: AuthRequest, res) => {
     logError("delete_share_error", err);
     res.status(500).json({ error: "Failed to remove share" });
   }
-});
+}));
 
 // GET /api/shared - list projects shared with me
 const sharedWithMeRouter = Router();

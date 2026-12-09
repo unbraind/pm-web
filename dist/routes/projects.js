@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.js";
 import { readProjectAccess } from '../services/project-access.js';
 import { invalidateProjectAccess } from '../services/access-invalidation.js';
 import { logError, logEvent, opaqueHash } from "../observability.js";
@@ -43,7 +44,7 @@ router.get("/", async (req, res) => {
         res.status(500).json({ error: "Failed to fetch projects" });
     }
 });
-router.post("/", async (req, res) => {
+router.post("/", ownProjectMutation(async (req, res) => {
     const { name, description, prefix } = req.body;
     if (!name?.trim()) {
         res.status(400).json({ error: "Project name is required" });
@@ -95,7 +96,7 @@ router.post("/", async (req, res) => {
             res.status(500).json({ error: "Failed to create project" });
         }
     }
-});
+}));
 router.get("/:id", async (req, res) => {
     try {
         const access = await verifyProjectAccess(req.user.userId, routeParam(req, "id"));
@@ -110,7 +111,7 @@ router.get("/:id", async (req, res) => {
         res.status(500).json({ error: "Failed to fetch project" });
     }
 });
-router.patch("/:id", async (req, res) => {
+router.patch("/:id", ownProjectMutation(async (req, res) => {
     const { name, description } = req.body;
     try {
         const updateArgs = [
@@ -130,7 +131,7 @@ router.patch("/:id", async (req, res) => {
         logError("update_project_error", err);
         res.status(500).json({ error: "Failed to update project" });
     }
-});
+}));
 /** Remove owned storage under both a row transaction and its physical queue, including failed-init cleanup. */
 async function removeOwnedProject(userId, projectId, createdStorage) {
     // The discovery query releases its connection before any tracker admission wait.
@@ -182,7 +183,7 @@ async function removeOwnedProject(userId, projectId, createdStorage) {
         invalidateProjectAccess(projectId);
     return removed;
 }
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", ownProjectMutation(async (req, res) => {
     try {
         if (!await removeOwnedProject(req.user.userId, routeParam(req, 'id'))) {
             res.status(404).json({ error: 'Project not found' });
@@ -198,6 +199,6 @@ router.delete("/:id", async (req, res) => {
         logError('delete_project_error', err);
         res.status(500).json({ error: 'Failed to delete project' });
     }
-});
+}));
 export { router as projectsRouter };
 //# sourceMappingURL=projects.js.map

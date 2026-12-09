@@ -1,3 +1,4 @@
+import { ownProjectMutation } from "../services/project-work.ts";
 import { readAuthorizedProject } from '../services/authorized-project-reads.ts';
 import { projectAccessFailure } from '../services/project-read-error.ts';
 import { buildResumePacketFromHistory, resumeReorientation } from '../services/resume-packets.ts';
@@ -66,6 +67,6 @@ export function registerAgentContextRoutes(router: Router): void {
   registerProjectRead(router, '/agent-context', 'project-metadata', (req, res) => contextRoute(req, res, { action: 'list' }));
   registerProjectRead(router, '/agent-context/:packetId/resume', 'resume', (req, res, kind) => contextRoute(req, res, { action: 'resume', kind }));
   registerProjectRead(router, '/agent-context/:packetId', 'project-metadata', (req, res) => contextRoute(req, res, { action: 'get' }));
-  router.post('/agent-context', (req: AuthRequest, res) => contextRoute(req, res, { action: 'publish' }));
-  router.delete('/agent-context/:packetId', (req: AuthRequest, res) => contextRoute(req, res, { action: 'revoke' }));
+  router.post('/agent-context', ownProjectMutation((req: AuthRequest, res) => contextRoute(req, res, { action: 'publish' })));
+  router.delete('/agent-context/:packetId', ownProjectMutation((req: AuthRequest, res) => contextRoute(req, res, { action: 'revoke' })));
 }

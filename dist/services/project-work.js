@@ -11,8 +11,24 @@ export function currentProjectWork() {
 export function runProjectWork(task, errorEvent, owner = currentProjectWork()) {
     if (owner)
         return owner.start(task, errorEvent);
-    void Promise.resolve().then(task).catch(error => logError(errorEvent, error));
+    void (async () => task())().catch(error => logError(errorEvent, error));
     return true;
+}
+/** Keep an admitted project handler owned even if its client closes the HTTP response early. */
+export function ownProjectMutation(handler) {
+    return async (req, res) => {
+        const owner = currentProjectWork();
+        if (owner?.isClosing) {
+            if (!res.destroyed && !res.writableEnded)
+                sendClosing(res);
+            return;
+        }
+        await (owner ? owner.join(() => handler(req, res)) : handler(req, res));
+    };
+}
+/** Refuse new work without admitting a long-lived response during shutdown. */
+function sendClosing(res) {
+    res.status(503).json({ error: "Server is shutting down" });
 }
 /** Own deferred project work and keep each application's shutdown independent. */
 export class ProjectWork {
@@ -26,11 +42,29 @@ export class ProjectWork {
     constructor(timeoutMs = DEFAULT_SETTLE_MS) {
         this.timeoutMs = timeoutMs;
     }
+    /** Report whether request and stream admission has stopped. */
+    get isClosing() {
+        return this.stopping;
+    }
+    /** Bind an out-of-band producer callback to this app before it schedules work. */
+    inScope(callback) {
+        return scope.run(this, callback);
+    }
+    /** Retain the handler until its actual work returns, without changing its failure semantics. */
+    async join(operation) {
+        this.pending++;
+        try {
+            return await operation();
+        }
+        finally {
+            this.complete();
+        }
+    }
     /** Reject new requests during shutdown and retain already admitted mutations through their response hooks. */
     middleware() {
         return (req, res, next) => {
             if (this.stopping) {
-                res.status(503).json({ error: "Server is shutting down" });
+                sendClosing(res);
                 return;
             }
             if (isUnsafeMethod(req.method)) {
@@ -44,7 +78,7 @@ export class ProjectWork {
                 res.once("finish", finish);
                 res.once("close", finish);
             }
-            scope.run(this, next);
+            this.inScope(next);
         };
     }
     /** Admit a job immediately, including follow-up jobs spawned by an already admitted mutation. */
@@ -52,7 +86,7 @@ export class ProjectWork {
         if (this.settled)
             return false;
         this.pending++;
-        void scope.run(this, () => Promise.resolve().then(task)
+        void this.inScope(() => Promise.resolve().then(task)
             .catch(error => logError(errorEvent, error))
             .finally(() => this.complete()));
         return true;

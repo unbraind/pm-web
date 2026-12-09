@@ -129,7 +129,10 @@ export function readPackageVersion() {
  */
 export function createApp(deps) {
     const projectWork = new ProjectWork(deps?.projectWorkTimeoutMs);
-    const app = Object.assign(express(), { settleProjectWork: projectWork.settle.bind(projectWork) });
+    const app = Object.assign(express(), {
+        settleProjectWork: projectWork.settle.bind(projectWork),
+        withProjectWork: projectWork.inScope.bind(projectWork),
+    });
     const legalPagesDir = resolveLegalPagesDir();
     // Direct launches trust no proxy. Proxied deployments explicitly configure
     // PM_WEB_TRUST_PROXY with their hop count or an address such as loopback;

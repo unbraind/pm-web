@@ -147,6 +147,8 @@ export interface CreateAppDeps {
 export interface PmWebApp extends Express {
   /** Stop admitting requests, cancel debounced work, and wait within the app's deadline. */
   settleProjectWork(stopProducer?: () => Promise<void>): Promise<void>;
+  /** Give a callback from a runtime producer this application's work owner. */
+  withProjectWork<T>(callback: () => T): T;
 }
 
 /**
@@ -162,7 +164,10 @@ export interface PmWebApp extends Express {
  */
 export function createApp(deps?: CreateAppDeps): PmWebApp {
   const projectWork = new ProjectWork(deps?.projectWorkTimeoutMs);
-  const app = Object.assign(express(), { settleProjectWork: projectWork.settle.bind(projectWork) });
+  const app = Object.assign(express(), {
+    settleProjectWork: projectWork.settle.bind(projectWork),
+    withProjectWork: projectWork.inScope.bind(projectWork),
+  });
   const legalPagesDir = resolveLegalPagesDir();
 
   // Direct launches trust no proxy. Proxied deployments explicitly configure

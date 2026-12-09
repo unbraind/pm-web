@@ -32,7 +32,7 @@ import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-hi
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
-import { currentProjectWork, runProjectWork } from "../services/project-work.ts";
+import { currentProjectWork, ownProjectMutation, runProjectWork } from "../services/project-work.ts";
 import path from "node:path";
 import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
@@ -784,7 +784,7 @@ function isSafeTypeFolder(folder: string): boolean {
  * Mutating, so the router-level guard above has already rejected view-only
  * collaborators with 403 before this handler runs.
  */
-router.post("/schema/add-type", async (req: AuthRequest, res) => {
+router.post("/schema/add-type", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -820,7 +820,7 @@ router.post("/schema/add-type", async (req: AuthRequest, res) => {
   const result = await projectPm(project, args, true);
   if (!result.ok) { res.status(400).json({ error: result.stderr || "pm schema add-type failed" }); return; }
   res.json(result.parsed || { ok: true, name });
-});
+}));
 
 /**
  * POST /api/projects/:projectId/pm/items/:itemId/history-repair
@@ -830,7 +830,7 @@ router.post("/schema/add-type", async (req: AuthRequest, res) => {
  * impact before writing. Like add-type above, the health view rendered Repair and
  * Dry Run controls against a route that was never mounted.
  */
-router.post("/items/:itemId/history-repair", async (req: AuthRequest, res) => {
+router.post("/items/:itemId/history-repair", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -844,7 +844,7 @@ router.post("/items/:itemId/history-repair", async (req: AuthRequest, res) => {
   const result = await projectPm(project, args, true);
   if (!result.ok) { res.status(400).json({ error: result.stderr || "pm history-repair failed" }); return; }
   res.json(result.parsed || { ok: true, id: itemId });
-});
+}));
 
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
@@ -878,7 +878,7 @@ registerProjectRead(router, "/search", 'search-complete', async (req, res, kind)
 });
 
 // POST /api/projects/:projectId/pm/create
-router.post("/create", async (req: AuthRequest, res) => {
+router.post("/create", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -935,7 +935,7 @@ router.post("/create", async (req: AuthRequest, res) => {
   });
   scheduleGraphSync(routeParam(req, "projectId"), project, "item-created");
   res.status(201).json(result.parsed || {});
-});
+}));
 
 // GET /api/projects/:projectId/pm/get/:itemId
 registerProjectRead(router, "/get/:itemId", 'item-folders', async (req, res, kind) => {
@@ -967,7 +967,7 @@ registerProjectRead(router, "/at/:itemId/:ref", 'item-folders', async (req, res,
 });
 
 // PATCH /api/projects/:projectId/pm/update/:itemId
-router.patch("/update/:itemId", async (req: AuthRequest, res) => {
+router.patch("/update/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1006,10 +1006,10 @@ router.patch("/update/:itemId", async (req: AuthRequest, res) => {
   // Broadcast SSE update event
   scheduleItemEvent(req, project, "item-updated", result);
   res.json(result.parsed || {});
-});
+}));
 
 // POST /api/projects/:projectId/pm/close/:itemId
-router.post("/close/:itemId", async (req: AuthRequest, res) => {
+router.post("/close/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1017,10 +1017,10 @@ router.post("/close/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleItemEvent(req, project, "item-closed", result);
   res.json(result.parsed || {});
-});
+}));
 
 // DELETE /api/projects/:projectId/pm/delete/:itemId
-router.delete("/delete/:itemId", async (req: AuthRequest, res) => {
+router.delete("/delete/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1028,17 +1028,17 @@ router.delete("/delete/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleItemEvent(req, project, "item-deleted", result);
   res.json({ ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/comments/:itemId
-router.post("/comments/:itemId", async (req: AuthRequest, res) => {
+router.post("/comments/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   const result = await runTextBodyMutation(req, res, project, "comments", "Comment text is required", "Failed to add comment");
   if (!result) return;
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/comments/:itemId
 registerProjectRead(router, "/comments/:itemId", 'item-folders', (req, res, kind) =>
@@ -1049,14 +1049,14 @@ registerProjectRead(router, "/notes/:itemId", 'item-folders', (req, res, kind) =
   sendProjectRead(req, res, kind, "notes", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/notes/:itemId
-router.post("/notes/:itemId", async (req: AuthRequest, res) => {
+router.post("/notes/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   const result = await runTextBodyMutation(req, res, project, "notes", "Note text is required", "Failed to add note");
   if (!result) return;
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/context
 registerProjectRead(router, "/context", 'item-folders', (req, res, kind) => {
@@ -1077,7 +1077,7 @@ registerProjectRead(router, "/stats", 'item-folders', (req, res, kind) => sendPr
 registerProjectRead(router, "/aggregate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "aggregate"));
 
 // POST /api/projects/:projectId/pm/search
-router.post("/search", async (req: AuthRequest, res) => {
+router.post("/search", ownProjectMutation(async (req: AuthRequest, res) => {
   const body = req.body as Record<string, unknown> | undefined;
   const query = typeof body?.["query"] === "string" ? body["query"].trim() : "";
   if (!query) { res.status(400).json({ error: "Search query is required" }); return; }
@@ -1099,7 +1099,7 @@ router.post("/search", async (req: AuthRequest, res) => {
     }, cursor.cursor);
   });
   if (result) res.json(result.value);
-});
+}));
 
 // GET /api/projects/:projectId/pm/calendar
 registerProjectRead(router, "/calendar", 'item-folders', async (req, res, kind) => {
@@ -1144,7 +1144,7 @@ registerProjectRead(router, "/calendar.ics", 'item-folders', async (req, res, ki
 registerProjectRead(router, "/health", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "health"));
 
 // POST /api/projects/:projectId/pm/append/:itemId
-router.post("/append/:itemId", async (req: AuthRequest, res) => {
+router.post("/append/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1152,7 +1152,7 @@ router.post("/append/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "item-appended");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/history/:itemId
 registerProjectRead(router, `/history/${WORKSPACE_HISTORY_ID}`, 'workspace-history', sendItemHistory);
@@ -1194,7 +1194,7 @@ registerProjectRead(router, "/deps/:itemId", 'item-folders', (req, res, kind) =>
   sendProjectRead(req, res, kind, "deps", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/deps/:itemId
-router.post("/deps/:itemId", async (req: AuthRequest, res) => {
+router.post("/deps/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1204,10 +1204,10 @@ router.post("/deps/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   emitDependencyEvent(req, project, "dependency-added", "dependency-added", routeParam(req, "itemId"), dep.targetId, dep.depRel);
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // DELETE /api/projects/:projectId/pm/deps/:itemId
-router.delete("/deps/:itemId", async (req: AuthRequest, res) => {
+router.delete("/deps/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1218,34 +1218,33 @@ router.delete("/deps/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   emitDependencyEvent(req, project, "dependency-removed", "dependency-removed", routeParam(req, "itemId"), dep.targetId, dep.depRel);
   res.status(200).json({ ok: true, from: routeParam(req, "itemId"), to: dep.targetId, type: dep.depRel, result: result.parsed || null });
-});
+}));
 
-// POST /api/projects/:projectId/pm/rel — Create a relationship between two items
-router.post("/rel", async (req: AuthRequest, res) => {
-  const project = await requireProject(req, res);
-  if (!project) return;
-
-  const rel = parseRelBody(req, res);
-  if (!rel) return;
-  const result = await runMutation(res, project, ["update", rel.from, "--dep", `id=${rel.to},kind=${rel.depRel}`], "Failed to create relationship");
-  if (!result) return;
-  emitDependencyEvent(req, project, "rel-created", "dependency-added", rel.from, rel.to, rel.depRel);
-  res.status(201).json({ ok: true, from: rel.from, to: rel.to, type: rel.depRel });
-});
-
-// DELETE /api/projects/:projectId/pm/rel — Remove a relationship between two items
-router.delete("/rel", async (req: AuthRequest, res) => {
+/** Admit a relationship change once, preserving the create and remove response contracts. */
+async function runRelationshipMutation(req: AuthRequest, res: Response, create: boolean): Promise<void> {
   const project = await requireProject(req, res);
   if (!project) return;
 
   const rel = parseRelBody(req, res);
   if (!rel) return;
   const selector = `id=${rel.to},kind=${rel.depRel}`;
-  const result = await runMutation(res, project, ["update", rel.from, "--dep-remove", selector, "--message", `Remove ${rel.depRel} dependency on ${rel.to}`], "Failed to remove relationship");
+  const args = ["update", rel.from, create ? "--dep" : "--dep-remove", selector];
+  if (!create) args.push("--message", `Remove ${rel.depRel} dependency on ${rel.to}`);
+  const result = await runMutation(res, project, args, create ? "Failed to create relationship" : "Failed to remove relationship");
   if (!result) return;
-  emitDependencyEvent(req, project, "rel-removed", "dependency-removed", rel.from, rel.to, rel.depRel);
-  res.json({ ok: true, from: rel.from, to: rel.to, type: rel.depRel, result: result.parsed || null });
-});
+
+  const body = { ok: true, from: rel.from, to: rel.to, type: rel.depRel };
+  if (create) {
+    emitDependencyEvent(req, project, "rel-created", "dependency-added", rel.from, rel.to, rel.depRel);
+    res.status(201).json(body);
+  } else {
+    emitDependencyEvent(req, project, "rel-removed", "dependency-removed", rel.from, rel.to, rel.depRel);
+    res.json({ ...body, result: result.parsed || null });
+  }
+}
+
+router.post("/rel", ownProjectMutation((req, res) => runRelationshipMutation(req, res, true)));
+router.delete("/rel", ownProjectMutation((req, res) => runRelationshipMutation(req, res, false)));
 
 // GET /api/projects/:projectId/pm/graph
 registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
@@ -1258,7 +1257,7 @@ registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
 
 // POST /api/projects/:projectId/pm/graph/provision
 // Global CSRF protection and the router's unsafe-method edit check run first.
-router.post("/graph/provision", async (req: AuthRequest, res) => {
+router.post("/graph/provision", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   try {
@@ -1267,10 +1266,10 @@ router.post("/graph/provision", async (req: AuthRequest, res) => {
   } catch (err: unknown) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
-});
+}));
 
 // POST /api/projects/:projectId/pm/graph/sync
-router.post("/graph/sync", async (req: AuthRequest, res) => {
+router.post("/graph/sync", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1299,7 +1298,7 @@ router.post("/graph/sync", async (req: AuthRequest, res) => {
     });
     res.status(400).json({ error: err instanceof Error ? err.message : "Graph sync failed." });
   }
-});
+}));
 
 // GET /api/projects/:projectId/pm/graph/neighbors/:nodeId
 registerProjectRead(router, "/graph/neighbors/:nodeId", 'graph', async (req, res, kind) => {
@@ -1331,7 +1330,7 @@ registerProjectRead(router, "/graph/neighbors/:nodeId", 'graph', async (req, res
 });
 
 // POST /api/projects/:projectId/pm/graph/query
-router.post("/graph/query", async (req: AuthRequest, res) => {
+router.post("/graph/query", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1351,24 +1350,24 @@ router.post("/graph/query", async (req: AuthRequest, res) => {
   } catch {
     res.status(500).json({ error: "pm-graph query returned invalid JSON" });
   }
-});
+}));
 
 // GET /api/projects/:projectId/pm/learnings/:itemId
 registerProjectRead(router, "/learnings/:itemId", 'item-folders', (req, res, kind) =>
   sendProjectRead(req, res, kind, "learnings", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/learnings/:itemId
-router.post("/learnings/:itemId", async (req: AuthRequest, res) => {
+router.post("/learnings/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   const result = await runTextBodyMutation(req, res, project, "learnings", "Learning text is required", "Failed to add learning");
   if (!result) return;
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/claim/:itemId
-router.post("/claim/:itemId", async (req: AuthRequest, res) => {
+router.post("/claim/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1376,10 +1375,10 @@ router.post("/claim/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "item-claimed");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/release/:itemId
-router.post("/release/:itemId", async (req: AuthRequest, res) => {
+router.post("/release/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1387,10 +1386,10 @@ router.post("/release/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "item-released");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/start-task/:itemId
-router.post("/start-task/:itemId", async (req: AuthRequest, res) => {
+router.post("/start-task/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1398,10 +1397,10 @@ router.post("/start-task/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "task-started");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/pause-task/:itemId
-router.post("/pause-task/:itemId", async (req: AuthRequest, res) => {
+router.post("/pause-task/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1409,14 +1408,14 @@ router.post("/pause-task/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "task-paused");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/tests/:itemId
 registerProjectRead(router, "/tests/:itemId", 'item-folders', (req, res, kind) =>
   sendProjectRead(req, res, kind, "test", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/tests/:itemId
-router.post("/tests/:itemId", async (req: AuthRequest, res) => {
+router.post("/tests/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1434,7 +1433,7 @@ router.post("/tests/:itemId", async (req: AuthRequest, res) => {
   const result = await runMutation(res, project, args, "Failed to add test");
   if (!result) return;
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/dedupe-audit
 registerProjectRead(router, "/dedupe-audit", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "dedupe-audit"));
@@ -1443,7 +1442,7 @@ registerProjectRead(router, "/dedupe-audit", 'item-folders', (req, res, kind) =>
 registerProjectRead(router, "/validate", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "validate"));
 
 // POST /api/projects/:projectId/pm/restore/:itemId
-router.post("/restore/:itemId", async (req: AuthRequest, res) => {
+router.post("/restore/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const { target } = req.body as { target?: string };
@@ -1452,10 +1451,10 @@ router.post("/restore/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "item-restored");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/close-task/:itemId
-router.post("/close-task/:itemId", async (req: AuthRequest, res) => {
+router.post("/close-task/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1463,7 +1462,7 @@ router.post("/close-task/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "task-closed");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 /** Refuse unavailable provider commands with role-aware project package guidance. */
 async function requireMaintenanceProvider(req: AuthRequest, res: Response, project: ProjectRef, action: MaintenanceAction): Promise<boolean> {
@@ -1478,7 +1477,7 @@ async function requireMaintenanceProvider(req: AuthRequest, res: Response, proje
 }
 
 // POST /api/projects/:projectId/pm/reindex
-router.post("/reindex", async (req: AuthRequest, res) => {
+router.post("/reindex", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   if (!await requireMaintenanceProvider(req, res, project, "reindex")) return;
@@ -1493,7 +1492,7 @@ router.post("/reindex", async (req: AuthRequest, res) => {
     return;
   }
   res.json({ ok: true, mode: safeMode });
-});
+}));
 
 /** Execute a provider-backed report with a non-success status on dispatch failure. */
 async function runMaintenanceReport(req: AuthRequest, res: Response, action: "normalize"): Promise<void> {
@@ -1504,9 +1503,9 @@ async function runMaintenanceReport(req: AuthRequest, res: Response, action: "no
 }
 
 // POST /api/projects/:projectId/pm/normalize
-router.post("/normalize", async (req: AuthRequest, res) => {
+router.post("/normalize", ownProjectMutation(async (req: AuthRequest, res) => {
   await runMaintenanceReport(req, res, "normalize");
-});
+}));
 
 // GET /api/projects/:projectId/pm/comments-audit
 registerProjectRead(router, "/comments-audit", 'item-folders', async (req, res, kind) => {
@@ -1516,7 +1515,7 @@ registerProjectRead(router, "/comments-audit", 'item-folders', async (req, res, 
 });
 
 // POST /api/projects/:projectId/pm/files/:itemId
-router.post("/files/:itemId", async (req: AuthRequest, res) => {
+router.post("/files/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const { path: filePath, scope } = req.body as { path?: string; scope?: string };
@@ -1528,7 +1527,7 @@ router.post("/files/:itemId", async (req: AuthRequest, res) => {
   if (!result) return;
   scheduleGraphSync(routeParam(req, "projectId"), project, "file-linked");
   res.status(201).json(result.parsed || { ok: true });
-});
+}));
 
 // GET /api/projects/:projectId/pm/files/:itemId
 registerProjectRead(router, "/files/:itemId", 'item-folders', (req, res, kind) =>
@@ -1630,7 +1629,7 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
 });
 
 // POST /api/projects/:projectId/pm/import — import JSON items
-router.post("/import", async (req: AuthRequest, res) => {
+router.post("/import", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1684,10 +1683,10 @@ router.post("/import", async (req: AuthRequest, res) => {
   });
   if (created.length > 0) scheduleGraphSync(routeParam(req, "projectId"), project, "items-imported");
   res.json({ created, errors, total: items.length });
-});
+}));
 
 // POST /api/projects/:projectId/pm/update-many
-router.post("/update-many", async (req: AuthRequest, res) => {
+router.post("/update-many", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1734,13 +1733,13 @@ router.post("/update-many", async (req: AuthRequest, res) => {
   });
   scheduleGraphSync(routeParam(req, "projectId"), project, "items-bulk-updated");
   res.json(result.parsed || {});
-});
+}));
 
 // POST /api/projects/:projectId/pm/close-many
 // Bulk-close items matching filter criteria using pm close <id> <reason> for each matched item.
 // Accepts same filter options as update-many plus a required `reason` field.
 // Returns { closed_count, failed_count, skipped_count, rows }.
-router.post("/close-many", async (req: AuthRequest, res) => {
+router.post("/close-many", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -1825,14 +1824,14 @@ router.post("/close-many", async (req: AuthRequest, res) => {
     matched_count: matchedIds.length,
     rows,
   });
-});
+}));
 
 // GET /api/projects/:projectId/pm/docs/:itemId
 registerProjectRead(router, "/docs/:itemId", 'item-folders', (req, res, kind) =>
   sendProjectRead(req, res, kind, "docs", { id: routeParam(req, "itemId") }));
 
 // POST /api/projects/:projectId/pm/docs/:itemId
-router.post("/docs/:itemId", async (req: AuthRequest, res) => {
+router.post("/docs/:itemId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const { path: docPath, scope, note, remove, validatePaths } = req.body as Record<string, string>;
@@ -1857,10 +1856,10 @@ router.post("/docs/:itemId", async (req: AuthRequest, res) => {
   }
   scheduleGraphSync(routeParam(req, "projectId"), project, "docs-updated");
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/test-all
-router.post("/test-all", async (req: AuthRequest, res) => {
+router.post("/test-all", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const body = req.body as Record<string, string>;
@@ -1874,7 +1873,7 @@ router.post("/test-all", async (req: AuthRequest, res) => {
     return;
   }
   res.json(result.parsed || {});
-});
+}));
 
 // GET /api/projects/:projectId/pm/test-runs
 registerProjectRead(router, "/test-runs", 'tracker-artifacts', (req, res, kind) => {
@@ -1886,12 +1885,12 @@ registerProjectRead(router, "/test-runs", 'tracker-artifacts', (req, res, kind) 
 });
 
 // POST /api/projects/:projectId/pm/gc
-router.post("/gc", async (req: AuthRequest, res) => {
+router.post("/gc", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const result = await projectPm(project, ["gc"], true);
   res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+}));
 
 // GET /api/projects/:projectId/pm/templates
 registerProjectRead(router, "/templates", 'reference', (req, res, kind) => sendProjectRead(req, res, kind, "templates"));
@@ -1921,7 +1920,7 @@ registerProjectRead(router, "/config/:key", 'configuration', async (req, res, ki
 });
 
 // PATCH /api/projects/:projectId/pm/config/:key
-router.patch("/config/:key", async (req: AuthRequest, res) => {
+router.patch("/config/:key", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
   const key = routeParam(req, "key");
@@ -1932,7 +1931,7 @@ router.patch("/config/:key", async (req: AuthRequest, res) => {
   if (body.format) args.push("--format", body.format);
   const result = await projectPm(project, args, true);
   res.json(result.ok ? (result.parsed || {}) : { error: result.stderr });
-});
+}));
 
 // ─── List status shortcut routes ───
 // These wrap pm list-draft, list-open, etc.
@@ -1986,12 +1985,12 @@ async function decisionRoute(req: AuthRequest, res: Response, input: { action: '
 }
 
 registerProjectRead(router, "/decision-inbox", 'item-folders', (req, res, kind) => decisionRoute(req, res, { action: 'list', kind }));
-router.post('/decision-inbox/requests', (req: AuthRequest, res) => decisionRoute(req, res, { action: 'request' }));
-router.post('/decision-inbox/responses', (req: AuthRequest, res) => decisionRoute(req, res, { action: 'respond' }));
+router.post('/decision-inbox/requests', ownProjectMutation((req: AuthRequest, res) => decisionRoute(req, res, { action: 'request' })));
+router.post('/decision-inbox/responses', ownProjectMutation((req: AuthRequest, res) => decisionRoute(req, res, { action: 'respond' })));
 
 
 // POST /api/projects/:projectId/pm/plan
-router.post("/plan", async (req: AuthRequest, res) => {
+router.post("/plan", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2015,7 +2014,7 @@ router.post("/plan", async (req: AuthRequest, res) => {
     data: { result: result.parsed, userId: req.user!.userId },
   });
   res.status(201).json(result.parsed || {});
-});
+}));
 
 // GET /api/projects/:projectId/pm/plan/:planId
 registerProjectRead(router, "/plan/:planId", 'item-folders', async (req, res, kind) => {
@@ -2024,7 +2023,7 @@ registerProjectRead(router, "/plan/:planId", 'item-folders', async (req, res, ki
 });
 
 // PATCH /api/projects/:projectId/pm/plan/:planId
-router.patch("/plan/:planId", async (req: AuthRequest, res) => {
+router.patch("/plan/:planId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2032,10 +2031,10 @@ router.patch("/plan/:planId", async (req: AuthRequest, res) => {
   pushTitleDescArgs(args, req.body as Record<string, string>);
 
   await runPlanMutation(req, res, project, args, "Failed to update plan");
-});
+}));
 
 // DELETE /api/projects/:projectId/pm/plan/:planId
-router.delete("/plan/:planId", async (req: AuthRequest, res) => {
+router.delete("/plan/:planId", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2049,10 +2048,10 @@ router.delete("/plan/:planId", async (req: AuthRequest, res) => {
     data: { itemId: routeParam(req, "planId"), userId: req.user!.userId },
   });
   res.json({ ok: true });
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/steps
-router.post("/plan/:planId/steps", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/steps", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2068,10 +2067,10 @@ router.post("/plan/:planId/steps", async (req: AuthRequest, res) => {
   if (dependsOn) args.push("--depends-on", dependsOn);
 
   await runPlanMutation(req, res, project, args, "Failed to add step", 201);
-});
+}));
 
 // PATCH /api/projects/:projectId/pm/plan/:planId/steps/:stepRef
-router.patch("/plan/:planId/steps/:stepRef", async (req: AuthRequest, res) => {
+router.patch("/plan/:planId/steps/:stepRef", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2085,18 +2084,18 @@ router.patch("/plan/:planId/steps/:stepRef", async (req: AuthRequest, res) => {
   if (body.description !== undefined) args.push("--step-body", body.description);
 
   await runPlanMutation(req, res, project, args, "Failed to update step");
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/complete
-router.post("/plan/:planId/steps/:stepRef/complete", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/steps/:stepRef/complete", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   await runPlanMutation(req, res, project, ["plan", "complete-step", routeParam(req, "planId"), routeParam(req, "stepRef")], "Failed to complete step");
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/block
-router.post("/plan/:planId/steps/:stepRef/block", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/steps/:stepRef/block", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2104,26 +2103,26 @@ router.post("/plan/:planId/steps/:stepRef/block", async (req: AuthRequest, res) 
   if (!reason?.trim()) { res.status(400).json({ error: "Block reason is required" }); return; }
 
   await runPlanMutation(req, res, project, ["plan", "block-step", routeParam(req, "planId"), routeParam(req, "stepRef"), "--step-blocked-reason", reason.trim()], "Failed to block step");
-});
+}));
 
 // DELETE /api/projects/:projectId/pm/plan/:planId/steps/:stepRef
-router.delete("/plan/:planId/steps/:stepRef", async (req: AuthRequest, res) => {
+router.delete("/plan/:planId/steps/:stepRef", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   await runPlanMutation(req, res, project, ["plan", "remove-step", routeParam(req, "planId"), routeParam(req, "stepRef")], "Failed to remove step");
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/approve
-router.post("/plan/:planId/approve", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/approve", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
   await runPlanMutation(req, res, project, ["plan", "approve", routeParam(req, "planId")], "Failed to approve plan");
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/materialize
-router.post("/plan/:planId/materialize", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/materialize", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2143,10 +2142,10 @@ router.post("/plan/:planId/materialize", async (req: AuthRequest, res) => {
     data: { result: result.parsed, userId: req.user!.userId },
   });
   res.json(result.parsed || {});
-});
+}));
 
 // POST /api/projects/:projectId/pm/plan/:planId/steps/:stepRef/reorder
-router.post("/plan/:planId/steps/:stepRef/reorder", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/steps/:stepRef/reorder", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2157,7 +2156,7 @@ router.post("/plan/:planId/steps/:stepRef/reorder", async (req: AuthRequest, res
   }
 
   await runPlanMutation(req, res, project, ["plan", "reorder-step", routeParam(req, "planId"), routeParam(req, "stepRef"), String(reorderTo)], "Failed to reorder step");
-});
+}));
 
 /** Execute plan linking or unlinking with the CLI's required step positional. */
 async function mutatePlanLink(req: AuthRequest, res: Response, action: "link" | "unlink"): Promise<void> {
@@ -2176,12 +2175,12 @@ async function mutatePlanLink(req: AuthRequest, res: Response, action: "link" | 
   await runPlanMutation(req, res, project, args, `Failed to ${action} plan`, action === "link" ? 201 : 200);
 }
 
-router.post("/plan/:planId/link", async (req: AuthRequest, res) => {
+router.post("/plan/:planId/link", ownProjectMutation(async (req: AuthRequest, res) => {
   await mutatePlanLink(req, res, "link");
-});
-router.delete("/plan/:planId/link", async (req: AuthRequest, res) => {
+}));
+router.delete("/plan/:planId/link", ownProjectMutation(async (req: AuthRequest, res) => {
   await mutatePlanLink(req, res, "unlink");
-});
+}));
 
 // GET /api/projects/:projectId/pm/upgrade
 // Returns a dry-run preview of what upgrade would do (safe, read-only).
@@ -2189,7 +2188,7 @@ router.delete("/plan/:planId/link", async (req: AuthRequest, res) => {
 // Runs pm upgrade --packages-only (never upgrades the CLI itself via the web UI).
 registerProjectRead(router, "/upgrade", 'tracker-artifacts', (req, res, kind) => sendProjectRead(req, res, kind, "upgrade-preview"));
 
-router.post("/upgrade", async (req: AuthRequest, res) => {
+router.post("/upgrade", ownProjectMutation(async (req: AuthRequest, res) => {
   const project = await requireProject(req, res);
   if (!project) return;
 
@@ -2200,10 +2199,10 @@ router.post("/upgrade", async (req: AuthRequest, res) => {
     return;
   }
   res.json(result.parsed || { ok: true });
-});
+}));
 
 // PATCH /api/projects/:projectId/pm/presence/:clientId
-router.patch("/presence/:clientId", async (req: AuthRequest, res) => {
+router.patch("/presence/:clientId", ownProjectMutation(async (req: AuthRequest, res) => {
   const projectId = routeParam(req, "projectId");
   const access = await verifyProjectAccess(req.user!.userId, projectId);
   if (!access) {
@@ -2222,7 +2221,7 @@ router.patch("/presence/:clientId", async (req: AuthRequest, res) => {
     return;
   }
   res.json({ ok: true });
-});
+}));
 
 // ─── SSE endpoint ───
 // GET /api/projects/:projectId/pm/events
@@ -2262,6 +2261,10 @@ async function connectProjectEvents(req: AuthRequest, res: Response): Promise<vo
     return;
   }
   if (res.destroyed || res.writableEnded) return;
+  if (currentProjectWork()?.isClosing) {
+    res.status(503).json({ error: "Server is shutting down" });
+    return;
+  }
   setupSSEHeaders(res);
 
   const unsubscribe = addSSEClient({

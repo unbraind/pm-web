@@ -486,10 +486,10 @@ test("shutdown joins a fanout authorization fired by a committed event", async t
       return new Set([viewer.userId]);
     },
   }, () => {});
-  work.start(async () => {
+  work.inScope(() => {
     prepareFanout(project, { type: "test-commit", data: {} });
     t.mock.timers.tick(FANOUT_LIMITS.windowMs);
-  }, "test_fanout_error");
+  });
   await entered.promise;
 
   clearFanout();

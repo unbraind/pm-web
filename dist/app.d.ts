@@ -70,6 +70,8 @@ export interface CreateAppDeps {
 export interface PmWebApp extends Express {
     /** Stop admitting requests, cancel debounced work, and wait within the app's deadline. */
     settleProjectWork(stopProducer?: () => Promise<void>): Promise<void>;
+    /** Give a callback from a runtime producer this application's work owner. */
+    withProjectWork<T>(callback: () => T): T;
 }
 /**
  * Build the Express application with all middleware, static assets, legal

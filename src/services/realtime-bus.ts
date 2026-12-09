@@ -125,9 +125,13 @@ export function handleIncomingEnvelope(
  * undoes all of it.
  *
  * @param database - PostgreSQL pool used for listening and publishing.
+ * @param deliver - App-owned event sink for peer notifications and reconnects.
  * @returns A function that stops the bus and releases the listener.
  */
-export async function startRealtimeBus(database: Pick<Pool, "connect" | "query"> = pool): Promise<() => Promise<void>> {
+export async function startRealtimeBus(
+  database: Pick<Pool, "connect" | "query"> = pool,
+  deliver: typeof deliverProjectEvent = deliverProjectEvent,
+): Promise<() => Promise<void>> {
   if (process.env.PM_REALTIME_ENABLED === "false") return async () => undefined;
 
   let listener: PoolClient | null = null;
@@ -165,7 +169,7 @@ export async function startRealtimeBus(database: Pick<Pool, "connect" | "query">
   const connectOnce = async (): Promise<void> => {
     const client = await database.connect();
     const notification = (message: { payload?: string }): void => {
-      handleIncomingEnvelope(message.payload, INSTANCE_ID, deliverProjectEvent);
+      handleIncomingEnvelope(message.payload, INSTANCE_ID, deliver);
     };
     const error = (cause: Error): void => {
       if (listener !== client) return;
@@ -193,8 +197,8 @@ export async function startRealtimeBus(database: Pick<Pool, "connect" | "query">
     reconnectDelayMs = 250;
     if (hasConnected) {
       for (const projectId of getActiveProjectIds()) {
-        deliverProjectEvent(projectId, { type: "workspace-changed", data: { source: "realtime-reconnect" } });
-        deliverProjectEvent(projectId, { type: "extensions-changed", data: { source: "realtime-reconnect" } });
+        deliver(projectId, { type: "workspace-changed", data: { source: "realtime-reconnect" } });
+        deliver(projectId, { type: "extensions-changed", data: { source: "realtime-reconnect" } });
       }
     }
     hasConnected = true;

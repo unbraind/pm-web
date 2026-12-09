@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setImmediate as nextTurn } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as pollDelay } from "node:timers/promises";
 
 import { createMutationEventReconciler, startMutationEventWatcher } from "../src/services/mutation-event-watcher.ts";
 import type { MutationEvent } from "@unbrained/pm-cli/sdk";
@@ -21,16 +21,6 @@ function makeSubscribeHarness() {
     ended: boolean;
   }> = [];
 
-  // Empty-read delay mirroring the SDK's `intervalMs` contract. The timer is
-  // `unref`'d so a subscription a test leaves running can never hold the process
-  // open after the suite finishes — without this the detached loops keep the
-  // event loop alive forever and `node --test` never reports.
-  const delay = (ms: number): Promise<void> =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, ms);
-      timer.unref();
-    });
-
   const subscribe = (options: { pmRoot: string; since: string; intervalMs: number; signal: AbortSignal }): AsyncGenerator<MutationEvent, void, void> => {
     const inst = { options, events: [] as MutationEvent[], ended: false };
     instances.push(inst);
@@ -41,7 +31,7 @@ function makeSubscribeHarness() {
           if (next === undefined) {
             // Wait out the empty-read delay rather than spinning: a zero-delay
             // re-check saturates the event loop and starves the test reporter.
-            await delay(Math.max(1, options.intervalMs));
+            await pollDelay(Math.max(1, options.intervalMs), undefined, { ref: false, signal: options.signal });
             continue;
           }
           yield next;
@@ -340,8 +330,6 @@ test("mutation-event watcher: AbortError from deliberate stop is NOT reported as
 
   await reconcile();
   await stopAll();
-  // Give the loop time to process the abort.
-  await new Promise((r) => { setTimeout(r, 50); });
   assert.equal(errors.length, 0, "AbortError must not be reported");
 });
 
