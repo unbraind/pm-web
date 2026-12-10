@@ -2,12 +2,17 @@ id: pm-web-rmzu
 title: Isolate the idempotency retention fixture from concurrent app sweeps
 description: "The combined replay-access and idempotency run on the disposable database intermittently removes a backdated record before the hot-path throttling assertion. The production sweep is intentionally global, but the throttle is per app, so a second test app can delete the row. Preserve the production sweep and isolate the test so its assertion cannot depend on unrelated test workers. The same targeted suite passed with file concurrency one."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: ci,tests
 created_at: "2026-12-09T14:11:57.955Z"
-updated_at: "2026-12-10T04:41:24.030Z"
+updated_at: "2026-12-10T04:59:54.128Z"
+closed_at: "2026-12-10T04:59:54.113Z"
+completed_at: "2026-12-10T04:59:54.113Z"
 author: codex-sol
+resolution: Implemented and merged in #415 (9722176).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #415 as 9722176; checks successful at head 7822704: CodeQL, codeql, test (22), test (26)."
 comments[11]{created_at,author,text}:
   "2026-12-10T02:28:46.424Z",codex-sol,Starting with a 30-run baseline of the replay-access and idempotency files at two workers. The production DELETE is global and the throttle belongs to the individual guard. I will preserve both behaviors and isolate only the regression fixture.
   "2026-12-10T02:30:56.322Z",codex-sol,"The test will observe the real retention DELETE at pool.query. A PostgreSQL temp table on one reserved connection keeps this fixture invisible to unrelated workers while the original SQL still executes. The first request and fresh guard must sweep, the second hot-path request must not, and the original row-state assertions remain."
@@ -28,4 +33,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   env -u DATABASE_URL -u JWT_SECRET -u PM_WEB_BOOTSTRAP_ADMIN_EMAIL -u PM_WEB_BOOTSTRAP_ADMIN_PASSWORD node scripts/with-test-db.ts node --test --test-concurrency=2 --test-reporter=tap test/idempotency-access.test.ts test/idempotency.test.ts,project,codex-sol,"2026-12-10T02:30:51.547Z",local_mutation,test/idempotency-retention-isolation
 docs[1]{path,scope}:
   docs/idempotency-replay.md,project
+close_reason: "Delivered by #415 \"Prove the idempotency sweep throttle without racing other test apps\" (merged as 9722176). Checks successful at the PR head 7822704: CodeQL, codeql, test (22), test (26)."
 body: ""
