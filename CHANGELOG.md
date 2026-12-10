@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Prove offline attestation outcomes with fixture release callers ([pm-web-offline-attestation-418](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-offline-attestation-418.toon))
+
 ## 2026.12.10 - 2026-12-10
 
 ### Fixed

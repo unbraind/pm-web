@@ -2,13 +2,18 @@ id: pm-web-offline-attestation-418
 title: Prove offline attestation outcomes with fixture release callers
 description: "The forced-offline check audits the real release caller and assumes its production pin is missing from pm-ops bundled evidence. Exercise absent and known evidence with isolated tracked callers, preserve the repository gate, and leave the dependency bump to Dependabot."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-web#418"
 created_at: "2026-12-10T08:29:58.630Z"
-updated_at: "2026-12-10T09:57:09.632Z"
+updated_at: "2026-12-10T10:24:59.250Z"
+closed_at: "2026-12-10T10:24:59.226Z"
+completed_at: "2026-12-10T10:24:59.226Z"
 author: codex-sol
 acceptance_criteria: Absent evidence defers without an attestation claim; known bundled evidence attests offline; the original assertion fails against pm-ops 2026.12.10.
+resolution: Implemented and merged in #419 (103e10e).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #419 as 103e10e; checks successful at head 7ebb3cd: CodeQL, codeql, test (22), test (26)."
 comments[5]{created_at,author,text}:
   "2026-12-10T08:30:11.557Z",codex-sol,"Related item: pm-web-bapu tracks the #403 pm-toolchain bump. Fetched main locks pm-ops 2026.11.27; the #403 merge preview locks 2026.12.6. Main passes the original focused suite 9/9. The 2026.12.10 published snapshot includes the real caller pin and a workflow capability record. Reproductions will separate the fixture regression from the legacy caller compatibility gap."
   "2026-12-10T08:32:25.218Z",codex-sol,The shared fixture caller varies only its pin. The absent tag and SHA are asserted missing from the installed snapshot. The positive pin is selected from bundled tags and requires a tag-dispatch workflow capability where the snapshot records capabilities. Both cases verify with the guarded launcher and assert the emitted verdict.
@@ -21,4 +26,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/verify-release-publish-attestation.test.ts,project,codex-sol,"2026-12-10T08:31:25.425Z",local_mutation,test/offline-attestation-fixture-418
 docs[1]{path,scope}:
   .github/workflows/release.yml,project
+close_reason: "Delivered by #419 \"Prove offline attestation deferral with fixture callers, not the bundled snapshot (fixes #418)\" (merged as 103e10e). Checks successful at the PR head 7ebb3cd: CodeQL, codeql, test (22), test (26)."
 body: ""
