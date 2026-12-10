@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Isolate the idempotency retention fixture from concurrent app sweeps ([pm-web-rmzu](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-rmzu.toon))
 - Settle detached project work before shutdown and fixture teardown ([pm-web-h9o1](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-h9o1.toon))
 
 ## 2026.12.9 - 2026-12-09
