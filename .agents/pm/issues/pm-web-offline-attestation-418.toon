@@ -1,0 +1,24 @@
+id: pm-web-offline-attestation-418
+title: Prove offline attestation outcomes with fixture release callers
+description: "The forced-offline check audits the real release caller and assumes its production pin is missing from pm-ops bundled evidence. Exercise absent and known evidence with isolated tracked callers, preserve the repository gate, and leave the dependency bump to Dependabot."
+type: Issue
+status: open
+priority: 2
+tags[1]: "gh:unbraind/pm-web#418"
+created_at: "2026-12-10T08:29:58.630Z"
+updated_at: "2026-12-10T09:57:09.632Z"
+author: codex-sol
+acceptance_criteria: Absent evidence defers without an attestation claim; known bundled evidence attests offline; the original assertion fails against pm-ops 2026.12.10.
+comments[5]{created_at,author,text}:
+  "2026-12-10T08:30:11.557Z",codex-sol,"Related item: pm-web-bapu tracks the #403 pm-toolchain bump. Fetched main locks pm-ops 2026.11.27; the #403 merge preview locks 2026.12.6. Main passes the original focused suite 9/9. The 2026.12.10 published snapshot includes the real caller pin and a workflow capability record. Reproductions will separate the fixture regression from the legacy caller compatibility gap."
+  "2026-12-10T08:32:25.218Z",codex-sol,The shared fixture caller varies only its pin. The absent tag and SHA are asserted missing from the installed snapshot. The positive pin is selected from bundled tags and requires a tag-dispatch workflow capability where the snapshot records capabilities. Both cases verify with the guarded launcher and assert the emitted verdict.
+  "2026-12-10T08:32:28.157Z",codex-sol,"Proof: node --test test/verify-release-publish-attestation.test.ts passes 10/10 with main's locked pm-ops 2026.11.27. On the exact #403 merge preview f12f920 with its lock at 2026.12.6, both fixture cases pass 2/2; the full file passes 9/10 because the unchanged repository workflow is refused for its legacy dispatch input and main-only guard. In that disposable checkout, replacing only the installed pm-ops package with the published 2026.12.10 artifact passes 10/10. Restoring the old forced-offline test fails that test with actual recognized, expected unverified-offline; restoring the fixtures returns to 10/10. Legacy caller compatibility remains tracked by pm-web-bapu."
+  "2026-12-10T08:55:50.283Z",codex-sol,"Local gates passed: npm run typecheck, npm run build:test, npm run lint, npm run duplication (0 duplicated lines), npm run docstring (1019 documented declarations), and one full npm test (1115 passed, no skips or failures). The pinned pm test runner also passed the focused attachment (10/10)."
+  "2026-12-10T09:57:04.632Z",codex-sol,"npm run release:check and bun run release:check both passed with the repository quick test depth and unchanged coverage thresholds. Each passed all 1115 coverage tests, both capacity acceptance tests, packed acceptance, and the final changelog and publish-attestation gates. The separate full npm test ran at full depth."
+files[1]{path,scope}:
+  test/verify-release-publish-attestation.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/verify-release-publish-attestation.test.ts,project,codex-sol,"2026-12-10T08:31:25.425Z",local_mutation,test/offline-attestation-fixture-418
+docs[1]{path,scope}:
+  .github/workflows/release.yml,project
+body: ""

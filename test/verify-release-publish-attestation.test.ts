@@ -142,26 +142,81 @@ test("this repository's own workflows pass the gate", () => {
   }
 });
 
-test("a forced-offline tag lookup defers attestation without ever claiming one", () => {
-  // PM_OPS_OFFLINE disables every networked canonical tag lookup, which is the
-  // same path an unreachable API takes. The branch above is conditional on CI
-  // having network; this one forces the offline answer through the guarded
-  // launcher, so the deferral contract cannot silently lose coverage on a
-  // runner that resolves tags.
+/** Read the shipped snapshot next to the package identified by its public export. */
+function bundledReleaseMetadata(): {
+  tags: Record<string, string>;
+  workflows?: Record<string, { tagDispatch: boolean } | null>;
+} {
+  const snapshot = new URL("../release-metadata.json", import.meta.resolve("pm-ops/release-caller"));
+  return JSON.parse(readFileSync(snapshot, "utf8"));
+}
+
+/** Audit a tracked caller whose only variable is its pin, with network lookup disabled. */
+function auditOfflineCaller(tag: string, sha: string) {
+  const workflow = `name: Offline attestation fixture
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+    inputs:
+      publication-commit:
+        type: string
+permissions: {}
+jobs:
+  release:
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+      id-token: write
+      issues: write
+    uses: unbraind/pm-ops/.github/workflows/daily-release.yml@${sha} # ${tag}
+`;
   const saved = process.env.PM_OPS_OFFLINE;
   try {
     process.env.PM_OPS_OFFLINE = "1";
-    const audited = launcherVerify(root);
-    const { lines, exitCode } = captureReport(audited);
-    assert.equal(audited.recognition.kind, "unverified-offline", "a disabled lookup must defer, not refuse or attest");
-    assert.equal(exitCode, 0, "a deferral is not a failure");
-    assert.deepEqual(audited.failures, [], "an offline lookup must not manufacture publish failures");
-    assert.ok(lines.some((line) => line.includes("unverified-offline; attestation deferred")), lines.join("\n"));
-    assert.ok(lines.every((line) => !line.includes("every publish invocation is attested")), "a deferred lookup must never claim an attestation");
+    const audited = withTrackedFixture(
+      "pm-web-offline-caller-",
+      ".github/workflows/release.yml",
+      workflow,
+      launcherVerify,
+    );
+    return { audited, ...captureReport(audited) };
   } finally {
     if (saved === undefined) delete process.env.PM_OPS_OFFLINE;
     else process.env.PM_OPS_OFFLINE = saved;
   }
+}
+
+test("a forced-offline caller without bundled evidence defers without claiming attestation", () => {
+  const { tags, workflows } = bundledReleaseMetadata();
+  const tag = "v9999.12.31-418";
+  const sha = "f".repeat(40);
+  assert.ok(!Object.hasOwn(tags, tag), "the fixture tag must be absent");
+  assert.ok(!Object.values(tags).includes(sha) && !Object.hasOwn(workflows ?? {}, sha), "the fixture SHA must be absent");
+
+  const { audited, lines, exitCode } = auditOfflineCaller(tag, sha);
+  assert.equal(audited.recognition.kind, "unverified-offline", lines.join("\n"));
+  assert.equal(exitCode, 0, "a deferral is not a failure");
+  assert.deepEqual(audited.failures, []);
+  assert.ok(lines.some((line) => line.includes("unverified-offline; attestation deferred")), lines.join("\n"));
+  assert.ok(lines.every((line) => !line.includes("every publish invocation is attested")), "a deferral must not claim attestation");
+});
+
+test("a forced-offline caller with bundled evidence is attested", () => {
+  const { tags, workflows } = bundledReleaseMetadata();
+  // Tag-only snapshots suffice for older auditors. When the snapshot also
+  // records workflow capabilities, require one supporting the fixture's dispatch.
+  const pin = Object.entries(tags).find(([, sha]) => workflows === undefined || workflows[sha]?.tagDispatch === true);
+  assert.ok(pin, "pm-ops must bundle a tag usable by the offline caller fixture");
+
+  const { audited, lines, exitCode } = auditOfflineCaller(...pin);
+  assert.deepEqual(audited.recognition, { kind: "recognized", count: 1 }, lines.join("\n"));
+  assert.equal(exitCode, 0);
+  assert.deepEqual(audited.failures, []);
+  assert.ok(lines.some((line) => line.includes("every publish invocation is attested")), lines.join("\n"));
+  assert.ok(lines.every((line) => !line.includes("attestation deferred")), "an attested caller must not be reported as deferred");
 });
 
 test("the launcher runs only as the process entry point", () => {
