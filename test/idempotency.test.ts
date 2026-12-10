@@ -26,6 +26,7 @@ import { pool } from "../src/db.ts";
 import { signToken } from "../src/auth.ts";
 import { idempotencyGuard, requestFingerprint } from "../src/idempotency.ts";
 import {
+  ProjectFixtureResources,
   RUN_ID,
   configureIdempotencyWait,
   authedFetch,
@@ -508,7 +509,24 @@ test("a response with no body and a plain-text response are replayed with their 
 });
 
 test("idempotency records older than the retention window are cleaned up", async (t) => {
-  const { server, owner } = await setupOwnerAppTest(t);
+  await ensureSchema();
+  const resources = new ProjectFixtureResources(t);
+  const owner = await resources.user();
+  // Only this connection resolves the unqualified table name to the fixture.
+  // Other apps still sweep the shared table, even on the same database.
+  const client = await resources.acquire(() => pool.connect(), (connection) => connection.release(true));
+  await client.query("CREATE TEMP TABLE pm_idempotency_keys (LIKE pm_idempotency_keys INCLUDING ALL)");
+  let sweeps = 0;
+  const query = t.mock.method(pool, "query", new Proxy(pool.query, {
+    apply(target, receiver, args) {
+      const sql = args[0];
+      if (typeof sql !== "string" || !sql.includes("pm_idempotency_keys")) return Reflect.apply(target, receiver, args);
+      if (/^DELETE FROM pm_idempotency_keys\s+WHERE status_code IS NOT NULL/.test(sql)) sweeps++;
+      return Reflect.apply(client.query, client, args);
+    },
+  }));
+  resources.defer(() => query.mock.restore());
+  const server = await resources.server();
   const oldKey = uniqueKey("old");
   const freshKey = uniqueKey("fresh");
   const oldName = `group-${RUN_ID}-old`;
@@ -516,6 +534,7 @@ test("idempotency records older than the retention window are cleaned up", async
   // A completed record from long before the retention window.
   const first = await keyedGroupPost(server, owner, oldKey, oldName);
   assert.equal(first.status, 201);
+  assert.equal(sweeps, 1, "the first request runs a retention sweep");
   // The guard persists the outcome on the response's `finish` event, after the
   // client already holds its 201. Backdating before that write lands would be
   // overwritten by the settlement's `updated_at = NOW()`, so wait for it first.
@@ -534,13 +553,15 @@ test("idempotency records older than the retention window are cleaned up", async
   // A second execution in the same middleware instance does not sweep again.
   const fresh = await keyedGroupPost(server, owner, freshKey, `group-${RUN_ID}-fresh`);
   assert.equal(fresh.status, 201);
+  assert.equal(sweeps, 1, "hot-path sweeps are throttled");
 
-  assert.equal((await keyRows(owner.id, oldKey)).length, 1, "hot-path sweeps are throttled");
+  assert.equal((await keyRows(owner.id, oldKey)).length, 1, "the expired record survives the throttled request");
   const pendingKey = uniqueKey("retained-pending");
   await seedPendingKey({ userId: owner.id, key: pendingKey, fingerprint: groupsFingerprint("pending"), ageMs: 30 * 86400000 });
-  const newServer = await startEphemeralServer(createApp());
-  t.after(() => newServer.close());
-  await keyedGroupPost(newServer, owner, uniqueKey("sweep"), "sweep");
+  const newServer = await resources.server();
+  const sweep = await keyedGroupPost(newServer, owner, uniqueKey("sweep"), "sweep");
+  assert.equal(sweep.status, 201);
+  assert.equal(sweeps, 2, "a new instance runs its own retention sweep");
   assert.equal((await keyRows(owner.id, oldKey)).length, 0, "a new instance sweeps completed expired records");
   const unknown = await pool.query<{ outcome_state: string; status_code: number }>(
     "SELECT outcome_state, status_code FROM pm_idempotency_keys WHERE user_id = $1 AND idempotency_key = $2", [owner.id, pendingKey],
@@ -548,9 +569,9 @@ test("idempotency records older than the retention window are cleaned up", async
   assert.deepEqual(unknown.rows[0], { outcome_state: "outcome_unknown", status_code: 409 }, "stale pending rows settle before retention starts");
   assert.equal((await keyRows(owner.id, freshKey)).length, 1, "the fresh record remains");
   await pool.query("UPDATE pm_idempotency_keys SET updated_at = NOW() - interval '30 days' WHERE user_id = $1 AND idempotency_key = $2", [owner.id, pendingKey]);
-  const sweepServer = await startEphemeralServer(createApp());
-  t.after(() => sweepServer.close());
-  await keyedGroupPost(sweepServer, owner, uniqueKey("sweep-unknown"), "sweep-unknown");
+  const sweepServer = await resources.server();
+  const sweepUnknown = await keyedGroupPost(sweepServer, owner, uniqueKey("sweep-unknown"), "sweep-unknown");
+  assert.equal(sweepUnknown.status, 201);
   assert.deepEqual(await keyRows(owner.id, pendingKey), [], "terminal unknown outcomes are eligible for retention sweep");
 });
 
