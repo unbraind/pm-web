@@ -6,10 +6,26 @@ status: open
 priority: 2
 tags[2]: ci,tests
 created_at: "2026-12-09T14:11:57.955Z"
-updated_at: "2026-12-09T14:11:59.883Z"
+updated_at: "2026-12-10T04:41:24.030Z"
 author: codex-sol
+comments[11]{created_at,author,text}:
+  "2026-12-10T02:28:46.424Z",codex-sol,Starting with a 30-run baseline of the replay-access and idempotency files at two workers. The production DELETE is global and the throttle belongs to the individual guard. I will preserve both behaviors and isolate only the regression fixture.
+  "2026-12-10T02:30:56.322Z",codex-sol,"The test will observe the real retention DELETE at pool.query. A PostgreSQL temp table on one reserved connection keeps this fixture invisible to unrelated workers while the original SQL still executes. The first request and fresh guard must sweep, the second hot-path request must not, and the original row-state assertions remain."
+  "2026-12-10T02:33:53.295Z",codex-sol,"Reproduced on baseline run 15 at file concurrency 2: the old hot-path assertion expected one row and got zero; the run passed 41 of 42 tests. Continuing the baseline loop to measure the rate before changing the test."
+  "2026-12-10T02:36:32.469Z",codex-sol,"Baseline complete at file concurrency 2: 29 of 30 combined runs passed, 1 of 30 failed at the hot-path row-survival assertion (run 15), and no other tests failed. The patch preserves the real global SQL and moves only the retention fixture to a session-private table."
+  "2026-12-10T02:36:41.726Z",codex-sol,"Revert proof in a scratch copy: removed the per-instance timestamp and called the original deleteExpiredKeys on every eligible request. The focused retention test exited 1 at the new hot-path assertion: expected one retention DELETE, observed two. Production source in the branch is unchanged."
+  "2026-12-10T02:38:41.564Z",codex-sol,"The pinned PM linked command passed 42 of 42 tests with no skips. Typecheck, test typecheck, lint, duplication (0%) and docstrings all passed. Starting the 30-run post-fix loop, followed by the full suite and release gates."
+  "2026-12-10T02:45:31.213Z",codex-sol,"Post-fix loop: 30 consecutive passes at file concurrency 2, 42 tests each and no skips or other failures (1260 of 1260 test executions). Baseline: 1 retention failure in 30 runs. The full suite and npm/Bun release checks are next."
+  "2026-12-10T03:15:54.143Z",codex-sol,"The full npm test suite passed: 1114 of 1114, with zero failures, cancellations, skips or todos. It used the disposable database through scripts/with-test-db.ts and the normal file concurrency of 2. Waiting on the repo release checks before finalizing."
+  "2026-12-10T04:07:46.690Z",codex-sol,"The npm release check passed all 1114 coverage tests, the coverage thresholds, and both capacity tests. It stopped in packed acceptance on Bun 1.3.5 when the pinned host package install reported an undefined addEventListener target. The same packed step fails identically on an unchanged origin/main copy. Checking the current Bun in a separate tool directory without changing the host runtime."
+  "2026-12-10T04:13:22.121Z",codex-sol,"The unchanged packed acceptance step passed all four scenarios on Bun 1.4.5: npm and native Bun at both the minimum and current PM host pins. Stopped the release run launched with Bun 1.3.5 after confirming its incompatibility and restarted under an isolated Bun 1.4.5 binary. Runner provisioning is tracked separately in pm-web-tncw."
+  "2026-12-10T04:41:20.669Z",codex-sol,"Final evidence: npm test passed 1114/1114. The Bun 1.4.5 release check passed, including the 1114-test coverage run, both capacity tests, production audit, pack dry run, all four packed scenarios, changelog check and release attestation. The original npm release command passed coverage and capacity but stopped at the baseline Bun 1.3.5 packed-install incompatibility. Its remaining changelog-date and release-attestation checks passed when run directly. No production files or test concurrency settings changed. Remote verification will be visible on the PR."
 files[3]{path,scope}:
   src/idempotency.ts,project
   test/idempotency-access.test.ts,project
   test/idempotency.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  env -u DATABASE_URL -u JWT_SECRET -u PM_WEB_BOOTSTRAP_ADMIN_EMAIL -u PM_WEB_BOOTSTRAP_ADMIN_PASSWORD node scripts/with-test-db.ts node --test --test-concurrency=2 --test-reporter=tap test/idempotency-access.test.ts test/idempotency.test.ts,project,codex-sol,"2026-12-10T02:30:51.547Z",local_mutation,test/idempotency-retention-isolation
+docs[1]{path,scope}:
+  docs/idempotency-replay.md,project
 body: ""
