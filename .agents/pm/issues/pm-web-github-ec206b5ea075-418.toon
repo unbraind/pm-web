@@ -1,0 +1,27 @@
+id: pm-web-github-ec206b5ea075-418
+title: Forced-offline attestation test assumes the pinned release tag is absent from the bundled snapshot
+description: "GH issue #418: https://github.com/unbraind/pm-web/issues/418 · author @unbraind · state reason completed · created 2026-12-10T07:33:07Z · updated 2026-12-10T10:24:23Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-web#418","github_author:unbraind"
+created_at: "2026-12-10T07:33:07Z"
+updated_at: "2026-12-11T11:12:59.242Z"
+closed_at: "2026-12-10T10:24:23Z"
+completed_at: "2026-12-10T10:24:23Z"
+author: pm-github
+release: v2026.12.11
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-web-offline-attestation-418,related,"2026-12-11T11:12:59.207Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-10T10:24:23Z; closing PR https://github.com/unbraind/pm-web/pull/419 (\"Prove offline attestation deferral with fixture callers, not the bundled snapshot (fixes #418)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-10T10:24:23Z; closing PR https://github.com/unbraind/pm-web/pull/419 (\"Prove offline attestation deferral with fixture callers, not the bundled snapshot (fixes #418)\")"
+github_closed_at: "2026-12-10T10:24:23Z"
+github_created_at: "2026-12-10T07:33:07Z"
+github_link_only: false
+github_number: 418
+github_release: v2026.12.11
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-10T10:24:23Z"
+github_url: "https://github.com/unbraind/pm-web/issues/418"
+body: "## Evidence\nOn [PM Web #403](https://github.com/unbraind/pm-web/pull/403), exact merge preview [`f12f920`](https://github.com/unbraind/pm-web/commit/f12f920b1d3a03d624430c4c3a9de14dd51cff9c), [CI 48492710460](https://github.com/unbraind/pm-web/actions/runs/48492710460) fails both repository-workflow attestation checks with the PR's locked pm-ops 2026.12.6. I ran just those two named tests on the same Git checkout (Linux Node 24.22.3), then changed only the installed pm-ops artifact in a disposable copy to the published [2026.12.10](https://www.npmjs.com/package/pm-ops/v/2026.12.10). The repository-workflow check passes with .12.10; the forced-offline check still fails, now with `recognized` instead of `unverified-offline`. No workflow, lockfile, release or production system was changed.\n\n## Why\nThe caller pins `v2026.11.27` at `e5c9fd92c1877e70a66f8c61eee467f825cce475`. The exact .12.10 artifact includes both that tag and its reusable-workflow capability record. [PM Ops' documented fallback](https://github.com/unbraind/pm-ops/blob/49de65b3abb663a53ba6c3520c6042185d58912d/docs/reusable-release.md) defers when canonical evidence is absent from the bundled snapshot, not merely when network lookup is disabled. The Web test conflates the two cases. This is separate from the caller rejection fixed by [PM Ops #409](https://github.com/unbraind/pm-ops/issues/409) and the date-verifier migration in #414.\n\n## Acceptance\nUse deterministic offline controls: a valid caller with known bundled evidence verifies; the same supported caller shape with unavailable tag/workflow evidence defers and emits no success claim. Keep the actual repository-workflow check and existing fail-closed controls. The two named checks should pass with the released compatible dependency without depending on which production caller tag happens to be in the package snapshot. This is scoped verification, not a full PR pass."

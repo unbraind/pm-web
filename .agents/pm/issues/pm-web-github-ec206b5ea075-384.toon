@@ -1,13 +1,16 @@
 id: pm-web-github-ec206b5ea075-384
 title: Wait for the independent writer in the realtime close-announcement test
-description: "GH issue #384: https://github.com/unbraind/pm-web/issues/384 · author @unbraind · created 2026-12-01T12:38:09Z · updated 2026-12-01T12:38:09Z"
+description: "GH issue #384: https://github.com/unbraind/pm-web/issues/384 · author @unbraind · state reason completed · created 2026-12-01T12:38:09Z · updated 2026-12-05T10:24:07Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#384","github_author:unbraind"
 created_at: "2026-12-01T12:38:09Z"
-updated_at: "2026-12-05T09:34:02.289Z"
+updated_at: "2026-12-11T11:12:56.985Z"
+closed_at: "2026-12-05T10:24:07Z"
+completed_at: "2026-12-05T10:24:07Z"
 author: pm-github
+release: v2026.12.05
 comments[4]{created_at,author,text}:
   "2026-12-05T09:28:35.340Z",codex-sol,"Reproducing the non-awaited close announcement on disposable PostgreSQL and pm fixtures. Audit sibling realtime assertions, synchronize on writer and publication completion, and verify old versus fixed behavior with the same locally delayed emit."
   "2026-12-05T09:30:49.596Z",codex-sol,"The imported item already has the GitHub provenance tag. Current main awaits the close emit, whereas issue #384 cites PR #383 with a scheduled emit. Keep this diff test-only and recreate the non-blocking close locally for the comparison. The other collaboration and realtime tests either await a committed request effect or already synchronize on delivery, reconciliation, or logging before inspecting deferred effects."
@@ -19,14 +22,15 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node scripts/with-test-db.ts node --test test/pm-collaboration.test.ts,project,codex-sol,"2026-12-05T09:30:47.828Z",local_mutation,fix/wait-for-close-announcement-384
 docs[1]{path,scope}:
   docs/realtime-fanout.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-05T10:24:07Z; closing PR https://github.com/unbraind/pm-web/pull/395 (\"Wait for the independent writer in the realtime close-announcement test\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-05T10:24:07Z; closing PR https://github.com/unbraind/pm-web/pull/395 (\"Wait for the independent writer in the realtime close-announcement test\")"
+github_closed_at: "2026-12-05T10:24:07Z"
 github_created_at: "2026-12-01T12:38:09Z"
 github_link_only: false
 github_number: 384
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-01T12:38:09Z"
+github_release: v2026.12.05
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-05T10:24:07Z"
 github_url: "https://github.com/unbraind/pm-web/issues/384"
 body: "[PM Web #383](https://github.com/unbraind/pm-web/pull/383) head `2f574ed4d4ec70f0aba33ef54b19ae7f9290ed85` is red on both [Node 22](https://github.com/unbraind/pm-web/actions/runs/46635612766/job/142601176867) and [Node 26](https://github.com/unbraind/pm-web/actions/runs/46635612766/job/142601176083). The failing assertion is `assert.ok(other)` in [the collaboration fixture](https://github.com/unbraind/pm-web/blob/2f574ed4d4ec70f0aba33ef54b19ae7f9290ed85/test/pm-collaboration.test.ts#L663-L698).\n\nThe fixture sets `raced = true` **before** awaiting the other CLI process inside the simulated display-name step, then samples history after the HTTP response. At this HEAD, [the route](https://github.com/unbraind/pm-web/blob/2f574ed4d4ec70f0aba33ef54b19ae7f9290ed85/src/routes/pm.ts#L1080-L1087) deliberately does not await announcement I/O: `scheduleItemEvent` launches `emitItemEvent` and the handler sends JSON. HTTP 200 therefore does not imply the external writer or the captured publisher has finished.\n\nBounded local control on the exact checkout, Node 24.22.3 and pinned CLI 2026.11.19: a disposable directory tracker with create and close at versions 1 and 2, the exact `capacityPm` helper, and `listMutationEvents` showed only create/close immediately after the helper started. After waiting for its completion, the same history included version 3 with the requested independent author. This control does not rerun PostgreSQL or prove deployed SSE behavior.\n\nKeep the committed HTTP response independent of advisory I/O. Have the fixture await explicit bounded completion signals for the independent write and expected announcement before inspecting history/events. Keep distinct version/episode identities and the single close-announcement assertion; rerun the real PostgreSQL fixture on both hosted Node versions and ensure the test still catches a mislabeled or duplicate announcement. The current failure establishes no production history loss."
