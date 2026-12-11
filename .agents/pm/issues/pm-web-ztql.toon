@@ -2,11 +2,13 @@ id: pm-web-ztql
 title: Resolve shorthand item IDs before Agent Context resume
 description: Publish canonical SDK item IDs so resume can read the selected history streams. Refuse unknown IDs with a typed error.
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-web#405"
 created_at: "2026-12-07T07:30:32.900Z"
-updated_at: "2026-12-07T07:52:12.496Z"
+updated_at: "2026-12-11T11:12:57.461Z"
+closed_at: "2026-12-07T08:52:50Z"
+completed_at: "2026-12-07T08:52:50Z"
 author: codex-sol
 comments[10]{created_at,author,text}:
   "2026-12-07T07:30:44.622Z",codex-sol,"Read issue #405 in full. At origin/main 8396e092, publication stores selected IDs literally and resume reads the exact history stream. Will reproduce via synthetic HTTP and SDK fixtures, resolve selected IDs via a scoped tracker read at publish, and verify typed refusal for an unknown selection."
@@ -81,6 +83,14 @@ tests[6]:
 docs[2]{path,scope}:
   docs/agent-context.md,project
   docs/authorized-project-reads.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T08:52:50Z; closing PR https://github.com/unbraind/pm-web/pull/406 (\"Fix Agent Context resume for shorthand item IDs\")"
+github_closed_at: "2026-12-07T08:52:50Z"
+github_created_at: "2026-12-07T02:52:41Z"
+github_link_only: false
 github_number: 405
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T08:52:50Z"
 github_url: "https://github.com/unbraind/pm-web/issues/405"
 body: ""

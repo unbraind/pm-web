@@ -1,13 +1,16 @@
 id: pm-web-github-ec206b5ea075-380
 title: Bind remaining project reads and graph projections to native SDK providers
-description: "GH issue #380: https://github.com/unbraind/pm-web/issues/380 · author @unbraind · created 2026-12-01T04:28:03Z · updated 2026-12-01T05:56:28Z"
+description: "GH issue #380: https://github.com/unbraind/pm-web/issues/380 · author @unbraind · state reason completed · created 2026-12-01T04:28:03Z · updated 2026-12-07T02:53:39Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#380","github_author:unbraind"
 created_at: "2026-12-01T04:28:03Z"
-updated_at: "2026-12-07T01:05:21.682Z"
+updated_at: "2026-12-11T11:12:56.701Z"
+closed_at: "2026-12-07T02:53:39Z"
+completed_at: "2026-12-07T02:53:39Z"
 author: pm-github
+release: v2026.12.07
 comments[19]{created_at,author,text}:
   "2026-12-06T18:59:11.129Z",codex-sol,"Starting from current main. Inventory project reads and the public SDK/graph capabilities, keep authorization around provider operations, and verify with synthetic filesystem fixtures. Track absent native or bounded history capabilities upstream without substituting web metadata or tracker file reads."
   "2026-12-06T19:15:44.606Z",codex-sol,"The directory implementation uses scoped SDK list, search, settings, history, graph, contract and other read capabilities. Isolated package probes on SDK 2026.12.2 and 2026.12.6 refuse a no-tracker list with tracker_root_missing and materialize an exact 10001-event, 10911091-byte stream. Filed unbraind/pm-cli#1830 for bounded selected-stream admission. Native database binding stays behind the existing seam pending unbraind/pm-cli#1587 and #1588. No hosted data or configuration was used."
@@ -72,14 +75,15 @@ docs[3]{path,scope}:
   docs/authorized-project-reads.md,project
   docs/resume-packets.md,project
   README.md,project
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-07T02:53:39Z; closing PR https://github.com/unbraind/pm-web/pull/401 (\"Bind project reads and graph to authorized SDK providers\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-07T02:53:39Z; closing PR https://github.com/unbraind/pm-web/pull/401 (\"Bind project reads and graph to authorized SDK providers\")"
+github_closed_at: "2026-12-07T02:53:39Z"
 github_created_at: "2026-12-01T04:28:03Z"
 github_link_only: false
 github_number: 380
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-01T05:56:28Z"
+github_release: v2026.12.07
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-07T02:53:39Z"
 github_url: "https://github.com/unbraind/pm-web/issues/380"
 body: "Parent roadmap #260. The public web package already binds directory reads to live project grants. The next provider slice needs the upstream workspace handle and capabilities tracked by unbraind/pm-cli#1587 and the conformance work in unbraind/pm-cli#1588.\n\n- Select the backend from trusted project configuration after live authorization. Include the provider scope, principal and effective permission in the binding and cursor identity.\n- Exercise a real database provider with no tracker directory. Cover pagination, search including POST, custom metadata, settings and optional Git refusals. Prove tenant isolation and revocation before read and response.\n- Reuse the read-only pm-graph ProjectionSource for graph reads. Verify packed npm and Bun consumers against both backends. Account and share records remain web metadata.\n\n[Existing package feature](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-native-provider.toon)\n\n\nCover bounded authoritative history I/O. The current SDK's exact snapshot and entry readers materialize full selected streams before paging or applying the resume event ceiling. Exercise long histories with physical positions, retained and missing prefixes, and a stable snapshot under concurrent updates. Include measurements for a one-row activity page and an oversized resume stream."

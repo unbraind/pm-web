@@ -1,0 +1,27 @@
+id: pm-web-github-ec206b5ea075-410
+title: Replay-access fixture teardown fails in both Node CI jobs with a nonempty PM locks directory
+description: "GH issue #410: https://github.com/unbraind/pm-web/issues/410 · author @unbraind · state reason completed · created 2026-12-09T03:33:45Z · updated 2026-12-09T15:22:23Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-web#410","github_author:unbraind"
+created_at: "2026-12-09T03:33:45Z"
+updated_at: "2026-12-11T11:12:59.082Z"
+closed_at: "2026-12-09T15:22:23Z"
+completed_at: "2026-12-09T15:22:23Z"
+author: pm-github
+release: v2026.12.10
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-web-h9o1,related,"2026-12-11T11:12:59.044Z",pm-github,"cli:update:dep",detected
+close_reason: "Closed on GitHub as completed on 2026-12-09T15:22:23Z; closing PR https://github.com/unbraind/pm-web/pull/412 (\"Settle detached project work before shutdown and fixture teardown (fixes #410)\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T15:22:23Z; closing PR https://github.com/unbraind/pm-web/pull/412 (\"Settle detached project work before shutdown and fixture teardown (fixes #410)\")"
+github_closed_at: "2026-12-09T15:22:23Z"
+github_created_at: "2026-12-09T03:33:45Z"
+github_link_only: false
+github_number: 410
+github_release: v2026.12.10
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T15:22:23Z"
+github_url: "https://github.com/unbraind/pm-web/issues/410"
+body: "[PM Web #403](https://github.com/unbraind/pm-web/pull/403), head `a3eafb2276542cd242e8d4fd70185b3866aaf7d2`, produced the same `hookFailed` result at `test/idempotency-access.test.ts:135` in [Node 22](https://github.com/unbraind/pm-web/actions/runs/48214115527/job/147997446847) and [Node 26](https://github.com/unbraind/pm-web/actions/runs/48214115527/job/147997447335). The test is `cached item creation settles without deleted item content or another execution`. The Node 26 nested exception is `ENOTEMPTY` while removing the disposable tracker’s `.agents/pm/locks`; Node 22 logs the same aggregate cleanup error at `ProjectFixtureResources.disposeAll`, without that nested detail.\n\nThis is an observed test cleanup failure, not a failed replay assertion, a production exposure, or evidence that one package in the bundled update caused it. It is separate from the publish-attestation failures in the same run and from #323’s previously resolved mid-acquisition hangs. The existing [fixture disposer](https://github.com/unbraind/pm-web/blob/f8b048e0f2833790680194b528692bb66458046c/test/helpers/fixture-resources.ts#L47-L56) aggregates errors correctly; this receipt does not identify which work still owned the directory.\n\nAcceptance: identify and settle any still-owned fixture work before removing its tracker; exercise teardown in the replay fixture on Node 22 and 26; keep bounded cleanup and preserve actionable errors for persistent removal failures. Recheck the latest #403 or successor head without weakening the replay assertions. Hosted evidence only; not independently reproduced.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-09T14:38:55Z)\n>\n> Independent CI follow-through for #412: I reproduced the Node 22 watcher-test cancellation using official Node 22.23.5 and the same locked dependencies. `node --test test/mutation-event-watcher.test.ts` passed **14/14** on base `74f028c`; on exact merge preview `00c695d` (PR head `7b5fe98`), **6 passed and 10 were cancelled**. The first cancellation was “AbortError from deliberate stop is NOT reported as error”; Node said the promise was still pending after the event loop resolved. The [Node 22 CI job](https://github.com/unbraind/pm-web/actions/runs/48321257807/job/148364088752) shows the same cancellation. Server build/typecheck and 47 focused project-work, watcher, fanout and replay tests on Node 24 passed (including the watcher). This is separate from the original lock teardown error; keep it as a supported-Node acceptance check, not a reason to drop the drain or original regression coverage. No live database or deployment was used."
