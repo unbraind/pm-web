@@ -1,10 +1,22 @@
 # Changelog
 
-## Unreleased
+## 2026.12.12 - 2026-12-12
+
+### Fixed
+
+- Restore the seeded decision inbox browser capture ([pm-web-80bu](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-80bu.toon))
+- Resolve shorthand item IDs before Agent Context resume ([pm-web-ztql](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-ztql.toon))
+- Wait for the independent writer in the realtime close-announcement test ([pm-web-github-ec206b5ea075-384](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-384.toon))
+- Bind remaining project reads and graph projections to native SDK providers ([pm-web-github-ec206b5ea075-380](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-380.toon))
+
+### Closed
+
+- Closed: Forced-offline attestation test assumes the pinned release tag is absent from the bundled snapshot ([pm-web-github-ec206b5ea075-418](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-418.toon))
+- Closed: Replay-access fixture teardown fails in both Node CI jobs with a nonempty PM locks directory ([pm-web-github-ec206b5ea075-410](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-410.toon))
 
 ### Dependencies
 
-- Bump the pm-toolchain group across 1 directory with 4 updates
+- Bump the pm-toolchain group across 1 directory with 4 updates ([#403](https://github.com/unbraind/pm-web/pull/403))
 
 ## 2026.12.11 - 2026-12-11
 
