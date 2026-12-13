@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.13 - 2026-12-13
+
+### Dependencies
+
+- Bump the codeql-action group with 2 updates ([#427](https://github.com/unbraind/pm-web/pull/427))
+- Bump the pm-github-workflows group with 2 updates ([#428](https://github.com/unbraind/pm-web/pull/428))
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#429](https://github.com/unbraind/pm-web/pull/429))
+
 ## 2026.12.12 - 2026-12-12
 
 ### Fixed
