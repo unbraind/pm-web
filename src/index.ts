@@ -313,7 +313,7 @@ function processAlive(pid: number): boolean {
 
 export default defineExtension({
   name: "pm-web",
-  version: "2026.12.12",
+  version: "2026.12.13",
 
   activate(api: ExtensionApi) {
     registerPermissionImpactCommand(api);
