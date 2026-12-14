@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.14 - 2026-12-14
+
+### Dependencies
+
+- Bump the dependencies group with 4 updates ([#431](https://github.com/unbraind/pm-web/pull/431))
+
 ## 2026.12.13 - 2026-12-13
 
 ### Dependencies
