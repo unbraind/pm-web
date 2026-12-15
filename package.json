@@ -104,7 +104,7 @@
     "micromark-util-decode-string": "2.0.1",
     "playwright-core": "1.66.0",
     "pm-brand": "github:unbraind/pm-brand#505f386aaa68c0947b9380eae9cfe74dc48e47c7",
-    "pm-changelog": "2026.12.11",
+    "pm-changelog": "2026.12.15",
     "pm-ops": "2026.12.15",
     "pngjs": "7.0.0",
     "tsx": "4.23.15",
@@ -206,6 +206,20 @@
     "test-exclude": {
       "glob": "^14.0.6",
       "minimatch": "^11.0.8"
+    }
+  },
+  "pmChangelog": {
+    "publishedSectionOverrides": {
+      "2026.11.15": {
+        "tag": "v2026.11.15",
+        "relocateDisplacedEntries": {}
+      },
+      "2026.11.29": {
+        "tag": "v2026.11.29",
+        "relocateDisplacedEntries": {
+          "- Closed: Daily gated issue sync is failing ([pm-web-github-ec206b5ea075-369](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-369.toon))": "v2026.12.03"
+        }
+      }
     }
   }
 }
