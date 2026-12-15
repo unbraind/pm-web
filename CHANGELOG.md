@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Gated issue sync rewrites the published 2026.11.29 changelog section ([pm-web-github-ec206b5ea075-386](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-386.toon))
 - Migrate to pm-ops/release-changelog-date: the exported verifier refuses mktemp command substitution in ci-deep.yml ([pm-web-github-ec206b5ea075-414](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-414.toon))
 
 ## 2026.12.15 - 2026-12-15
