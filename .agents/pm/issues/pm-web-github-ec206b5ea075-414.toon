@@ -2,12 +2,17 @@ id: pm-web-github-ec206b5ea075-414
 title: "Migrate to pm-ops/release-changelog-date: the exported verifier refuses mktemp command substitution in ci-deep.yml"
 description: "GH issue #414: https://github.com/unbraind/pm-web/issues/414 · author @unbraind · created 2026-12-10T00:09:30Z · updated 2026-12-10T00:09:30Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#414","github_author:unbraind"
 created_at: "2026-12-10T00:09:30Z"
-updated_at: "2026-12-15T10:41:44.928Z"
+updated_at: "2026-12-15T11:07:22.721Z"
+closed_at: "2026-12-15T11:07:22.689Z"
+completed_at: "2026-12-15T11:07:22.689Z"
 author: pm-github
+resolution: Implemented and merged in #436 (d72e8c3).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #436 as d72e8c3; checks successful at head afa73ed: CodeQL, codeql, test (22), test (26)."
 comments[4]{created_at,author,text}:
   "2026-12-15T10:28:06.004Z",codex-agent,"Starting the shared verifier pilot. Main pins pm-ops 2026.12.11, with no open toolchain lift. The initial workflow inventory found the same inline Git home allocation in quick npm CI and both deep matrix release gates. I will preserve the literal gate invocations and carry the vendored behavioral cases forward against the package export."
   "2026-12-15T10:29:16.031Z",codex-agent,"Reproduced three refusals with the npm 2026.12.15 artifact on main: quick npm and deep npm/Bun each combine a generator-reachable release gate with inline mktemp. Both before and after the workflow change, the local pinned pm-changelog produced the expected base and follow-up headings. With the assignment split out in all three commands, the shared verifier reports no failures."
@@ -24,6 +29,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,180,codex-agent,"2026-12-15T10:35:42.682Z",local_mutation,fix/shared-date-verifier-1215
 docs[1]{path,scope}:
   docs/publish-attestation.md,project
+close_reason: "Delivered by #436 \"Use the shared release changelog date verifier\" (merged as d72e8c3). Checks successful at the PR head afa73ed: CodeQL, codeql, test (22), test (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T00:09:30Z"
