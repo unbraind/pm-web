@@ -2,12 +2,17 @@ id: pm-web-github-ec206b5ea075-386
 title: Gated issue sync rewrites the published 2026.11.29 changelog section
 description: "GH issue #386: https://github.com/unbraind/pm-web/issues/386 · author @unbraind · created 2026-12-01T18:39:51Z · updated 2026-12-14T11:39:17Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#386","github_author:unbraind"
 created_at: "2026-12-01T18:39:51Z"
-updated_at: "2026-12-15T11:25:56.910Z"
+updated_at: "2026-12-15T12:00:47.801Z"
+closed_at: "2026-12-15T12:00:47.792Z"
+completed_at: "2026-12-15T12:00:47.792Z"
 author: pm-github
+resolution: Implemented and merged in #438 (d9710a2).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #438 as d9710a2; checks successful at head 7cd2a70: CodeQL, codeql, test (22), test (26)."
 comments[2]{created_at,author,text}:
   "2026-12-15T11:11:27.492Z",codex-agent,Batch 1 of pm-changelog issue 522. Compared 94 first-parent calendar tags with main after #436. Only 2026.11.15 and 2026.11.29 have shifted dates. The exact old #369 close bullet first ships in v2026.12.03 as part of the shifted November block. The tracker at v2026.12.12 records a second closure. Restore both tag blocks and relocate only the old bullet to the release that carried it.
   "2026-12-15T11:25:20.777Z",codex-agent,"Original-tag diffs are empty for November 15 and 29. The December 3 destination equals its original tagged section plus the exact old #369 close bullet copied from that tag’s November block. The current tracker assigns the later completion to v2026.12.12. All 91 other release sections and 282 URL occurrences match main. npm and Bun show the same relocation receipt, and two full generations were byte-identical. Isolated changelog revert: all three restoration and destination checks failed. The fixed tests passed directly and through the pinned PM command; changelog:check passed."
@@ -19,6 +24,7 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=2 test/project-published-restoration.test.ts,project,codex-agent,"2026-12-15T11:12:58.454Z",local_mutation,fix/changelog-relocations-522-1215
 docs[1]{path,scope,note}:
   CHANGELOG.md,project,Original November release blocks and the v2026.12.03 published correction
+close_reason: "Delivered by #438 \"Restore the published November pm-web changelog sections\" (merged as d9710a2). Checks successful at the PR head 7cd2a70: CodeQL, codeql, test (22), test (26)."
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-01T18:39:51Z"
