@@ -6,8 +6,24 @@ status: open
 priority: 2
 tags[2]: "gh:unbraind/pm-web#414","github_author:unbraind"
 created_at: "2026-12-10T00:09:30Z"
-updated_at: "2026-12-11T11:12:58.621Z"
+updated_at: "2026-12-15T10:41:44.928Z"
 author: pm-github
+comments[4]{created_at,author,text}:
+  "2026-12-15T10:28:06.004Z",codex-agent,"Starting the shared verifier pilot. Main pins pm-ops 2026.12.11, with no open toolchain lift. The initial workflow inventory found the same inline Git home allocation in quick npm CI and both deep matrix release gates. I will preserve the literal gate invocations and carry the vendored behavioral cases forward against the package export."
+  "2026-12-15T10:29:16.031Z",codex-agent,"Reproduced three refusals with the npm 2026.12.15 artifact on main: quick npm and deep npm/Bun each combine a generator-reachable release gate with inline mktemp. Both before and after the workflow change, the local pinned pm-changelog produced the expected base and follow-up headings. With the assignment split out in all three commands, the shared verifier reports no failures."
+  "2026-12-15T10:41:03.822Z",codex-agent,"Revert proofs in isolated copies: restoring quick CI alone produced one shell-substitution finding and failed the workflow regression; restoring deep CI alone produced two findings and failed it. Restoring only the vendored verifier failed both launcher rows, including a false success for a bare fallback. Substituting pm-ops 2026.12.11 failed five behavioral rows covering opaque Node and Bun entries, inherited binding precision, exact suffix controls, and UTC rollover. Restored workflow and launcher checks passed. The pinned Daily Release caller rewrote changelog:full, changelog:check and release:notes in a copy; npm and Bun passed with both the original and pinned forms. Raw Bash arrays are deliberately refused by the shared auditor, with the original expansion and missing-policy assertions retained through shell-scan. The independent empty-tracker probe issue is unbraind/pm-ops#500, tracked locally as pm-web-y0m6."
+  "2026-12-15T10:41:41.064Z",codex-agent,"Local gates passed: 29/29 focused rows on Node 26 and 29/29 through the linked PM test in a disposable project; 82/82 documentation, tracker, identity and privacy rows; 151/151 reference rows across the initial run and a successful 18/18 startup-readiness rerun against isolated PostgreSQL after the missing database prerequisite was supplied. Typecheck, lint, duplication (zero clone pairs), docstrings (1015 declarations), standalone publish attestation, and regenerated changelog verification passed. Standalone npm and Bun date gates passed on the checkout and with the pinned caller's rewritten hooks. CI will report coverage and release results at the existing thresholds. CI Deep has no pull request trigger."
+files[6]{path,scope}:
+  .github/workflows/ci-deep.yml,project
+  .github/workflows/ci.yml,project
+  package-lock.json,project
+  package.json,project
+  scripts/verify-release-changelog-date.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=2 test/verify-release-changelog-date.test.ts,project,180,codex-agent,"2026-12-15T10:35:42.682Z",local_mutation,fix/shared-date-verifier-1215
+docs[1]{path,scope}:
+  docs/publish-attestation.md,project
 github_close_reason: ""
 github_closed_at: ""
 github_created_at: "2026-12-10T00:09:30Z"
