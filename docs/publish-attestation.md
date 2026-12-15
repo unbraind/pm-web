@@ -134,8 +134,10 @@ Release validation uses standalone CI checkouts with `PM_FLEET_ROOT` unset,
 fresh external scratch directories and fresh Git identity environments:
 
 ```bash
-env HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
-env HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
+gate_home="$(mktemp -d)"
+env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
+gate_home="$(mktemp -d)"
+env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
 ```
 
 `TMPDIR` is also set to a fresh external directory with no ancestor package or

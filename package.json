@@ -105,7 +105,7 @@
     "playwright-core": "1.66.0",
     "pm-brand": "github:unbraind/pm-brand#505f386aaa68c0947b9380eae9cfe74dc48e47c7",
     "pm-changelog": "2026.12.11",
-    "pm-ops": "2026.12.11",
+    "pm-ops": "2026.12.15",
     "pngjs": "7.0.0",
     "tsx": "4.23.15",
     "typescript": "7.0.2",

@@ -177,7 +177,9 @@ jobs:
 
       - name: Quick npm release gate with isolated Git identity
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
-        run: env HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
+        run: |
+          gate_home="$(mktemp -d)"
+          env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
 
       # Packed acceptance in release:check already proves Bun project/global
       # installs, native Bun execution, and the bun x (bunx) credential boundary.

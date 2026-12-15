@@ -209,11 +209,15 @@ jobs:
       # executable identity. Exactly one condition matches each matrix job.
       - name: Full npm release gate with isolated Git identity
         if: matrix.package-manager == 'npm'
-        run: env HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
+        run: |
+          gate_home="$(mktemp -d)"
+          env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
 
       - name: Full Bun release gate with isolated Git identity
         if: matrix.package-manager == 'bun'
-        run: env HOME="$(mktemp -d)" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
+        run: |
+          gate_home="$(mktemp -d)"
+          env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
 
       - name: Bun and bunx package graph smoke
         run: |
