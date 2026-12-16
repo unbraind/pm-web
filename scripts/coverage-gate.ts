@@ -268,6 +268,7 @@ const result = spawnSync(
   process.execPath,
   [
     join(repoRoot, "node_modules", "c8", "bin", "c8.js"),
+    "--merge-async",
     "--config=package.json",
     "--all",
     `--src=${repoRoot}`,

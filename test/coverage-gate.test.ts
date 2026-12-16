@@ -9,7 +9,7 @@ import test from "node:test";
 async function gateFixture(t: test.TestContext): Promise<{
   root: string;
   configure: (thresholds?: Record<string, number>, sources?: string[]) => Promise<void>;
-  run: () => { status: number | null; output: string };
+  run: (nodeOptions?: string) => { status: number | null; output: string };
 }> {
   const root = await mkdtemp(path.join(tmpdir(), "pm-web-gate-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -28,8 +28,9 @@ async function gateFixture(t: test.TestContext): Promise<{
       }));
     },
     /** Execute the shipped script without inherited coverage counters. */
-    run: () => {
+    run: (nodeOptions) => {
       const env = { ...process.env };
+      if (nodeOptions) env.NODE_OPTIONS = [env.NODE_OPTIONS, nodeOptions].filter(Boolean).join(" ");
       delete env.NODE_V8_COVERAGE;
       delete env.NODE_TEST_CONTEXT;
       const result = spawnSync(process.execPath, ["scripts/coverage-gate.ts"], { cwd: root, encoding: "utf8", env });
@@ -84,4 +85,67 @@ test("statements are enforced independently and malformed configuration clears a
   const missingMetric = fixture.run();
   assert.notEqual(missingMetric.status, 0);
   assert.match(missingMetric.output, /thresholds.statements/);
+});
+
+test("coverage gate merges split process coverage within a constrained reporter heap", async (t) => {
+  const fixture = await gateFixture(t);
+  await fixture.configure();
+  // Excluded runtime counters make the batch loader exceed the reporter heap.
+  const ranges = Array.from({ length: 80_000 }, (_, offset) => ({
+    startOffset: offset, endOffset: offset + 1, count: offset % 2,
+  }));
+  const noise = JSON.stringify({ result: [{
+    scriptId: "1", url: "node:coverage-fixture-unmeasured",
+    functions: [{ functionName: "unmeasured", isBlockCoverage: true, ranges: [
+      { startOffset: 0, endOffset: ranges.length, count: 1 }, ...ranges,
+    ] }],
+  }] });
+  const source = [
+    "export function choose(left: boolean): number {",
+    "  if (left) return 1;",
+    "  return 2;",
+    "}",
+    "",
+  ].join("\n");
+  const imports = [
+    'import assert from "node:assert/strict";',
+    'import test from "node:test";',
+    'import { choose } from "../src/choose.ts";',
+  ];
+  const left = [
+    ...imports,
+    'import { linkSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'test("left branch", () => assert.equal(choose(true), 1));',
+    'const counters = process.env.NODE_V8_COVERAGE;',
+    'assert.ok(counters);',
+    'for (let index = 0; index < 24; index++) {',
+    '  linkSync(new URL("../noise.json", import.meta.url), join(counters, `noise-${index}.json`));',
+    '}',
+    '',
+  ].join("\n");
+  const right = [...imports, 'test("right branch", () => assert.equal(choose(false), 2));', ''].join("\n");
+  const rightPath = path.join(fixture.root, "test", "right.test.ts");
+  await writeFile(path.join(fixture.root, "src", "choose.ts"), source);
+  await writeFile(path.join(fixture.root, "noise.json"), noise);
+  await writeFile(path.join(fixture.root, "test", "left.test.ts"), left);
+  await writeFile(rightPath, right);
+  const reports = path.join(fixture.root, "coverage");
+  const expected = ["coverage-final.json", "coverage-summary.json", "lcov.info"];
+  const passing = fixture.run("--max-old-space-size=64");
+  assert.equal(passing.status, 0, passing.output);
+  assert.deepEqual((await readdir(reports)).sort(), expected);
+
+  await rm(rightPath);
+  try {
+    const failing = fixture.run("--max-old-space-size=64");
+    assert.equal(failing.status, 1, failing.output);
+    assert.match(failing.output, /Coverage for branches .* does not meet global threshold/);
+    assert.deepEqual(await readdir(reports), []);
+  } finally {
+    await writeFile(rightPath, right);
+  }
+  const restored = fixture.run("--max-old-space-size=64");
+  assert.equal(restored.status, 0, restored.output);
+  assert.deepEqual((await readdir(reports)).sort(), expected);
 });
