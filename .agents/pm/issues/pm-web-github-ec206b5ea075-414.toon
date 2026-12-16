@@ -6,10 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#414","github_author:unbraind"
 created_at: "2026-12-10T00:09:30Z"
-updated_at: "2026-12-15T20:18:45.866Z"
+updated_at: "2026-12-16T12:21:44.079Z"
 closed_at: "2026-12-15T11:04:24Z"
 completed_at: "2026-12-15T11:04:24Z"
 author: pm-github
+release: v2026.12.16
 resolution: Implemented and merged in #436 (d72e8c3).
 expected_result: The change described by this item is on main.
 actual_result: "Merged in #436 as d72e8c3; checks successful at head afa73ed: CodeQL, codeql, test (22), test (26)."
@@ -35,7 +36,7 @@ github_closed_at: "2026-12-15T11:04:24Z"
 github_created_at: "2026-12-10T00:09:30Z"
 github_link_only: false
 github_number: 414
-github_release: ""
+github_release: v2026.12.16
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-15T11:04:24Z"
