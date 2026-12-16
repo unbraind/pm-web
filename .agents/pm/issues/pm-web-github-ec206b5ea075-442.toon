@@ -1,0 +1,24 @@
+id: pm-web-github-ec206b5ea075-442
+title: "Reconcile 2026.12.16: npm artifact is live but the GitHub tag and release are missing"
+description: "GH issue #442: https://github.com/unbraind/pm-web/issues/442 · author @unbraind · state reason completed · created 2026-12-16T01:33:08Z · updated 2026-12-16T02:25:40Z"
+type: Issue
+status: closed
+priority: 2
+tags[2]: "gh:unbraind/pm-web#442","github_author:unbraind"
+created_at: "2026-12-16T01:33:08Z"
+updated_at: "2026-12-16T12:21:44.354Z"
+closed_at: "2026-12-16T02:25:40Z"
+completed_at: "2026-12-16T02:25:40Z"
+author: pm-github
+close_reason: "Closed on GitHub as completed on 2026-12-16T02:25:40Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-16T02:25:40Z"
+github_closed_at: "2026-12-16T02:25:40Z"
+github_created_at: "2026-12-16T01:33:08Z"
+github_link_only: false
+github_number: 442
+github_release: ""
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-16T02:25:40Z"
+github_url: "https://github.com/unbraind/pm-web/issues/442"
+body: "[Daily Release run 49689854715](https://github.com/unbraind/pm-web/actions/runs/49689854715) on merged release commit `be9db6ce605900587c883bd2427fff10ed6884aa` ([#441](https://github.com/unbraind/pm-web/pull/441)) failed in [Publish npm package](https://github.com/unbraind/pm-web/actions/runs/49689854715/job/153062032764). The log records a submitted provenance statement, then an error that npm publication was not confirmed after the visibility window.\n\nA later read-only check independently found [`@unbrained/pm-web@2026.12.16`](https://www.npmjs.com/package/@unbrained/pm-web/v/2026.12.16) in the public registry. The downloaded archive matched registry SHA-512 (`sha512-WYUEEOej+Mp4z090Zs1FN9UoM1OrGto4IpWLSyiBE8WdlS/6412kYbZYtcSwwvLoZ0q7eZSI5u4qqjabgeu/vQ==`) and its packed changelog matched the merged release commit. At the same check, `git ls-remote --exit-code --tags https://github.com/unbraind/pm-web.git refs/tags/v2026.12.16` returned no matching ref, and the GitHub release URL returned HTTP 404. This establishes partial delivery, not why the registry check failed or whether provenance verification will pass on recovery.\n\nExpected: reconcile against the already-published artifact and its provenance, then complete the tag and release at the verified commit via the supported recovery path. Do not republish, retire this version as unpublished, or weaken attestation checks. Acceptance: exact npm identity and integrity remain unchanged, the release ref resolves to verified source, the public release is visible, and the recovery record distinguishes publication from advertising.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-16T02:25:39Z)\n>\n> Reconciled without republishing. A plain Daily Release dispatch on main at the release commit (run 49701012694, success) verified the already-published `@unbrained/pm-web@2026.12.16` and completed the missing pieces: tag `v2026.12.16` now points at the release commit `be9db6ce605900587c883bd2427fff10ed6884aa`, and the GitHub release exists (https://github.com/unbraind/pm-web/releases/tag/v2026.12.16). The 01:07Z publish run had given up during npm's visibility window after the publish had actually landed, and the hourly reconcile schedule that would have finished it did not run."
