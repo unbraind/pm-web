@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Use incremental c8 coverage merging in the remaining package gates ([pm-web-github-db3225403a4b-492](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-db3225403a4b-492.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 2 updates ([#443](https://github.com/unbraind/pm-web/pull/443))
+- Bump tsx ([#444](https://github.com/unbraind/pm-web/pull/444))
+- Bump tsx ([#444](https://github.com/unbraind/pm-web/pull/444))
+
 ## 2026.12.16 - 2026-12-16
 
 ### Fixed
