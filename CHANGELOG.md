@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026.12.17 - 2026-12-17
 
 ### Fixed
 
 - Use incremental c8 coverage merging in the remaining package gates ([pm-web-github-db3225403a4b-492](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-db3225403a4b-492.toon))
+
+### Closed
+
+- Closed: Reconcile 2026.12.16: npm artifact is live but the GitHub tag and release are missing ([pm-web-github-ec206b5ea075-442](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-442.toon))
 
 ### Dependencies
 
