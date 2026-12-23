@@ -10,19 +10,22 @@ import { assertPackedMarkdownMatches, markdownDestinations, missingPackedDocumen
 
 /**
  * Resolve a blob revision locally. A missing ref or unfetched commit is unresolved, not a missing file.
- * A pull request may link to a file it adds itself, so `main` also covers the checked-out commit that becomes main.
+ * A file that the checked-out branch adds on top of main counts as present there: it reaches main with the branch.
  */
 function gitRevisionLookup(revision: string, file: string, cwd = new URL('..', import.meta.url)): RevisionPresence {
-  let presence: RevisionPresence = 'unresolved';
-  for (const candidate of revision === 'main' ? ['origin/main', 'main', 'HEAD'] : [revision]) {
+  const candidates = revision === 'main' ? ['origin/main', 'main'] : [revision];
+  let resolved = '';
+  for (const candidate of candidates) {
     const parsed = spawnSync('git', ['rev-parse', '--verify', '--end-of-options', `${candidate}^{commit}`], { cwd, encoding: 'utf8' });
-    const resolved = parsed.status === 0 ? parsed.stdout.trim() : '';
-    if (!resolved) continue;
-    const present = spawnSync('git', ['cat-file', '-e', `${resolved}:${file}`], { cwd, encoding: 'utf8' });
-    if (present.status === 0) return 'present';
-    if (!/invalid object name|not a valid object name|bad object|ambiguous argument/i.test(present.stderr ?? '')) presence = 'absent';
+    if (parsed.status === 0 && parsed.stdout.trim()) { resolved = parsed.stdout.trim(); break; }
   }
-  return presence;
+  if (!resolved) return 'unresolved';
+  const present = spawnSync('git', ['cat-file', '-e', `${resolved}:${file}`], { cwd, encoding: 'utf8' });
+  if (present.status === 0) return 'present';
+  if (/invalid object name|not a valid object name|bad object|ambiguous argument/i.test(present.stderr ?? '')) return 'unresolved';
+  // Three dots compare with the merge base, so a tag or branch behind main adds nothing. Exit status 1 means a difference.
+  const added = revision === 'main' && spawnSync('git', ['diff', '--quiet', '--no-renames', '--diff-filter=A', `${resolved}...HEAD`, '--', `:(top,literal)${file}`], { cwd }).status === 1;
+  return added ? 'present' : 'absent';
 }
 
 test('all published Markdown repository links name files present at their referenced revision', t => {
@@ -170,12 +173,21 @@ test('real shallow checkout distinguishes unavailable revisions from missing fil
   assert.equal(gitRevisionLookup('main', 'missing.md', cwd), 'absent');
   assert.equal(gitRevisionLookup(old, 'README.md', cwd), 'unresolved');
   // A pull request checkout: main lacks the file that this branch adds.
+  const sourceUrl = pathToFileURL(`${source}/`);
   git(['checkout', '-b', 'adds-a-file']);
   await writeFile(join(source, 'added.md'), 'file added by the pull request');
   git(['add', 'added.md']);
   git(['commit', '-m', 'add a linked file']);
-  assert.equal(gitRevisionLookup('main', 'added.md', pathToFileURL(`${source}/`)), 'present');
-  assert.equal(gitRevisionLookup('main', 'missing.md', pathToFileURL(`${source}/`)), 'absent');
+  assert.equal(gitRevisionLookup('main', 'added.md', sourceUrl), 'present');
+  assert.equal(gitRevisionLookup('main', 'missing.md', sourceUrl), 'absent');
+  // main deletes a file: neither an older checkout nor an outdated local main brings the link back.
+  git(['rm', '-q', 'added.md']);
+  git(['commit', '-m', 'delete the linked file']);
+  const deleted = git(['rev-parse', 'HEAD']);
+  git(['branch', '-f', 'main', 'HEAD~1']);
+  git(['update-ref', 'refs/remotes/origin/main', deleted]);
+  git(['checkout', '--detach', 'HEAD~1']);
+  assert.equal(gitRevisionLookup('main', 'added.md', sourceUrl), 'absent');
   assert.equal(gitRevisionLookup('missing-ref', 'README.md', cwd), 'unresolved');
   for (const revision of ['release/2026.11', 'feature/missing']) git(['branch', revision], shallow);
   for (const [revision, encoded, decoded] of [
