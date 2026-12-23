@@ -8,19 +8,21 @@ import { devNull, tmpdir } from 'node:os';
 import test from 'node:test';
 import { assertPackedMarkdownMatches, markdownDestinations, missingPackedDocumentLinks, missingRevisionLinks, packedFileInventory, packedMarkdownFiles, stripFencedCode, type RevisionPresence } from '../scripts/published-document-links.ts';
 
-/** Resolve a blob revision locally. A missing ref or unfetched commit is unresolved, not a missing file. */
+/**
+ * Resolve a blob revision locally. A missing ref or unfetched commit is unresolved, not a missing file.
+ * A pull request may link to a file it adds itself, so `main` also covers the checked-out commit that becomes main.
+ */
 function gitRevisionLookup(revision: string, file: string, cwd = new URL('..', import.meta.url)): RevisionPresence {
-  const candidates = revision === 'main' ? ['origin/main', 'main'] : [revision];
-  let resolved = '';
-  for (const candidate of candidates) {
+  let presence: RevisionPresence = 'unresolved';
+  for (const candidate of revision === 'main' ? ['origin/main', 'main', 'HEAD'] : [revision]) {
     const parsed = spawnSync('git', ['rev-parse', '--verify', '--end-of-options', `${candidate}^{commit}`], { cwd, encoding: 'utf8' });
-    if (parsed.status === 0 && parsed.stdout.trim()) { resolved = parsed.stdout.trim(); break; }
+    const resolved = parsed.status === 0 ? parsed.stdout.trim() : '';
+    if (!resolved) continue;
+    const present = spawnSync('git', ['cat-file', '-e', `${resolved}:${file}`], { cwd, encoding: 'utf8' });
+    if (present.status === 0) return 'present';
+    if (!/invalid object name|not a valid object name|bad object|ambiguous argument/i.test(present.stderr ?? '')) presence = 'absent';
   }
-  if (!resolved) return 'unresolved';
-  const present = spawnSync('git', ['cat-file', '-e', `${resolved}:${file}`], { cwd, encoding: 'utf8' });
-  if (present.status === 0) return 'present';
-  if (/invalid object name|not a valid object name|bad object|ambiguous argument/i.test(present.stderr ?? '')) return 'unresolved';
-  return 'absent';
+  return presence;
 }
 
 test('all published Markdown repository links name files present at their referenced revision', t => {
@@ -167,6 +169,13 @@ test('real shallow checkout distinguishes unavailable revisions from missing fil
   assert.equal(gitRevisionLookup('main', 'README.md', cwd), 'present');
   assert.equal(gitRevisionLookup('main', 'missing.md', cwd), 'absent');
   assert.equal(gitRevisionLookup(old, 'README.md', cwd), 'unresolved');
+  // A pull request checkout: main lacks the file that this branch adds.
+  git(['checkout', '-b', 'adds-a-file']);
+  await writeFile(join(source, 'added.md'), 'file added by the pull request');
+  git(['add', 'added.md']);
+  git(['commit', '-m', 'add a linked file']);
+  assert.equal(gitRevisionLookup('main', 'added.md', pathToFileURL(`${source}/`)), 'present');
+  assert.equal(gitRevisionLookup('main', 'missing.md', pathToFileURL(`${source}/`)), 'absent');
   assert.equal(gitRevisionLookup('missing-ref', 'README.md', cwd), 'unresolved');
   for (const revision of ['release/2026.11', 'feature/missing']) git(['branch', revision], shallow);
   for (const [revision, encoded, decoded] of [
