@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, symlink, readFile, writeFile } from 'node:fs/promis
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { assertCliRefusal } from './helpers/assert-cli-refusal.ts';
 import { installExtension } from './helpers/install-runtime-extension.ts';
 import test, { type TestContext } from 'node:test';
 import { PmClient, EXIT_CODE, isPmCliExpectedError, runWithActiveExtensions } from '@unbrained/pm-cli/sdk';
@@ -167,10 +168,7 @@ test('native CLI emits bounded JSON and TOON in a non-git tracker with no git ex
   assert.deepEqual(limited.row_contract.row_keys, ['requests']);
   const toon = await invoke(['web', 'inbox', '--limit', '1']);
   assert.match(toon.stdout, /total: 1/); assert.match(toon.stdout, /taskCompletion: false/);
-  await assert.rejects(invoke(['web', 'inbox', 'request', '--input', '{}', '--json']), error => {
-    const result = error as { stdout: string; stderr: string; code: number };
-    assert.notEqual(result.code, 0); assert.match(result.stdout + result.stderr, /invalid_input/); return true;
-  });
+  await assertCliRefusal(invoke(['web', 'inbox', 'request', '--input', '{}', '--json']), /invalid_input/);
 });
 
 test('committed response survives a real lock provider cleanup failure', { timeout: 60000 }, async t => {

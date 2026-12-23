@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
+import { assertCliRefusal } from './helpers/assert-cli-refusal.ts';
 import { startEphemeralServer } from './helpers/ephemeral-server.ts';
 import { isPmCliExpectedError, type ContractsResult } from '@unbrained/pm-cli/sdk';
 import { createExtensionTestHarness } from '@unbrained/pm-cli/sdk/testing';
@@ -113,7 +114,7 @@ test('native CLI supports JSON and TOON with no Git executable and exposes typed
   assert.equal(shapedPreview.executed, false);
   assert.equal(shapedPreview.validated, false);
   assert.deepEqual(shapedPreview.operations, []);
-  await assert.rejects(invoke(['--action', 'not-an-operation', '--json']), error => { const result = error as { stdout: string; stderr: string; code: number }; assert.notEqual(result.code, 0); assert.match(result.stdout + result.stderr, /unsupported/); return true; });
+  await assertCliRefusal(invoke(['--action', 'not-an-operation', '--json']), /unsupported/);
   assert.equal((await f.client.get(f.item.id)).item.id, f.item.id);
 });
 
