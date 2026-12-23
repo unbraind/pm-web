@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.23 - 2026-12-23
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#461](https://github.com/unbraind/pm-web/pull/461))
+
 ## 2026.12.22 - 2026-12-22
 
 ### Dependencies
