@@ -50,8 +50,7 @@ async function openPermissionView(session: BrowserContext, user: typeof owner, v
   await page.locator('[data-contract-action]').first().waitFor();
   await page.evaluate(() => (window as unknown as { __app: AppBridge }).__app.showView('decision-inbox'));
   await page.getByText('Choose a browser strategy', { exact: true }).waitFor();
-  const response = await fetch(server.url(`/api/projects/${project.id}/shares`), { method: 'POST', headers: { Authorization: `Bearer ${token(owner)}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: viewer.email, permission: 'view' }) });
-  assert.equal(response.status, 201);
+  await changeRole('view');
   await page.getByText('Project access changed. Refresh decisions to recheck access.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Approve alternative' }).count(), 0);
   assert.equal(await page.locator('#content-contract-explorer [data-contract-action]').count(), 0);
