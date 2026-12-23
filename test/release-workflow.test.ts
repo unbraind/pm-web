@@ -34,6 +34,15 @@ test('Dependabot can replace the workflow SHA and canonical tag comment together
   assert.ok(config.updates.some(update => update['package-ecosystem'] === 'github-actions' && update.directory === '/'));
 });
 
+test('the runtime image is one pinned Node release that Dependabot can replace', () => {
+  const images = [...readFileSync('Dockerfile', 'utf8').matchAll(/^FROM (\S+) AS /gmu)].map(match => match[1]);
+  assert.equal(images.length, 2);
+  assert.equal(new Set(images).size, 1, 'build and runtime must use the same image');
+  assert.match(images[0]!, /^node:\d+\.\d+\.\d+-bookworm-slim@sha256:[0-9a-f]{64}$/u);
+  const config = parseDocument(readFileSync('.github/dependabot.yml', 'utf8'), { uniqueKeys: true }).toJS() as { updates: { 'package-ecosystem': string; directory: string }[] };
+  assert.ok(config.updates.some(update => update['package-ecosystem'] === 'docker' && update.directory === '/'));
+});
+
 test('caller grants the shared transaction permissions without workflow-level privileges or secrets', () => {
   assert.deepEqual(caller.permissions, {});
   assert.deepEqual(caller.jobs.release.permissions, { contents: 'write', 'pull-requests': 'write', actions: 'write', checks: 'read', 'id-token': 'write', issues: 'write' });

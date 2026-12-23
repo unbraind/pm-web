@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Run the container image on Node 22.24.0 and keep it current ([pm-web-node-22-24](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-node-22-24.toon))
+
 ### Dependencies
 
-- Bump the dependencies group across 1 directory with 5 updates
+- Bump the dependencies group across 1 directory with 5 updates ([#457](https://github.com/unbraind/pm-web/pull/457))
 
 ## 2026.12.23 - 2026-12-23
 
