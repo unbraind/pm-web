@@ -1,0 +1,21 @@
+id: pm-web-node-22-24
+title: Run the container image on Node 22.24.0 and keep it current
+description: "The Dockerfile pinned Node 22.18.0 by digest and Dependabot did not watch it, so the image missed every later Node 22 security release, including the one of 2026-12-07."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-23T11:34:18.296Z"
+updated_at: "2026-12-23T11:34:22.463Z"
+deadline: "2026-12-23T00:00:00.000Z"
+closed_at: "2026-12-23T11:34:22.259Z"
+completed_at: "2026-12-23T11:34:22.259Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: "Build and runtime use node:22.24.0-bookworm-slim by digest, the image starts and reports healthy, and Dependabot proposes later releases of the same line."
+repro_steps: "Run node --version in an image built from the preceding commit: v22.18.0."
+resolution: Raise the pinned digest and add the docker ecosystem to Dependabot without major updates.
+expected_result: The image runs the current Node 22 security release and stays current.
+actual_result: A candidate image on an internal network with a throwaway PostgreSQL answered healthz and the start page with 200 on v22.24.0.
+close_reason: "Fixed the outdated runtime: both image stages use Node 22.24.0 by digest, Dependabot watches the image daily, and a contract test keeps both."
+body: ""

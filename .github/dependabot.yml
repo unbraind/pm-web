@@ -40,3 +40,15 @@ updates:
       pm-github-workflows:
         patterns:
           - "unbraind/pm-github/*"
+
+  # The runtime image is pinned by digest, so its security releases arrive as pull requests.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 2
+    ignore:
+      # A new Node release line is a deliberate runtime change.
+      - dependency-name: "node"
+        update-types:
+          - "version-update:semver-major"
