@@ -121,6 +121,8 @@ jobs:
 
 
       - name: Full independent seeded and documentation contracts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node --test --test-concurrency=2 test/ci-tiers.test.ts test/contract-explorer.test.ts test/evidence-inspection.test.ts test/permission-impact.test.ts test/identity-audit.test.ts test/replay-privacy.test.ts test/signing-secret-fixture.test.ts test/evidence-source-security.test.ts test/startup-docs.test.ts test/graph-layout-docs.test.ts test/capacity-trace.test.ts test/gated-sync-verification.test.ts test/audit-development-receipt.test.ts test/packaging.test.ts test/package-metadata.test.ts test/published-document-links.test.ts
 
   deep:
@@ -209,12 +211,16 @@ jobs:
       # executable identity. Exactly one condition matches each matrix job.
       - name: Full npm release gate with isolated Git identity
         if: matrix.package-manager == 'npm'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gate_home="$(mktemp -d)"
           env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
 
       - name: Full Bun release gate with isolated Git identity
         if: matrix.package-manager == 'bun'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gate_home="$(mktemp -d)"
           env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bun run release:check
@@ -281,6 +287,8 @@ jobs:
         run: node node_modules/playwright-core/cli.js install --with-deps chromium
 
       - name: Verify common maker footer placement, viewport and stylesheet cache keys
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node --test --test-concurrency=2 test/maker-footer-browser.acceptance.ts
 
       - name: Capture seeded decision inbox before and after
@@ -300,6 +308,7 @@ jobs:
 
       - name: Verify authorized agent context views
         env:
+          GH_TOKEN: ${{ github.token }}
           CONTEXT_SCREENSHOTS: ${{ runner.temp }}/agent-context-screenshots
         run: |
           node scripts/with-test-db.ts node --test --test-concurrency=2 test/agent-context-browser.acceptance.ts
@@ -315,6 +324,7 @@ jobs:
 
       - name: Verify backend contract explorer in desktop and mobile browsers
         env:
+          GH_TOKEN: ${{ github.token }}
           CONTRACT_SCREENSHOTS: ${{ runner.temp }}/contract-explorer-screenshots
         run: node scripts/with-test-db.ts node --test test/contract-explorer-browser.acceptance.ts
 

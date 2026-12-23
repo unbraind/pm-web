@@ -113,6 +113,8 @@ jobs:
 
       - name: Documentation, tracker, privacy and packed documentation contracts
         if: steps.changes.outputs.code != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run changelog:check
           npm run verify:release-changelog-date
@@ -125,6 +127,8 @@ jobs:
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
         # Only the packed-inventory case invokes npm pack. It remains covered by
         # Node 26 coverage, docs-only CI and all four deep release gates.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run build
           npm run build:test
@@ -177,6 +181,8 @@ jobs:
 
       - name: Quick npm release gate with isolated Git identity
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           gate_home="$(mktemp -d)"
           env HOME="$gate_home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
