@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#384","github_author:unbraind"
 created_at: "2026-12-01T12:38:09Z"
-updated_at: "2026-12-11T11:12:56.985Z"
+updated_at: "2026-12-24T07:30:19.949Z"
 closed_at: "2026-12-05T10:24:07Z"
 completed_at: "2026-12-05T10:24:07Z"
 author: pm-github
-release: v2026.12.05
+release: v2026.12.12
 comments[4]{created_at,author,text}:
   "2026-12-05T09:28:35.340Z",codex-sol,"Reproducing the non-awaited close announcement on disposable PostgreSQL and pm fixtures. Audit sibling realtime assertions, synchronize on writer and publication completion, and verify old versus fixed behavior with the same locally delayed emit."
   "2026-12-05T09:30:49.596Z",codex-sol,"The imported item already has the GitHub provenance tag. Current main awaits the close emit, whereas issue #384 cites PR #383 with a scheduled emit. Keep this diff test-only and recreate the non-blocking close locally for the comparison. The other collaboration and realtime tests either await a committed request effect or already synchronize on delivery, reconciliation, or logging before inspecting deferred effects."
@@ -28,7 +28,7 @@ github_closed_at: "2026-12-05T10:24:07Z"
 github_created_at: "2026-12-01T12:38:09Z"
 github_link_only: false
 github_number: 384
-github_release: v2026.12.05
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-05T10:24:07Z"
