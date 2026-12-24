@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#380","github_author:unbraind"
 created_at: "2026-12-01T04:28:03Z"
-updated_at: "2026-12-11T11:12:56.701Z"
+updated_at: "2026-12-24T07:30:19.841Z"
 closed_at: "2026-12-07T02:53:39Z"
 completed_at: "2026-12-07T02:53:39Z"
 author: pm-github
-release: v2026.12.07
+release: v2026.12.12
 comments[19]{created_at,author,text}:
   "2026-12-06T18:59:11.129Z",codex-sol,"Starting from current main. Inventory project reads and the public SDK/graph capabilities, keep authorization around provider operations, and verify with synthetic filesystem fixtures. Track absent native or bounded history capabilities upstream without substituting web metadata or tracker file reads."
   "2026-12-06T19:15:44.606Z",codex-sol,"The directory implementation uses scoped SDK list, search, settings, history, graph, contract and other read capabilities. Isolated package probes on SDK 2026.12.2 and 2026.12.6 refuse a no-tracker list with tracker_root_missing and materialize an exact 10001-event, 10911091-byte stream. Filed unbraind/pm-cli#1830 for bounded selected-stream admission. Native database binding stays behind the existing seam pending unbraind/pm-cli#1587 and #1588. No hosted data or configuration was used."
@@ -81,7 +81,7 @@ github_closed_at: "2026-12-07T02:53:39Z"
 github_created_at: "2026-12-01T04:28:03Z"
 github_link_only: false
 github_number: 380
-github_release: v2026.12.07
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-07T02:53:39Z"

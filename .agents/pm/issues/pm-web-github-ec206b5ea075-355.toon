@@ -6,7 +6,7 @@ status: in_progress
 priority: 2
 tags[1]: "gh:unbraind/pm-web#355"
 created_at: "2026-11-23T02:32:34.633Z"
-updated_at: "2026-11-30T09:51:04.876Z"
+updated_at: "2026-12-24T07:30:19.529Z"
 author: codex-agent
 acceptance_criteria: "Accept both canonical Git diagnostics and exercise a real plain scratch directory.; Reject ambiguous or invalid discovery and preserve worktree, bare, corrupt and ancestor-metadata controls.; Successful setup initializes the SDK tracker without creating .git. Refusals precede tracker writes."
 comments[6]{created_at,author,text}:
@@ -28,7 +28,7 @@ github_closed_at: "2026-11-23T04:00:33Z"
 github_created_at: "2026-11-22T20:28:44Z"
 github_link_only: true
 github_number: 355
-github_release: v2026.11.23
+github_release: ""
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-23T04:00:33Z"

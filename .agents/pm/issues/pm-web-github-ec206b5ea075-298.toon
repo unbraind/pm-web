@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#298","github_author:unbraind"
 created_at: "2026-11-03T23:01:33Z"
-updated_at: "2026-11-30T09:51:03.970Z"
+updated_at: "2026-12-24T07:30:19.421Z"
 closed_at: "2026-11-24T20:11:11Z"
 completed_at: "2026-11-24T20:11:11Z"
 author: pm-github
@@ -17,7 +17,7 @@ github_closed_at: "2026-11-24T20:11:11Z"
 github_created_at: "2026-11-03T23:01:33Z"
 github_link_only: false
 github_number: 298
-github_release: v2026.11.26
+github_release: ""
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-24T20:11:11Z"

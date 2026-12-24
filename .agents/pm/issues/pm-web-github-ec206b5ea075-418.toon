@@ -6,11 +6,11 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#418","github_author:unbraind"
 created_at: "2026-12-10T07:33:07Z"
-updated_at: "2026-12-11T11:12:59.242Z"
+updated_at: "2026-12-24T07:30:20.358Z"
 closed_at: "2026-12-10T10:24:23Z"
 completed_at: "2026-12-10T10:24:23Z"
 author: pm-github
-release: v2026.12.11
+release: v2026.12.12
 dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
   pm-web-offline-attestation-418,related,"2026-12-11T11:12:59.207Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-12-10T10:24:23Z; closing PR https://github.com/unbraind/pm-web/pull/419 (\"Prove offline attestation deferral with fixture callers, not the bundled snapshot (fixes #418)\")"
@@ -19,7 +19,7 @@ github_closed_at: "2026-12-10T10:24:23Z"
 github_created_at: "2026-12-10T07:33:07Z"
 github_link_only: false
 github_number: 418
-github_release: v2026.12.11
+github_release: v2026.12.12
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-12-10T10:24:23Z"
