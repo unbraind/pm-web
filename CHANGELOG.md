@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.24 - 2026-12-24
 
 ### Fixed
 
@@ -9,6 +9,7 @@
 
 ### Dependencies
 
+- Bump @unbrained/pm-cli ([#468](https://github.com/unbraind/pm-web/pull/468))
 - Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#465](https://github.com/unbraind/pm-web/pull/465))
 - Bump pm-changelog ([#466](https://github.com/unbraind/pm-web/pull/466))
 - Bump the pm-github-workflows group with 2 updates ([#464](https://github.com/unbraind/pm-web/pull/464))
