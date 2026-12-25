@@ -136,6 +136,20 @@ test("round-trip property: generated real graphs preserve the installed export a
   }
 });
 
+test("items of a custom type appear in the graph as in the installed export", async () => {
+  const workspace = await generatedTracker("fixture-types", "types", 11, 6);
+  await installFixtureGraph(workspace);
+  const env = { ...process.env, PM_PATH: path.join(workspace, ".agents", "pm") };
+  for (const args of [["schema", "add-type", "Experiment"], ["create", "Experiment", "Synthetic custom item", "--author", "fixture-agent"]]) {
+    execFileSync(path.resolve("node_modules/.bin/pm"), args, { cwd: workspace, env, stdio: "ignore" });
+  }
+  const exported = extensionExport(workspace);
+  const readStarted = Date.now();
+  const model = await readProjectGraph("fixture-types", "types");
+  assertExportParity(exported, model.graph, readStarted);
+  assert.equal(model.graph.nodes.filter((node) => node.labels.includes("PmItem")).length, 7);
+});
+
 test("built graph reads serialize a real concurrent create between the SDK reads", async () => {
   for (const mode of ["queued", "external"]) {
     const owner = `fixture-concurrent-${mode}`;

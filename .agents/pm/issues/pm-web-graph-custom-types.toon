@@ -1,0 +1,28 @@
+id: pm-web-graph-custom-types
+title: Project graph fails for projects with a custom item type
+description: "The graph read ordered its items with an SDK call that knows only the built-in item types. If a project had one item of a custom type, the read stopped with 'Graph source changed during the certified read'."
+type: Issue
+status: closed
+priority: 1
+tags[2]: graph,sdk
+created_at: "2026-12-25T17:28:54.080Z"
+updated_at: "2026-12-25T17:29:09.034Z"
+deadline: "2026-12-27T00:00:00.000Z"
+closed_at: "2026-12-25T17:29:09.003Z"
+completed_at: "2026-12-25T17:29:09.003Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: The graph of a project with a custom item type equals the installed pm-graph export.
+severity: high
+repro_steps: "Register a type with pm schema add-type Experiment, create an item of that type and open the project graph."
+resolution: "The ordering read passes the project's item format, type folders and schema to the SDK."
+expected_result: The graph shows all items.
+actual_result: The graph with a custom type equals the installed export. The test failed before the change.
+component: graph
+files[2]{path,scope}:
+  src/services/pm-runner.ts,project
+  test/graph-export-fidelity.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "node scripts/with-test-db.ts node --test --test-name-pattern=\"custom type appear\" test/graph-export-fidelity.test.ts",project,600,claude-orchestrator,"2026-12-25T17:28:56.263Z",local_mutation,fix/graph-custom-item-types
+close_reason: "Fixed the project graph for projects with custom item types, which failed to load."
+body: "listAllItemMetadataLight(pmRoot) falls back to the built-in types when it gets no settings. The complete read uses the project's settings, so the two item sets differed."
