@@ -340,10 +340,11 @@ export async function updateGitHubIssue(itemId: string): Promise<void> {
   try {
     const data = await api('PATCH', `/projects/${state.currentProject!.id}/github/push/${encodeURIComponent(itemId)}`) as { ok?: boolean; issueNumber?: number; issueUrl?: string };
     toast(`Updated GitHub issue #${data.issueNumber}`, 'success');
-    loadItemsForPush();
   } catch(err: unknown) {
     toast(`Update failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
   }
+  // A failed update can also change the list: the link of a deleted issue is removed.
+  void loadItemsForPush();
 }
 
 /**

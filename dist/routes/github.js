@@ -70,6 +70,73 @@ async function projectItemLinks(projectId) {
     const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`, [projectId]);
     return result.rows;
 }
+/** Build the API URL of one issue. */
+function issueApiUrl(repository, number) {
+    return `https://api.github.com/repos/${encodeURIComponent(repository.owner)}/${encodeURIComponent(repository.repo)}/issues/${encodeURIComponent(number)}`;
+}
+/**
+ * Ask GitHub where a linked issue is now.
+ *
+ * The stored URL can be outdated: GitHub redirects renamed repositories and
+ * transferred issues, and answers 410 for a deleted issue. A 404 can also mean
+ * that the token lost its access, so it never counts as deleted.
+ *
+ * @param link - The stored link.
+ * @param gh - The repository the project is linked to now, and its token.
+ * @returns The issue when it is in that repository, `"deleted"` or `"elsewhere"`.
+ * @throws When GitHub does not say where the issue is.
+ */
+async function locateLinkedIssue(link, gh) {
+    const stored = linkRepo(link);
+    if (!stored)
+        return "elsewhere";
+    const resp = await ghFetch(issueApiUrl(stored, link.issue_number), gh.token);
+    if (resp.status === 410)
+        return "deleted";
+    if (resp.ok) {
+        const issue = (await resp.json());
+        return isLinkIn({ issue_url: issue.html_url }, gh) ? issue : "elsewhere";
+    }
+    if (resp.status === 404 && !isLinkIn(link, gh))
+        return "elsewhere";
+    throw new Error(`already linked to ${link.issue_url}, but GitHub does not show that issue (HTTP ${resp.status}). Check the access of the GitHub token`);
+}
+/** Store the issue of a pm item, replacing an earlier link. */
+async function saveItemLink(projectId, itemId, issue) {
+    await pool.query(`INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, synced_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`, [projectId, itemId, issue.number, issue.html_url]);
+}
+/**
+ * Run a push while no other push of the same project runs, in any server process.
+ *
+ * Two pushes at once would both find an item without a link and create two issues.
+ *
+ * @param projectId - The project to lock.
+ * @param work - The push.
+ * @returns False when another push holds the lock and nothing ran.
+ */
+async function withPushLock(projectId, work) {
+    const client = await pool.connect();
+    // The lock belongs to this connection, so closing it always releases the lock.
+    client.on("error", error => { logError("github_push_lock_error", error); });
+    try {
+        const { rows } = await client.query(`SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked`, [`github-push:${projectId}`]);
+        if (!rows[0].locked)
+            return false;
+        await work();
+        return true;
+    }
+    finally {
+        client.release(true);
+    }
+}
+/** Read one pm item with its full id; a caller may pass a shorthand such as `1`. */
+async function readPmItem(access, itemId) {
+    const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
+    const item = result.ok ? result.parsed?.item : undefined;
+    return item ? { id: String(item["id"]), item } : null;
+}
 /** The only `state` values the GitHub issues API accepts. */
 const GITHUB_ISSUE_STATES = new Set(["open", "closed", "all"]);
 /** Largest issue number accepted from an import request. */
@@ -356,7 +423,7 @@ router.post("/import", ownProjectMutation(async (req, res) => {
     const errors = [];
     for (const num of issueNumbers) {
         try {
-            const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${encodeURIComponent(num)}`, token);
+            const resp = await ghFetch(issueApiUrl(gh, num), token);
             if (!resp.ok) {
                 errors.push(`#${num}: not found`);
                 continue;
@@ -402,14 +469,18 @@ router.get("/links", async (req, res) => {
     const links = await projectItemLinks(projectId);
     res.json({ links: links.map(link => ({ ...link, current: isLinkIn(link, repository.rows[0]) })) });
 });
+/** Require edit access plus the linked repository and its token, or answer the request and return null. */
+async function requireGithubEdit(req, res) {
+    const access = await requireGithubEditAccess(req, res);
+    const gh = access && await requireProjectRepoAndToken(res, req, access.ownerUserId);
+    return access && gh ? { access, gh } : null;
+}
 // POST /api/projects/:id/github/push — push pm items as new GitHub issues; items already linked in this repo are refused
 router.post("/push", ownProjectMutation(async (req, res) => {
-    const access = await requireGithubEditAccess(req, res);
-    if (!access)
+    const context = await requireGithubEdit(req, res);
+    if (!context)
         return;
-    const gh = await requireProjectRepoAndToken(res, req, access.ownerUserId);
-    if (!gh)
-        return;
+    const { access, gh } = context;
     const { owner, repo, token } = gh;
     const { itemIds } = req.body;
     if (!itemIds || itemIds.length === 0) {
@@ -422,95 +493,107 @@ router.post("/push", ownProjectMutation(async (req, res) => {
     }
     const pushed = [];
     const errors = [];
-    const linked = new Map((await projectItemLinks(routeParam(req, "id")))
-        .filter(link => isLinkIn(link, gh)).map(link => [link.pm_item_id, link.issue_number]));
-    for (const itemId of itemIds) {
-        try {
-            const existing = linked.get(itemId);
-            if (existing !== undefined) {
-                errors.push(`${itemId}: already linked to #${existing}; use Update to change that issue`);
-                continue;
+    const projectId = routeParam(req, "id");
+    /** Push each item once, so that a repeated id never repeats an uncertain request. */
+    const pushItems = async () => {
+        const links = new Map((await projectItemLinks(projectId)).map(link => [link.pm_item_id, link]));
+        const seen = new Set();
+        for (const requestedId of itemIds) {
+            let itemId = requestedId;
+            try {
+                const found = await readPmItem(access, requestedId);
+                if (!found) {
+                    errors.push(`${itemId}: item not found`);
+                    continue;
+                }
+                itemId = found.id;
+                if (seen.has(itemId))
+                    continue;
+                seen.add(itemId);
+                const link = links.get(itemId);
+                const located = link ? await locateLinkedIssue(link, gh) : "elsewhere";
+                if (typeof located === "object") {
+                    await saveItemLink(projectId, itemId, located);
+                    errors.push(`${itemId}: already linked to #${located.number}; use Update to change that issue`);
+                    continue;
+                }
+                const fields = extractPmItemFields(itemId, found.item);
+                const issuePayload = { title: fields.title, body: fields.bodyLines.join("\n") };
+                const labels = fields.tags.filter(Boolean);
+                if (labels.length > 0)
+                    issuePayload["labels"] = labels;
+                if (fields.assignee)
+                    issuePayload["assignees"] = [fields.assignee];
+                const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`, token, { method: "POST", body: JSON.stringify(issuePayload), headers: { "Content-Type": "application/json" } }).catch(creationUncertain);
+                if (!resp.ok) {
+                    const errBody = await resp.json().catch(() => ({}));
+                    const reason = errBody.message || `GitHub API error ${resp.status}`;
+                    errors.push(`${itemId}: ${reason}${resp.status >= 500 ? `. ${CREATION_UNCERTAIN}` : ""}`);
+                    continue;
+                }
+                const issue = (await resp.json().catch(creationUncertain));
+                if (fields.ghState === "closed") {
+                    await ghFetch(issueApiUrl(gh, issue.number), token, { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }).catch(() => undefined);
+                }
+                await saveItemLink(projectId, itemId, issue).catch((error) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
+                pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
             }
-            const getResult = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-            if (!getResult.ok || !getResult.parsed) {
-                errors.push(`${itemId}: item not found`);
-                continue;
+            catch (err) {
+                errors.push(`${itemId}: ${err instanceof Error ? err.message : String(err)}`);
             }
-            const item = getResult.parsed.item;
-            if (!item) {
-                errors.push(`${itemId}: item not found`);
-                continue;
-            }
-            const fields = extractPmItemFields(itemId, item);
-            const issuePayload = { title: fields.title, body: fields.bodyLines.join("\n") };
-            const labels = fields.tags.filter(Boolean);
-            if (labels.length > 0)
-                issuePayload["labels"] = labels;
-            if (fields.assignee)
-                issuePayload["assignees"] = [fields.assignee];
-            const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`, token, { method: "POST", body: JSON.stringify(issuePayload), headers: { "Content-Type": "application/json" } }).catch(creationUncertain);
-            if (!resp.ok) {
-                const errBody = await resp.json().catch(() => ({}));
-                const reason = errBody.message || `GitHub API error ${resp.status}`;
-                errors.push(`${itemId}: ${reason}${resp.status >= 500 ? `. ${CREATION_UNCERTAIN}` : ""}`);
-                continue;
-            }
-            const issue = (await resp.json().catch(creationUncertain));
-            linked.set(itemId, issue.number);
-            if (fields.ghState === "closed") {
-                await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${encodeURIComponent(issue.number)}`, token, { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }).catch(() => undefined);
-            }
-            await pool.query(`INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, synced_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`, [routeParam(req, "id"), itemId, issue.number, issue.html_url]).catch((error) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
-            pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
         }
-        catch (err) {
-            errors.push(`${itemId}: ${err instanceof Error ? err.message : String(err)}`);
-        }
+    };
+    if (!await withPushLock(projectId, pushItems)) {
+        res.status(409).json({ error: "Another push of this project is still running. Wait until it is finished, then load the items again." });
+        return;
     }
     res.json({ pushed, errors, total: itemIds.length });
 }));
 // PATCH /api/projects/:id/github/push/:itemId — update an existing linked GitHub issue from pm item
 router.patch("/push/:itemId", ownProjectMutation(async (req, res) => {
-    const access = await requireGithubEditAccess(req, res);
-    if (!access)
+    const context = await requireGithubEdit(req, res);
+    if (!context)
         return;
-    const itemId = routeParam(req, "itemId");
-    const link = (await projectItemLinks(routeParam(req, "id"))).find(row => row.pm_item_id === itemId);
-    const target = link && linkRepo(link);
-    if (!link || !target) {
+    const { access, gh } = context;
+    const found = await readPmItem(access, routeParam(req, "itemId"));
+    if (!found) {
+        res.status(404).json({ error: "Item not found" });
+        return;
+    }
+    const { id: itemId, item } = found;
+    const projectId = routeParam(req, "id");
+    const link = (await projectItemLinks(projectId)).find(row => row.pm_item_id === itemId);
+    if (!link) {
         res.status(404).json({ error: "No linked GitHub issue for this item" });
         return;
     }
-    const issueNumber = link.issue_number;
-    // The linked issue stays in its repository when the project is switched to another one.
-    const { owner, repo } = target;
-    const token = await requireGithubToken(res, access.ownerUserId);
-    if (!token)
+    const located = await locateLinkedIssue(link, gh).catch((error) => {
+        res.status(502).json({ error: `${itemId}: ${error instanceof Error ? error.message : String(error)}` });
+        return null;
+    });
+    if (!located)
         return;
-    const getResult = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-    if (!getResult.ok || !getResult.parsed) {
-        res.status(404).json({ error: "Item not found" });
+    if (located === "deleted") {
+        await pool.query(`DELETE FROM pm_github_item_links WHERE project_id = $1 AND pm_item_id = $2 AND issue_url = $3`, [projectId, itemId, link.issue_url]);
+        res.status(410).json({ error: `Issue #${link.issue_number} was deleted on GitHub. Push the item again to create a new one.` });
         return;
     }
-    const item = getResult.parsed.item;
-    if (!item) {
-        res.status(404).json({ error: "Item not found" });
+    if (located === "elsewhere") {
+        res.status(409).json({ error: `The linked issue ${link.issue_url} is not in ${gh.owner}/${gh.repo}. Push the item to create an issue there.` });
         return;
     }
     const fields = extractPmItemFields(itemId, item);
     const updatePayload = { title: fields.title, body: fields.bodyLines.join("\n"), state: fields.ghState };
     if (fields.tags.length > 0)
         updatePayload["labels"] = fields.tags.filter(Boolean);
-    const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${encodeURIComponent(issueNumber)}`, token, { method: "PATCH", body: JSON.stringify(updatePayload), headers: { "Content-Type": "application/json" } });
+    const resp = await ghFetch(issueApiUrl(gh, located.number), gh.token, { method: "PATCH", body: JSON.stringify(updatePayload), headers: { "Content-Type": "application/json" } });
     if (!resp.ok) {
         const errBody = await resp.json().catch(() => ({}));
         res.status(resp.status).json({ error: errBody.message || `GitHub API error ${resp.status}` });
         return;
     }
     const issue = (await resp.json());
-    await pool.query(`UPDATE pm_github_item_links SET synced_at = NOW() WHERE project_id = $1 AND pm_item_id = $2`, [routeParam(req, "id"), itemId]);
+    await saveItemLink(projectId, itemId, issue);
     res.json({ ok: true, issueNumber: issue.number, issueUrl: issue.html_url });
 }));
 // GET /api/projects/:id/github/repo-info — validate and get repo metadata
