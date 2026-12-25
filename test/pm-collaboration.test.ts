@@ -11,7 +11,7 @@ import { failedFixtureSetup } from './helpers/fixture-resources.ts';
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,6 +28,7 @@ import { pool } from "../src/db.ts";
 import {
   authedFetch,
   ensureSchema,
+  initProjectTracker,
   seedProject,
   seedUser,
   seedUserShare,
@@ -55,9 +56,7 @@ async function createCollaborationHarness(): Promise<CollaborationHarness> {
   const editor = await seedUser(uniqueEmail("collab-editor"), { displayName: "Editor" });
   const project = await seedProject(owner.id, uniqueSlug("collab"), { prefix: "co" });
   await seedUserShare(project.id, editor.id, "edit");
-  const pmRoot = path.join(root, owner.id, project.slug, ".agents", "pm");
-  await mkdir(path.dirname(pmRoot), { recursive: true });
-  execFileSync("pm", ["init", "--pm-path", pmRoot], { stdio: "ignore" });
+  const pmRoot = await initProjectTracker(root, owner.id, project.slug);
   process.env.PROJECTS_ROOT = root;
   return { root, pmRoot, owner, editor, projectId: project.id };
   } catch (error) {

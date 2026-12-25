@@ -1,0 +1,29 @@
+id: pm-web-pbp3
+title: Pushing items to GitHub again creates duplicate issues
+description: "The push list selects items that already have a GitHub issue, and every push creates a new issue and replaces the stored link. Update sends the stored issue number to the repository the project is linked to now, which can be another one. Requests to GitHub have no time limit."
+type: Issue
+status: closed
+priority: 1
+tags[2]: github,push
+created_at: "2026-12-25T23:25:00.970Z"
+updated_at: "2026-12-25T23:25:08.220Z"
+deadline: "2027-01-01T23:25:00.970Z"
+closed_at: "2026-12-25T23:25:08.191Z"
+completed_at: "2026-12-25T23:25:08.191Z"
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: An item gets one issue per repository. Update changes only the linked issue. A lost answer says that GitHub may have created the issue.
+severity: high
+repro_steps: "Link a repository, load the push list, select All and push twice. Then link another repository and press Update."
+resolution: "The push reads the stored links first, Update takes the repository from the issue URL, and every request has a time limit."
+expected_result: "One issue per item, and Update changes the issue shown next to the item."
+actual_result: "New tests with the real app, database and tracker pass and fail on the old code. A browser check confirms the selection."
+component: github
+files[3]{path,scope}:
+  src/routes/github.ts,project
+  public/src/views/github.ts,project
+  test/github-push.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run build:server && node scripts/with-test-db.ts node --test test/github-push.test.ts",project,900,claude-orchestrator,"2026-12-25T23:25:06.363Z",local_mutation,fix/github-push-duplicates
+close_reason: "Fixed duplicate GitHub issues when items are pushed again. Items that already have an issue in the linked repository are skipped and no longer selected by All. Update changes exactly the linked issue, even after the project was linked to another repository. Requests to GitHub end after 30 seconds, and the error says if GitHub may have created the issue."
+body: Found while the network code of all packages was checked.

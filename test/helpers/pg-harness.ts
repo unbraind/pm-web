@@ -19,8 +19,9 @@
  * file run sequentially, so the same counter is safe to share across them.
  */
 
+import { execFileSync } from "node:child_process";
 import http from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FixtureResources } from "./fixture-resources.ts";
@@ -320,6 +321,14 @@ export async function seedProject(
   );
   const row = result.rows[0] as ProjectRow;
   return { id: row.id, slug: row.slug };
+}
+
+/** Create the real tracker of a seeded project below `root` and return its path. */
+export async function initProjectTracker(root: string, ownerId: string, slug: string): Promise<string> {
+  const pmRoot = path.join(root, ownerId, slug, ".agents", "pm");
+  await mkdir(path.dirname(pmRoot), { recursive: true });
+  execFileSync("pm", ["init", "--pm-path", pmRoot], { stdio: "ignore" });
+  return pmRoot;
 }
 
 /**

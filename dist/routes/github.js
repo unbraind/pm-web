@@ -28,6 +28,7 @@ async function getGitHubToken(userId) {
  */
 async function ghFetch(url, token, opts = {}) {
     return fetch(url, {
+        signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS),
         ...opts,
         headers: {
             Authorization: `Bearer ${token}`,
@@ -37,6 +38,37 @@ async function ghFetch(url, token, opts = {}) {
             ...opts.headers,
         },
     });
+}
+/** Longest wait for one GitHub answer; without it a silent connection holds the request for minutes. */
+const GITHUB_TIMEOUT_MS = 30_000;
+/** Added to a failure after which GitHub may still have created the issue. */
+const CREATION_UNCERTAIN = "GitHub may have created the issue; check there before you push this item again";
+/** Report a lost answer to a create request, which GitHub may still have carried out. */
+function creationUncertain(error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}. ${CREATION_UNCERTAIN}`, { cause: error });
+}
+/**
+ * Read the repository of a linked issue from its URL.
+ *
+ * A project can be switched to another repository, where the same issue number
+ * is a different issue. Only the URL names the repository of the link.
+ *
+ * @param link - The stored link.
+ * @returns Owner and repository name, or `null` when the URL is not an issue URL.
+ */
+function linkRepo(link) {
+    const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/issues\/\d+$/i.exec(link.issue_url);
+    return match ? { owner: match[1], repo: match[2] } : null;
+}
+/** Whether the linked issue is in the given repository; GitHub ignores the case of both names. */
+function isLinkIn(link, repository) {
+    const linked = linkRepo(link);
+    return linked !== null && `${linked.owner}/${linked.repo}`.toLowerCase() === `${repository.owner}/${repository.repo}`.toLowerCase();
+}
+/** Read every GitHub link of a project, newest first. */
+async function projectItemLinks(projectId) {
+    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`, [projectId]);
+    return result.rows;
 }
 /** The only `state` values the GitHub issues API accepts. */
 const GITHUB_ISSUE_STATES = new Set(["open", "closed", "all"]);
@@ -365,10 +397,12 @@ router.get("/links", async (req, res) => {
     const access = await requireGithubAccess(req, res);
     if (!access)
         return;
-    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`, [routeParam(req, "id")]);
-    res.json({ links: result.rows });
+    const projectId = routeParam(req, "id");
+    const repository = await pool.query(`SELECT github_owner AS owner, github_repo AS repo FROM pm_projects WHERE id = $1`, [projectId]);
+    const links = await projectItemLinks(projectId);
+    res.json({ links: links.map(link => ({ ...link, current: isLinkIn(link, repository.rows[0]) })) });
 });
-// POST /api/projects/:id/github/push — push pm items as new GitHub issues
+// POST /api/projects/:id/github/push — push pm items as new GitHub issues; items already linked in this repo are refused
 router.post("/push", ownProjectMutation(async (req, res) => {
     const access = await requireGithubEditAccess(req, res);
     if (!access)
@@ -388,8 +422,15 @@ router.post("/push", ownProjectMutation(async (req, res) => {
     }
     const pushed = [];
     const errors = [];
+    const linked = new Map((await projectItemLinks(routeParam(req, "id")))
+        .filter(link => isLinkIn(link, gh)).map(link => [link.pm_item_id, link.issue_number]));
     for (const itemId of itemIds) {
         try {
+            const existing = linked.get(itemId);
+            if (existing !== undefined) {
+                errors.push(`${itemId}: already linked to #${existing}; use Update to change that issue`);
+                continue;
+            }
             const getResult = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
             if (!getResult.ok || !getResult.parsed) {
                 errors.push(`${itemId}: item not found`);
@@ -407,19 +448,21 @@ router.post("/push", ownProjectMutation(async (req, res) => {
                 issuePayload["labels"] = labels;
             if (fields.assignee)
                 issuePayload["assignees"] = [fields.assignee];
-            const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`, token, { method: "POST", body: JSON.stringify(issuePayload), headers: { "Content-Type": "application/json" } });
+            const resp = await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`, token, { method: "POST", body: JSON.stringify(issuePayload), headers: { "Content-Type": "application/json" } }).catch(creationUncertain);
             if (!resp.ok) {
                 const errBody = await resp.json().catch(() => ({}));
-                errors.push(`${itemId}: ${errBody.message || `GitHub API error ${resp.status}`}`);
+                const reason = errBody.message || `GitHub API error ${resp.status}`;
+                errors.push(`${itemId}: ${reason}${resp.status >= 500 ? `. ${CREATION_UNCERTAIN}` : ""}`);
                 continue;
             }
-            const issue = (await resp.json());
+            const issue = (await resp.json().catch(creationUncertain));
+            linked.set(itemId, issue.number);
             if (fields.ghState === "closed") {
                 await ghFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${encodeURIComponent(issue.number)}`, token, { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }).catch(() => undefined);
             }
             await pool.query(`INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, synced_at)
          VALUES ($1, $2, $3, $4, NOW())
-         ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`, [routeParam(req, "id"), itemId, issue.number, issue.html_url]);
+         ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`, [routeParam(req, "id"), itemId, issue.number, issue.html_url]).catch((error) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
             pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
         }
         catch (err) {
@@ -434,16 +477,18 @@ router.patch("/push/:itemId", ownProjectMutation(async (req, res) => {
     if (!access)
         return;
     const itemId = routeParam(req, "itemId");
-    const linkResult = await pool.query(`SELECT issue_number FROM pm_github_item_links WHERE project_id = $1 AND pm_item_id = $2`, [routeParam(req, "id"), itemId]);
-    if (linkResult.rows.length === 0) {
+    const link = (await projectItemLinks(routeParam(req, "id"))).find(row => row.pm_item_id === itemId);
+    const target = link && linkRepo(link);
+    if (!link || !target) {
         res.status(404).json({ error: "No linked GitHub issue for this item" });
         return;
     }
-    const issueNumber = linkResult.rows[0].issue_number;
-    const gh = await requireRepoAndToken(res, routeParam(req, "id"), access.ownerUserId, "No GitHub repo linked");
-    if (!gh)
+    const issueNumber = link.issue_number;
+    // The linked issue stays in its repository when the project is switched to another one.
+    const { owner, repo } = target;
+    const token = await requireGithubToken(res, access.ownerUserId);
+    if (!token)
         return;
-    const { owner, repo, token } = gh;
     const getResult = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
     if (!getResult.ok || !getResult.parsed) {
         res.status(404).json({ error: "Item not found" });
