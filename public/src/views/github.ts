@@ -243,10 +243,13 @@ export function selectAllIssues(checked: boolean): void {
  * Fetches the project's items and their existing issue links, then renders
  * each item as a selectable checkbox annotated with a link to any
  * already-pushed issue and a per-row update control.
+ *
+ * @param keepSelection - whether items that are selected now stay selected.
  */
-export async function loadItemsForPush(): Promise<void> {
+export async function loadItemsForPush(keepSelection = false): Promise<void> {
   const el = document.getElementById('github-push-list');
   if (!el) return;
+  const selected = new Set(keepSelection ? Array.from(el.querySelectorAll<HTMLInputElement>('.gh-push-cb:checked'), cb => cb.dataset['itemId']) : []);
   el.innerHTML = '<div class="loading-state"><div class="loading-spinner"></div></div>';
   try {
     const [itemsData, linksData] = await Promise.all([
@@ -286,6 +289,7 @@ export async function loadItemsForPush(): Promise<void> {
         }).join('')}
       </div>
       <button class="btn btn-primary btn-sm" id="gh-push-btn" onclick="window.__app.pushItemsToGitHub()"><span>Push to GitHub</span></button>`;
+    el.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => { cb.checked = selected.has(cb.dataset['itemId']); });
   } catch(err: unknown) {
     el.innerHTML = `<div style="color:var(--app-status-blocked);font-size:13px">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div>`;
   }
@@ -344,9 +348,7 @@ export async function updateGitHubIssue(itemId: string): Promise<void> {
     toast(`Update failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
   }
   // A failed update can also change the list, for example when the issue was deleted.
-  const selected = new Set(Array.from(document.querySelectorAll<HTMLInputElement>('.gh-push-cb:checked'), cb => cb.dataset['itemId']));
-  await loadItemsForPush();
-  document.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => { cb.checked = selected.has(cb.dataset['itemId']); });
+  await loadItemsForPush(true);
 }
 
 /**

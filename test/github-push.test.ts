@@ -137,18 +137,23 @@ test("Update changes an issue only in the repository the project is linked to", 
 });
 
 test("links follow a renamed repository and a transferred issue", async t => {
-  const { github, id, ...f } = await setupItem(t);
-  await f.push([id]);
+  const github = fakeGithub();
+  const f = await setup(t, 2, github.answer);
+  const [id, other] = f.items as [string, string];
+  await f.push(f.items);
   github.redirects.set("one", "renamed");
   github.issues.add("renamed#1");
   assert.equal((await f.request("PATCH", `push/${id}`)).status, 200, "the project may still use the old name");
-  assert.deepEqual((await f.links()).map(link => [link.issue_url, link.current]), [["https://github.com/Octo/renamed/issues/1", true]]);
-  assert.deepEqual((await f.push([id])).body.pushed, []);
+  assert.deepEqual((await f.links()).map(link => link.issue_url).sort(), [1, 2].map(at => `https://github.com/Octo/renamed/issues/${at}`));
+  assert.ok((await f.links()).every(link => link.current), "links of other items follow the new name too");
+  // Issue 2 is not shown under the new name, so it must not be created again.
+  await f.link("one");
+  assert.match(String(((await f.push([id, other])).body.errors as string[])[1]), /GitHub does not show that issue \(HTTP 404\)/);
 
   github.redirects.set("renamed#1", "two#7");
   github.issues.add("two#7");
   assert.equal((await f.request("PATCH", `push/${id}`)).status, 409);
-  assert.deepEqual((await f.links()).map(link => link.current), [false], "the item can be selected again");
+  assert.equal((await f.links()).find(link => link.pm_item_id === id)!.current, false, "the item can be selected again");
   assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
 });
 
@@ -160,7 +165,7 @@ test("only a deleted issue loses its link", async t => {
     assert.match(String(((await f.push([id])).body.errors as string[])[0]), /GitHub does not show that issue/);
     assert.equal((await f.request("PATCH", `push/${id}`)).status, 502);
   }
-  github.failures.set("one#1", failure(410));
+  github.failures.set("one#1", failure(410, { "x-ratelimit-remaining": "0" }));
   for (const disabled of [failure(404), () => Response.json({ full_name: "Octo/one", has_issues: false })]) {
     github.failures.set("one", disabled);
     assert.equal((await f.push([id])).status, 502);
@@ -190,8 +195,8 @@ test("a request that changed nothing can be repeated with the same key", { timeo
   const first = f.push([id]);
   await started;
   const again = randomUUID(), update = randomUUID();
-  assert.equal((await f.push([id], again)).status, 503, "one push at a time");
-  assert.equal((await f.request("PATCH", `push/${id}`, undefined, update)).status, 503, "no update during a push");
+  assert.equal((await f.push([id], again)).status, 429, "one push at a time");
+  assert.equal((await f.request("PATCH", `push/${id}`, undefined, update)).status, 429, "no update during a push");
   await keyReleased(again);
   await keyReleased(update);
   gate.emit("finish");
@@ -205,6 +210,18 @@ test("a request that changed nothing can be repeated with the same key", { timeo
   assert.equal(writes(f.calls).length, 2);
 });
 
+test("a push that cannot take the lock can be repeated with the same key", { timeout: 60_000 }, async t => {
+  const { id, ...f } = await setupItem(t);
+  const key = randomUUID();
+  const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+  const failing = t.mock.method(pool, "query", ((...args: unknown[]) =>
+    String(args[0]).includes("INSERT INTO pm_github_leases") ? Promise.reject(new Error("no connection")) : query(...args)) as typeof pool.query);
+  assert.equal((await f.push([id], key)).status, 503);
+  failing.mock.restore();
+  await keyReleased(key);
+  assert.equal(((await f.push([id], key)).body.pushed as unknown[]).length, 1);
+});
+
 test("a stopped server blocks a project only until its lock expires", async t => {
   const github = fakeGithub();
   const f = await setup(t, 2, async call => {
@@ -215,7 +232,7 @@ test("a stopped server blocks a project only until its lock expires", async t =>
   const { body } = await f.push(f.items);
   assert.equal((body.pushed as unknown[]).length, 1);
   assert.deepEqual(body.errors, [`${f.items[1]}: not pushed, because another push of this project has started`]);
-  assert.equal((await f.push(f.items)).status, 503);
+  assert.equal((await f.push(f.items)).status, 429);
   await pool.query(`UPDATE pm_github_leases SET expires_at = NOW() - INTERVAL '1 second' WHERE project_id = $1`, [f.projectId]);
   assert.equal(((await f.push(f.items)).body.pushed as unknown[]).length, 1);
 });

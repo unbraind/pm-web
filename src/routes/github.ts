@@ -142,8 +142,8 @@ function issueApiUrl(repository: LinkedRepo, number: number): string {
  * Ask GitHub for the current name of the linked repository.
  *
  * GitHub keeps answering to the old name of a renamed repository, while its
- * issues carry the new one. The project follows the new name, so that issues
- * and repository can be compared by name.
+ * issues carry the new one. The project and all its links to that repository
+ * follow the new name, so that issues and repository can be compared by name.
  *
  * @param projectId - The project linked to the repository.
  * @param gh - The repository as stored in the project, and its token.
@@ -160,6 +160,11 @@ async function resolveRepository(projectId: string, gh: RepoAndToken): Promise<R
     await pool.query(
       `UPDATE pm_projects SET github_owner = $2, github_repo = $3 WHERE id = $1 AND github_owner = $4 AND github_repo = $5`,
       [projectId, owner, repo, gh.owner, gh.repo]
+    );
+    await pool.query(
+      `UPDATE pm_github_item_links SET issue_url = $2 || issue_number
+       WHERE project_id = $1 AND lower(issue_url) = lower($3 || issue_number)`,
+      [projectId, `https://github.com/${name}/issues/`, `https://github.com/${gh.owner}/${gh.repo}/issues/`]
     );
   }
   return { owner, repo, token: gh.token };
@@ -192,7 +197,7 @@ async function locateLinkedIssue(projectId: string, itemId: string, link: ItemLi
     );
     return isLinkIn({ issue_url: issue.html_url }, gh) ? issue : "elsewhere";
   }
-  const isLimited = resp.status === 429 || resp.headers.has("retry-after") || resp.headers.get("x-ratelimit-remaining") === "0";
+  const isLimited = resp.status === 429 || (resp.status === 403 && (resp.headers.has("retry-after") || resp.headers.get("x-ratelimit-remaining") === "0"));
   if (resp.status < 500 && !isLimited) {
     if (!isLinkIn(link, gh)) return "elsewhere";
     if (resp.status === 410) return "deleted";
@@ -232,7 +237,7 @@ async function holdGithubLease(projectId: string, holder: string): Promise<boole
 }
 
 /** Answer a request that changed nothing, so that the same request can be sent again. */
-function refuseUnchanged(res: ExpressResponse, status: 502 | 503, error: string): void {
+function refuseUnchanged(res: ExpressResponse, status: 429 | 502 | 503, error: string): void {
   markIdempotencyPreCommitFailure(res);
   res.status(status).json({ error });
 }
@@ -253,7 +258,10 @@ async function withGithubIssues(
 ): Promise<void> {
   const holder = randomUUID();
   const extend = () => holdGithubLease(projectId, holder);
-  if (!await extend()) { refuseUnchanged(res, 503, "Another push or update of this project is still running. Try again when it is finished."); return; }
+  const started = await extend().catch((error: unknown) => { logError("github_lease_error", error); return null; });
+  if (started === null) { refuseUnchanged(res, 503, "The database did not answer. Nothing was changed; try again."); return; }
+  // An offline queue keeps a change that gets 429, while repeated 5xx answers would stop it.
+  if (!started) { refuseUnchanged(res, 429, "Another push or update of this project is still running. Try again when it is finished."); return; }
   try {
     const gh = await resolveRepository(projectId, linked).catch((error: unknown) => { refuseUnchanged(res, 502, errorText(error)); return null; });
     if (gh) await work(gh, extend);
