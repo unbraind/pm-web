@@ -1211,6 +1211,7 @@ export async function orderCertifiedProjectItems(storage: PinnedProjectStorage, 
   await assertPhysicalProjectStorage(storage);
   // Without the project's settings the SDK reads only the built-in item types.
   const { settings } = await readSettingsWithMetadata(storage.tracker);
+  await assertPhysicalProjectStorage(storage);
   const sourceItems = await listAllItemMetadataLight(storage.tracker, settings.item_format,
     resolveItemTypeRegistry(settings, null).type_to_folder, undefined, settings.schema);
   const certifiedById = new Map(result.items.map(item => [item.id, item]));
