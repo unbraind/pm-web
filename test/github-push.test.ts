@@ -4,11 +4,13 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { pool } from "../src/db.ts";
 import { authedFetch, initProjectTracker, seedProject, setupOwnerAppTest, uniqueSlug } from "./helpers/pg-harness.ts";
@@ -43,56 +45,79 @@ async function setup(t: TestContext, count: number, answer: (call: GithubCall, c
     return answer(call, calls.filter(({ method }) => method === "POST").length);
   });
 
-  const request = async (method: string, route: string, body?: unknown) => {
+  const request = async (method: string, route: string, body?: unknown, key?: string) => {
     const response = await authedFetch(server, owner, `/api/projects/${project.id}/github/${route}`, {
-      method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      method, headers: { "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  return { items, calls, link, request, push: (itemIds: string[]) => request("POST", "push", { itemIds }) };
+  const links = async () => (await request("GET", "links")).body.links as { pm_item_id: string; issue_url: string; synced_at: string; current: boolean }[];
+  return { projectId: project.id, items, calls, link, links, request, push: (itemIds: string[], key?: string) => request("POST", "push", { itemIds }, key) };
 }
 
-/** A GitHub with numbered issues per repository, deleted issues (410) and renamed repositories (redirected). */
+/** A GitHub with numbered issues per repository, renamed repositories, transferred issues and fixed error answers. */
 function fakeGithub() {
-  const issues = new Map<string, "open" | "deleted">();
-  const renamed = new Map<string, string>();
+  const issues = new Set<string>();
+  const redirects = new Map<string, string>();
+  const failures = new Map<string, () => Response>();
   return {
-    issues, renamed,
+    issues, redirects, failures,
     answer({ method, path: route }: GithubCall): Response {
-      const [, , owner, name, , number] = route.split("/") as [string, string, string, string, string, string?];
-      const repo = renamed.get(name) ?? name;
-      const at = number ?? String([...issues.keys()].filter(key => key.startsWith(`${repo}#`)).length + 1);
-      if (method === "POST") issues.set(`${repo}#${at}`, "open");
-      const state = issues.get(`${repo}#${at}`);
-      if (state !== "open") return Response.json({ message: "No issue" }, { status: state === "deleted" ? 410 : 404 });
-      return Response.json({ number: Number(at), html_url: `https://github.com/${owner.toUpperCase()}/${repo}/issues/${at}`, state });
+      const [, , , name, , number] = route.split("/") as [string, string, string, string, string, string?];
+      const repo = redirects.get(name) ?? name;
+      const failed = failures.get(number ? `${repo}#${number}` : repo);
+      if (failed) return failed();
+      if (method === "GET" && !number) return Response.json({ full_name: `Octo/${repo}`, has_issues: true });
+      const created = `${repo}#${[...issues].filter(key => key.startsWith(`${repo}#`)).length + 1}`;
+      if (method === "POST") issues.add(created);
+      const key = method === "POST" ? created : redirects.get(`${repo}#${number}`) ?? `${repo}#${number}`;
+      if (!issues.has(key)) return Response.json({ message: "Not Found" }, { status: 404 });
+      return Response.json({ number: Number(key.split("#")[1]), html_url: `https://github.com/Octo/${key.replace("#", "/issues/")}`, state: "open" });
     },
   };
+}
+
+/** A GitHub error answer. */
+const failure = (status: number, headers: Record<string, string> = {}) => () => Response.json({ message: "Refused" }, { status, headers });
+
+/** Start the app with one item and a GitHub that behaves normally. */
+async function setupItem(t: TestContext) {
+  const github = fakeGithub();
+  const f = await setup(t, 1, github.answer);
+  return { ...f, github, id: f.items[0]! };
+}
+
+/** Wait until the app has released a request key, which happens shortly after its answer. */
+async function keyReleased(key: string): Promise<void> {
+  while ((await pool.query(`SELECT 1 FROM pm_idempotency_keys WHERE idempotency_key = $1`, [key])).rowCount) await delay(20);
 }
 
 /** The changing requests that reached GitHub. */
 const writes = (calls: GithubCall[]) => calls.filter(({ method }) => method !== "GET").map(({ method, path: route }) => `${method} ${route}`);
 
 test("an item gets one issue per repository, also for shorthand and repeated ids", async t => {
-  const github = fakeGithub();
-  const f = await setup(t, 1, github.answer);
+  const f = await setup(t, 1, fakeGithub().answer);
   const [id] = f.items as [string];
   const shorthand = id.slice(id.indexOf("-") + 1);
   const first = await f.push([shorthand, id, shorthand]);
-  assert.deepEqual(first.body.pushed, [{ pmItemId: id, issueNumber: 1, issueUrl: "https://github.com/OCTO/one/issues/1" }]);
-  assert.deepEqual(first.body.errors, []);
+  assert.deepEqual(first.body, { pushed: [{ pmItemId: id, issueNumber: 1, issueUrl: "https://github.com/Octo/one/issues/1" }], errors: [], total: 3 });
+  const [link] = await f.links();
   assert.deepEqual((await f.push([shorthand])).body.errors, [`${id}: already linked to #1; use Update to change that issue`]);
-  assert.deepEqual(writes(f.calls), ["POST /repos/octo/one/issues"]);
+  assert.deepEqual(await f.links(), [link], "a refused push does not count as synced");
+  assert.deepEqual(writes(f.calls), ["POST /repos/Octo/one/issues"]);
   assert.ok(f.calls.every(call => call.signal instanceof AbortSignal), "every GitHub request has a time limit");
+
+  // Older versions stored the id as it was sent.
+  await pool.query(`UPDATE pm_github_item_links SET pm_item_id = $1 WHERE project_id = $2`, [shorthand, f.projectId]);
+  assert.deepEqual((await f.push([id])).body.pushed, []);
+  assert.equal((await f.links())[0]!.pm_item_id, id);
   assert.equal((await f.request("PATCH", `push/${shorthand}`)).status, 200);
-  assert.equal(writes(f.calls).at(-1), "PATCH /repos/octo/one/issues/1");
+  assert.equal(writes(f.calls).at(-1), "PATCH /repos/Octo/one/issues/1");
 });
 
 test("Update changes an issue only in the repository the project is linked to", async t => {
-  const github = fakeGithub();
-  const f = await setup(t, 1, github.answer);
-  const [id] = f.items as [string];
-  const current = async () => ((await f.request("GET", "links")).body.links as { current: boolean }[]).map(link => link.current);
+  const { github, id, ...f } = await setupItem(t);
+  const current = async () => (await f.links()).map(link => link.current);
   await f.push([id]);
   assert.deepEqual(await current(), [true]);
 
@@ -102,47 +127,54 @@ test("Update changes an issue only in the repository the project is linked to", 
   assert.deepEqual(await current(), [false]);
   const refused = await f.request("PATCH", `push/${id}`);
   assert.equal(refused.status, 409);
-  assert.match(String(refused.body.error), /OCTO\/one\/issues\/1 is not in octo\/two/);
-  assert.deepEqual(writes(f.calls), ["POST /repos/octo/one/issues"]);
+  assert.match(String(refused.body.error), /not in Octo\/two/);
+  assert.deepEqual(writes(f.calls), ["POST /repos/Octo/one/issues"]);
 
-  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
+  github.failures.set("one#1", failure(403));
+  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1, "the new repository does not depend on access to the old one");
   assert.deepEqual(await current(), [true]);
-  assert.equal(writes(f.calls).at(-1), "POST /repos/octo/two/issues");
+  assert.equal(writes(f.calls).at(-1), "POST /repos/Octo/two/issues");
 });
 
-test("a renamed repository keeps its links, and a deleted issue can be pushed again", async t => {
-  const github = fakeGithub();
-  const f = await setup(t, 2, github.answer);
-  await f.push(f.items);
-  github.renamed.set("one", "new-name");
-  for (const at of [1, 2]) github.issues.set(`new-name#${at}`, "open");
-  await f.link("new-name");
-  const again = await f.push(f.items);
-  assert.deepEqual(again.body.pushed, [], "GitHub redirects the old name to the same issues");
-  assert.ok(((await f.request("GET", "links")).body.links as { issue_url: string; current: boolean }[]).every(link => link.current && link.issue_url.includes("/new-name/")));
-
-  github.issues.set("new-name#1", "deleted").set("new-name#2", "deleted");
-  assert.equal((await f.request("PATCH", `push/${f.items[0]}`)).status, 410);
-  assert.equal(((await f.request("GET", "links")).body.links as unknown[]).length, 1, "only the link of the updated item is removed");
-  assert.equal(((await f.push(f.items)).body.pushed as unknown[]).length, 2);
-});
-
-test("an issue that GitHub does not show is neither replaced nor changed", async t => {
-  const github = fakeGithub();
-  const f = await setup(t, 1, github.answer);
-  const [id] = f.items as [string];
+test("links follow a renamed repository and a transferred issue", async t => {
+  const { github, id, ...f } = await setupItem(t);
   await f.push([id]);
-  github.issues.delete("one#1");
-  assert.match(String(((await f.push([id])).body.errors as string[])[0]), /GitHub does not show that issue \(HTTP 404\)/);
-  assert.equal((await f.request("PATCH", `push/${id}`)).status, 502);
-  assert.equal(writes(f.calls).length, 1);
-  await f.link("two");
-  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1, "a lost old repository does not block the new one");
-  await pool.query(`UPDATE pm_github_item_links SET issue_url = 'unknown' WHERE pm_item_id = $1`, [id]);
+  github.redirects.set("one", "renamed");
+  github.issues.add("renamed#1");
+  assert.equal((await f.request("PATCH", `push/${id}`)).status, 200, "the project may still use the old name");
+  assert.deepEqual((await f.links()).map(link => [link.issue_url, link.current]), [["https://github.com/Octo/renamed/issues/1", true]]);
+  assert.deepEqual((await f.push([id])).body.pushed, []);
+
+  github.redirects.set("renamed#1", "two#7");
+  github.issues.add("two#7");
   assert.equal((await f.request("PATCH", `push/${id}`)).status, 409);
+  assert.deepEqual((await f.links()).map(link => link.current), [false], "the item can be selected again");
+  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
 });
 
-test("a second push of the same project is refused while the first one runs", async t => {
+test("only a deleted issue loses its link", async t => {
+  const { github, id, ...f } = await setupItem(t);
+  await f.push([id]);
+  for (const answer of [failure(404), failure(502), failure(403, { "x-ratelimit-remaining": "0" })]) {
+    github.failures.set("one#1", answer);
+    assert.match(String(((await f.push([id])).body.errors as string[])[0]), /GitHub does not show that issue/);
+    assert.equal((await f.request("PATCH", `push/${id}`)).status, 502);
+  }
+  github.failures.set("one#1", failure(410));
+  for (const disabled of [failure(404), () => Response.json({ full_name: "Octo/one", has_issues: false })]) {
+    github.failures.set("one", disabled);
+    assert.equal((await f.push([id])).status, 502);
+    assert.equal((await f.request("PATCH", `push/${id}`)).status, 502);
+  }
+  assert.equal((await f.links()).length, 1);
+  github.failures.delete("one");
+  assert.equal((await f.request("PATCH", `push/${id}`)).status, 410);
+  assert.deepEqual(await f.links(), []);
+  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
+  assert.equal(writes(f.calls).length, 2);
+});
+
+test("a request that changed nothing can be repeated with the same key", { timeout: 60_000 }, async t => {
   const github = fakeGithub();
   const gate = new EventEmitter();
   const f = await setup(t, 1, async call => {
@@ -153,14 +185,39 @@ test("a second push of the same project is refused while the first one runs", as
     }
     return github.answer(call);
   });
+  const [id] = f.items as [string];
   const started = once(gate, "started");
-  const first = f.push(f.items);
+  const first = f.push([id]);
   await started;
-  assert.equal((await f.push(f.items)).status, 409);
+  const again = randomUUID(), update = randomUUID();
+  assert.equal((await f.push([id], again)).status, 503, "one push at a time");
+  assert.equal((await f.request("PATCH", `push/${id}`, undefined, update)).status, 503, "no update during a push");
+  await keyReleased(again);
+  await keyReleased(update);
   gate.emit("finish");
   assert.equal(((await first).body.pushed as unknown[]).length, 1);
-  assert.deepEqual((await f.push(f.items)).body.pushed, []);
-  assert.equal(writes(f.calls).length, 1);
+  assert.deepEqual((await f.push([id], again)).body.errors, [`${id}: already linked to #1; use Update to change that issue`]);
+  github.failures.set("one#1", failure(503));
+  assert.equal((await f.request("PATCH", `push/${id}`, undefined, update)).status, 502);
+  github.failures.clear();
+  await keyReleased(update);
+  assert.equal((await f.request("PATCH", `push/${id}`, undefined, update)).status, 200);
+  assert.equal(writes(f.calls).length, 2);
+});
+
+test("a stopped server blocks a project only until its lock expires", async t => {
+  const github = fakeGithub();
+  const f = await setup(t, 2, async call => {
+    // Another server takes over while the first item is created.
+    if (call.method === "POST") await pool.query(`UPDATE pm_github_leases SET holder = gen_random_uuid() WHERE project_id = $1`, [f.projectId]);
+    return github.answer(call);
+  });
+  const { body } = await f.push(f.items);
+  assert.equal((body.pushed as unknown[]).length, 1);
+  assert.deepEqual(body.errors, [`${f.items[1]}: not pushed, because another push of this project has started`]);
+  assert.equal((await f.push(f.items)).status, 503);
+  await pool.query(`UPDATE pm_github_leases SET expires_at = NOW() - INTERVAL '1 second' WHERE project_id = $1`, [f.projectId]);
+  assert.equal(((await f.push(f.items)).body.pushed as unknown[]).length, 1);
 });
 
 test("a push says when GitHub may have created an issue without a saved link", async t => {
@@ -171,7 +228,7 @@ test("a push says when GitHub may have created an issue without a saved link", a
     () => Response.json({ message: "Validation Failed" }, { status: 422 }),
     () => Response.json({ number: 9 }, { status: 201 }),
   ];
-  const f = await setup(t, answers.length, (_call, creates) => answers[creates - 1]!());
+  const f = await setup(t, answers.length, (call, creates) => call.method === "POST" ? answers[creates - 1]!() : fakeGithub().answer(call));
   const { body } = await f.push(f.items);
   assert.deepEqual(body.pushed, []);
   const errors = body.errors as string[];
@@ -179,7 +236,7 @@ test("a push says when GitHub may have created an issue without a saved link", a
   for (const at of [0, 1, 2]) assert.match(errors[at]!, uncertain);
   assert.equal(errors[3], `${f.items[3]}: Validation Failed`);
   assert.match(errors[4]!, /GitHub issue #9 was created, but its link could not be saved/);
-  assert.equal(f.calls.length, answers.length, "no create request is repeated");
+  assert.equal(writes(f.calls).length, answers.length, "no create request is repeated");
 });
 
 test("Update refuses unknown items and items without a linked issue", async t => {
@@ -187,5 +244,5 @@ test("Update refuses unknown items and items without a linked issue", async t =>
   assert.equal((await f.request("PATCH", `push/${f.items[0]}`)).status, 404);
   assert.equal((await f.request("PATCH", "push/unknown")).status, 404);
   assert.match(String(((await f.push(["unknown"])).body.errors as string[])[0]), /unknown: item not found/);
-  assert.equal(f.calls.length, 0);
+  assert.deepEqual(writes(f.calls), []);
 });

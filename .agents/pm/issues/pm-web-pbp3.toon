@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[2]: github,push
 created_at: "2026-12-25T23:25:00.970Z"
-updated_at: "2026-12-25T23:36:02.418Z"
+updated_at: "2026-12-25T23:48:47.557Z"
 deadline: "2027-01-01T23:25:00.970Z"
 closed_at: "2026-12-25T23:25:08.191Z"
 completed_at: "2026-12-25T23:25:08.191Z"
@@ -15,7 +15,7 @@ estimated_minutes: 90
 acceptance_criteria: An item gets one issue per repository. Update changes only an issue in the linked repository. A lost answer says that GitHub may have created the issue.
 severity: high
 repro_steps: "Link a repository, load the push list, select All and push twice. Then link another repository and press Update."
-resolution: Push and Update ask GitHub where the linked issue is now. A deleted issue can be pushed again. A database lock allows one push per project.
+resolution: Push and Update ask GitHub for the current name of the linked repository and for the linked issue before they change anything. An expiring database entry allows one push or update per project at a time.
 expected_result: "One issue per item, and Update changes the issue shown next to the item."
 actual_result: "New tests with the real app, database and tracker pass and fail on the old code. A browser check confirms the selection."
 component: github

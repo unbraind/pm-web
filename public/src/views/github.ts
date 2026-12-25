@@ -343,8 +343,10 @@ export async function updateGitHubIssue(itemId: string): Promise<void> {
   } catch(err: unknown) {
     toast(`Update failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
   }
-  // A failed update can also change the list: the link of a deleted issue is removed.
-  void loadItemsForPush();
+  // A failed update can also change the list, for example when the issue was deleted.
+  const selected = new Set(Array.from(document.querySelectorAll<HTMLInputElement>('.gh-push-cb:checked'), cb => cb.dataset['itemId']));
+  await loadItemsForPush();
+  document.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => { cb.checked = selected.has(cb.dataset['itemId']); });
 }
 
 /**
