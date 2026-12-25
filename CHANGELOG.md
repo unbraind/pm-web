@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Graph neighbors GET activates extension code for view-only collaborators ([pm-web-24fc](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-24fc.toon))
+- Project graph fails for projects with a custom item type ([pm-web-graph-custom-types](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-graph-custom-types.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Dependencies
