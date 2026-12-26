@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Pushing items to GitHub again creates duplicate issues ([pm-web-pbp3](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-pbp3.toon))
 - Graph neighbors GET activates extension code for view-only collaborators ([pm-web-24fc](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-24fc.toon))
 - Project graph fails for projects with a custom item type ([pm-web-graph-custom-types](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-graph-custom-types.toon))
 

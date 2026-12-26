@@ -101,6 +101,13 @@ CREATE TABLE IF NOT EXISTS pm_github_item_links (
 );
 CREATE INDEX IF NOT EXISTS pm_github_item_links_project ON pm_github_item_links(project_id);
 
+-- One row while a request changes the GitHub issues of a project.
+CREATE TABLE IF NOT EXISTS pm_github_leases (
+  project_id UUID PRIMARY KEY REFERENCES pm_projects(id) ON DELETE CASCADE,
+  holder UUID NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
 -- Idempotency keys: one row per (account, key) recording the outcome of a
 -- mutating request that carried that key, so a retry after an ambiguous (lost)
 -- response replays the stored outcome instead of re-executing. A NULL

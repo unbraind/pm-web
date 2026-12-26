@@ -1,0 +1,22 @@
+id: pm-web-erhr
+title: GitHub links confuse two repositories that used the same name
+description: "A link stores the address of its issue. If a repository is renamed and another repository takes the old name, the stored address of an old link points to the other repository. After the project is linked to that repository, the old links look current, and Update changes the issue with the same number there. GitHub repositories have a permanent id that a link could store."
+type: Issue
+status: open
+priority: 3
+tags[2]: github,push
+created_at: "2026-12-26T00:18:04.822Z"
+updated_at: "2026-12-26T00:18:04.822Z"
+deadline: "2027-01-25T00:18:04.822Z"
+assignee: claude-orchestrator
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: A link to one repository never counts as current for another one with the same name.
+severity: low
+repro_steps: "Push an item to octo/one, rename octo/one, create a new octo/one with an issue 1, link the project to it and press Update."
+expected_result: "Update refuses, because the linked issue is in the renamed repository."
+actual_result: Update changes issue 1 of the new repository.
+component: github
+files[1]{path,scope}:
+  src/routes/github.ts,project
+body: Found in the review of pull request 474. The problem is older than that change and needs a reused repository name.

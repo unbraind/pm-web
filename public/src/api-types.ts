@@ -525,6 +525,15 @@ export interface GitHubIssuesResponse {
   error?: string;
 }
 
+/** A pm item's GitHub issue from `GET /api/projects/:id/github/links` — see src/routes/github.ts. */
+export interface GitHubItemLink {
+  pm_item_id: string;
+  issue_number: number;
+  issue_url: string;
+  /** Whether the issue is in the repository the project is linked to now. */
+  current: boolean;
+}
+
 /** A pushed item from `POST /api/projects/:id/github/push` — see src/routes/github.ts. */
 export interface GitHubPushedItem {
   pmItemId: string;

@@ -7,7 +7,7 @@ import { escHtml, resetButton, showError } from '../utils.js';
 import { confirmDialog } from '../components/modals.js';
 import { toast } from '../components/toast.js';
 import { loadItemsBadge } from './projects.js';
-import type { GitHubImportResponse, GitHubIssuesResponse, GitHubIssueRow, GitHubPushResponse, GitHubRepoResponse, ListResponse } from '../api-types.js';
+import type { GitHubImportResponse, GitHubIssuesResponse, GitHubIssueRow, GitHubItemLink, GitHubPushResponse, GitHubRepoResponse, ListResponse } from '../api-types.js';
 
 /** Renders a styled result box with a title header and inner HTML body, used
  * by the push and import result displays. */
@@ -243,15 +243,18 @@ export function selectAllIssues(checked: boolean): void {
  * Fetches the project's items and their existing issue links, then renders
  * each item as a selectable checkbox annotated with a link to any
  * already-pushed issue and a per-row update control.
+ *
+ * @param keepSelection - whether items that are selected now stay selected.
  */
-export async function loadItemsForPush(): Promise<void> {
+export async function loadItemsForPush(keepSelection = false): Promise<void> {
   const el = document.getElementById('github-push-list');
   if (!el) return;
+  const selected = new Set(keepSelection ? Array.from(el.querySelectorAll<HTMLInputElement>('.gh-push-cb:checked'), cb => cb.dataset['itemId']) : []);
   el.innerHTML = '<div class="loading-state"><div class="loading-spinner"></div></div>';
   try {
     const [itemsData, linksData] = await Promise.all([
       api<ListResponse>('GET', `/projects/${state.currentProject!.id}/pm/list-all?limit=200`),
-      api('GET', `/projects/${state.currentProject!.id}/github/links`) as Promise<{ links?: Array<{ pm_item_id: string; issue_number: number; issue_url: string }> }>,
+      api('GET', `/projects/${state.currentProject!.id}/github/links`) as Promise<{ links?: GitHubItemLink[] }>,
     ]);
     const items = itemsData.items || [];
     const links = linksData.links || [];
@@ -276,7 +279,7 @@ export async function loadItemsForPush(): Promise<void> {
           const updateBtn = link ? `<button class="btn btn-ghost btn-sm" style="font-size:10px;padding:2px 6px" onclick="window.__app.updateGitHubIssue('${escHtml(i.id)}')">Update</button>` : '';
           return `
           <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:var(--app-bg-card2);border:1px solid ${link ? 'var(--pm-graphite,var(--pm-stamp))' : 'var(--app-border)'};border-radius:var(--app-radius);cursor:pointer;transition:none">
-            <input type="checkbox" class="gh-push-cb" data-item-id="${escHtml(i.id)}" style="margin-top:2px;accent-color:var(--app-accent)">
+            <input type="checkbox" class="gh-push-cb" data-item-id="${escHtml(i.id)}"${link?.current ? ' disabled title="Already on GitHub. Use Update to change the issue."' : ''} style="margin-top:2px;accent-color:var(--app-accent)">
             <div style="flex:1;min-width:0">
               <div style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(i.title||i.id)}</div>
               <div style="font-size:11px;color:var(--app-text-muted);margin-top:1px">${escHtml(i.id)} · ${escHtml(i.type||'Task')} · ${escHtml(i.status||'open')}${linkedBadge}</div>
@@ -286,18 +289,20 @@ export async function loadItemsForPush(): Promise<void> {
         }).join('')}
       </div>
       <button class="btn btn-primary btn-sm" id="gh-push-btn" onclick="window.__app.pushItemsToGitHub()"><span>Push to GitHub</span></button>`;
+    el.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => { cb.checked = selected.has(cb.dataset['itemId']); });
   } catch(err: unknown) {
     el.innerHTML = `<div style="color:var(--app-status-blocked);font-size:13px">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div>`;
   }
 }
 
 /**
- * Checks or unchecks every push-candidate item checkbox in the export list.
+ * Checks or unchecks every push-candidate item checkbox in the export list,
+ * leaving out items that already have an issue in the linked repository.
  *
  * @param checked - whether to check or clear the boxes.
  */
 export function selectAllPushItems(checked: boolean): void {
-  document.querySelectorAll('.gh-push-cb').forEach(cb => { (cb as HTMLInputElement).checked = checked; });
+  document.querySelectorAll('.gh-push-cb:not(:disabled)').forEach(cb => { (cb as HTMLInputElement).checked = checked; });
 }
 
 /**
@@ -339,10 +344,11 @@ export async function updateGitHubIssue(itemId: string): Promise<void> {
   try {
     const data = await api('PATCH', `/projects/${state.currentProject!.id}/github/push/${encodeURIComponent(itemId)}`) as { ok?: boolean; issueNumber?: number; issueUrl?: string };
     toast(`Updated GitHub issue #${data.issueNumber}`, 'success');
-    loadItemsForPush();
   } catch(err: unknown) {
     toast(`Update failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
   }
+  // A failed update can also change the list, for example when the issue was deleted.
+  await loadItemsForPush(true);
 }
 
 /**
