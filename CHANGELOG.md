@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Raise the coverage floor to what the tests reach ([pm-web-raise-coverage-floor](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-raise-coverage-floor.toon))
+
 ## 2026.12.26 - 2026-12-26
 
 ### Fixed

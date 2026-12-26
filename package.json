@@ -195,10 +195,10 @@
       "test/*.test.ts"
     ],
     "thresholds": {
-      "statements": 92.07,
-      "lines": 92.07,
-      "branches": 80.5,
-      "functions": 94.59
+      "statements": 95.4,
+      "lines": 95.4,
+      "branches": 87.6,
+      "functions": 97.8
     },
     "ignore": []
   },
