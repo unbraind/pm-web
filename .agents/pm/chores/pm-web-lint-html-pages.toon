@@ -1,0 +1,20 @@
+id: pm-web-lint-html-pages
+title: Name the HTML pages that the lint policy may keep
+description: The next pm-ops release refuses authored JavaScript and HTML in its lint gate (ops-typescript-only-gate). The five pages in public are real HTML and need an exemption before the update arrives.
+type: Chore
+status: closed
+priority: 2
+tags[1]: lint
+created_at: "2026-12-26T23:27:57.678Z"
+updated_at: "2026-12-26T23:28:01.731Z"
+closed_at: "2026-12-26T23:28:01.711Z"
+completed_at: "2026-12-26T23:28:01.711Z"
+author: claude-orchestrator
+acceptance_criteria: The lint gate passes with the current and the next pm-ops
+resolution: scripts/lint.ts passes public/*.html as an exemption
+expected_result: No red update
+actual_result: Lint passes with the installed pm-ops and with the build of the new rule; without the exemption that build reports the five pages
+files[1]{path,scope}:
+  scripts/lint.ts,project
+close_reason: The pages are exempt
+body: ""
