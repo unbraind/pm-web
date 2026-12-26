@@ -157,14 +157,14 @@ async function resolveRepository(projectId: string, gh: RepoAndToken): Promise<R
   if (!hasIssues) throw new Error(`Issues are disabled in ${name}`);
   const [owner, repo] = name.split("/") as [string, string];
   if (name !== `${gh.owner}/${gh.repo}`) {
+    // One statement, so that a failure cannot rename the project without its links.
     await pool.query(
-      `UPDATE pm_projects SET github_owner = $2, github_repo = $3 WHERE id = $1 AND github_owner = $4 AND github_repo = $5`,
-      [projectId, owner, repo, gh.owner, gh.repo]
-    );
-    await pool.query(
-      `UPDATE pm_github_item_links SET issue_url = $2 || issue_number
-       WHERE project_id = $1 AND lower(issue_url) = lower($3 || issue_number)`,
-      [projectId, `https://github.com/${name}/issues/`, `https://github.com/${gh.owner}/${gh.repo}/issues/`]
+      `WITH project AS (
+         UPDATE pm_projects SET github_owner = $2, github_repo = $3 WHERE id = $1 AND github_owner = $4 AND github_repo = $5 RETURNING id
+       )
+       UPDATE pm_github_item_links AS link SET issue_url = $6 || link.issue_number
+       FROM project WHERE link.project_id = project.id AND lower(link.issue_url) = lower($7 || link.issue_number)`,
+      [projectId, owner, repo, gh.owner, gh.repo, `https://github.com/${name}/issues/`, `https://github.com/${gh.owner}/${gh.repo}/issues/`]
     );
   }
   return { owner, repo, token: gh.token };
