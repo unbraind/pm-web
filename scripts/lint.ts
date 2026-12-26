@@ -3,4 +3,5 @@
  */
 import { runLintGate } from "pm-ops/eslint";
 
-process.exitCode = await runLintGate();
+// The browser app and the legal texts are served as HTML pages. The policy refuses any other authored HTML.
+process.exitCode = await runLintGate({ ignores: ["public/*.html"] });
