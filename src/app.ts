@@ -1,3 +1,4 @@
+import { localBoardAccess, type LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
@@ -139,6 +140,8 @@ export interface CreateAppDeps {
    * are down — the exact failure this handler was written to close.
    */
   readonly health?: HealthProbeDeps;
+  /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
+  readonly localBoard?: LocalBoard | null;
   /** Override the project-work deadline for a controlled embedding. */
   readonly projectWorkTimeoutMs?: number;
 }
@@ -181,6 +184,8 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   // against.
   const limiters = createTierLimiters(process.env);
 
+  // First, so that the secret address of a local board never reaches the request log.
+  if (deps?.localBoard) app.use(localBoardAccess(deps.localBoard));
   app.use(requestLogging());
   app.use(projectWork.middleware());
   app.use(express.json({ limit: "1mb" }));

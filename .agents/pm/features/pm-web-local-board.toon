@@ -1,0 +1,20 @@
+id: pm-web-local-board
+title: pm web local opens a board for the current tracker without a database
+description: "A newcomer who wants to see a tracker as a board had to run a PostgreSQL server, set a secret and create an account. pm web local starts the same interface for the tracker of the current folder with one command. PostgreSQL runs inside the process and in memory (PGlite), a secret address signs the browser in, and only this computer can reach the server. Items stay in the tracker."
+type: Feature
+status: in_progress
+priority: 1
+tags[3]: growth,local,onboarding
+created_at: "2026-12-27T07:02:01.597Z"
+updated_at: "2026-12-27T07:02:04.146Z"
+assignee: claude-orchestrator
+claim_principal: claude-orchestrator
+author: claude-orchestrator
+acceptance_criteria: "One command in a project folder prints an address that shows the items of its tracker; no database server, account or setting is needed; no request on the board can delete or replace the project folder; the server listens on 127.0.0.1 only and refuses foreign host names and wrong tokens; nothing is left behind after Ctrl+C; actions that make no sense locally are hidden and refused; README and tests cover it on Linux and Windows"
+comments[1]{created_at,author,text}:
+  "2026-12-27T07:02:04.146Z",claude-orchestrator,"Prototype on branch feat/local-board, 2026-12-27: works from the packed package (ready in 5.6 s, 303 sign-in, item list, project folder intact after a refused delete, clean stop). The projects root holds only a link to the workspace, so the storage layer never deletes through it. Open: redirect to the board instead of the project list; tell the interface through /api/ui-config that it is local and hide New project, delete, Groups, Shared with Me, account settings and Sign out; unit tests for local-database, local-board and local-start; a test that tries to delete the project; README; Windows; 547 MB of memory, 27 MB dependency."
+files[3]{path,scope}:
+  src/local-board.ts,project
+  src/local-database.ts,project
+  src/local-start.ts,project
+body: ""

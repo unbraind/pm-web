@@ -15,6 +15,8 @@ import { registerInboxCommands } from './decision-commands.js';
 export { DecisionInboxError, listDecisionInbox, readDecisionInboxSnapshot, requestDecision, respondToDecision } from './services/decision-inbox.js';
 // pm-web — Extension wrapper for the pm-web server
 // This file registers the web server as a pm extension command.
+import { prepareLocalBoard } from "./local-board.js";
+import { runLocalBoard } from "./local-start.js";
 import { startDetached } from "./detached-start.js";
 import { checkDatabase } from "./database-check.js";
 import { integerSetting, startupConfigIssues } from "./startup-config.js";
@@ -334,6 +336,46 @@ export default defineExtension({
                     });
                 });
                 return { status: "stopped", port: Number(port) };
+            },
+        });
+        // -----------------------------------------------------------------------
+        // Command: pm web local [--port <port>]
+        // -----------------------------------------------------------------------
+        api.registerCommand({
+            name: "web local",
+            description: "Open a board for the tracker of this folder. It needs no database and no account.",
+            intent: "show the current tracker as a board in the browser",
+            examples: ["pm web local", "pm web local --port 8080"],
+            flags: [
+                { long: "--port", value_name: "port", description: "Port to listen on (default: 4000 or PORT env var; 0 picks a free one)" },
+            ],
+            async run(ctx) {
+                const port = resolvePort(ctx.options);
+                try {
+                    integerSetting(port, "--port / PORT", 0, 65535);
+                }
+                catch (error) {
+                    throw new CommandError(error.message, 2);
+                }
+                const moduleUrl = new URL(import.meta.url);
+                const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
+                ensureRuntimeDependencies();
+                let prepared;
+                try {
+                    prepared = prepareLocalBoard(ctx.pm_root, process.env.PM_AUTHOR?.trim() || os.userInfo().username);
+                }
+                catch (error) {
+                    throw new CommandError(error.message, 3);
+                }
+                try {
+                    return await runLocalBoard(serverPath, port, prepared);
+                }
+                catch (error) {
+                    throw new CommandError(error.message);
+                }
+                finally {
+                    prepared.remove();
+                }
             },
         });
         // -----------------------------------------------------------------------

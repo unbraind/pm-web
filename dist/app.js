@@ -1,3 +1,4 @@
+import { localBoardAccess } from "./local-board.js";
 import { authorizeStoredReplay } from './idempotency-access.js';
 import express from "express";
 import cookieParser from "cookie-parser";
@@ -143,6 +144,9 @@ export function createApp(deps) {
     // src/rate-limit.ts for the per-tier limits and the abuse each protects
     // against.
     const limiters = createTierLimiters(process.env);
+    // First, so that the secret address of a local board never reaches the request log.
+    if (deps?.localBoard)
+        app.use(localBoardAccess(deps.localBoard));
     app.use(requestLogging());
     app.use(projectWork.middleware());
     app.use(express.json({ limit: "1mb" }));

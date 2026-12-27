@@ -3,6 +3,7 @@ import { logEvent, logError } from "./observability.js";
 import { realtimeHealth } from "./services/realtime-observability.js";
 import { initSchema, pool } from "./db.js";
 import { createApp, readPackageVersion } from "./app.js";
+import { localBoard, registerLocalBoard } from "./local-board.js";
 import { projectsRoot } from "./services/pm-runner.js";
 import { cleanupStaleClients, closeAllSSEClients, deliverProjectEvent } from "./services/sse.js";
 import { startRealtimeBus } from "./services/realtime-bus.js";
@@ -22,7 +23,9 @@ const PORT = parseInt(process.env.PORT || "4000", 10);
 // projects root (probed for writability). Supplying these here is what makes
 // the deployed service report 503 during a Postgres or projects-volume outage
 // instead of the unconditional `ok:true` the route used to return.
+const board = localBoard();
 const app = createApp({
+    localBoard: board,
     health: {
         pool,
         realtime: realtimeHealth,
@@ -33,6 +36,8 @@ const app = createApp({
 // Init DB schema, then start server
 initSchema()
     .then(async () => {
+    if (board)
+        await registerLocalBoard(pool, board);
     /** Background project sources enter the same ownership scope as request-driven fanout. */
     const emit = (projectId, event) => {
         app.withProjectWork(() => deliverProjectEvent(projectId, event));
@@ -44,7 +49,7 @@ initSchema()
     // as the server's 'error' handler), so ignoring the argument turns
     // EADDRINUSE into a false "running" message and a process that idles
     // forever without owning the port.
-    const server = app.listen(PORT, (err) => {
+    const listening = (err) => {
         if (err) {
             logError("bind_error", err);
             process.exit(1);
@@ -53,7 +58,8 @@ initSchema()
         if (process.send && typeof address === "object" && address)
             process.send({ type: "pm-web-listening", port: address.port });
         logEvent("server_started", { port: typeof address === "object" && address ? address.port : PORT });
-    });
+    };
+    const server = board ? app.listen(PORT, "127.0.0.1", listening) : app.listen(PORT, listening);
     server.on("error", (err) => {
         logError("server_error", err);
         process.exit(1);

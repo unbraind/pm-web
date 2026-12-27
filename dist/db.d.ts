@@ -14,7 +14,8 @@ export declare function assertDbConfigured(): void;
  * with a generous default `max`; one client is permanently reserved for the
  * LISTEN/NOTIFY channel, and `PM_WEB_DB_POOL_MAX` tunes capacity for larger
  * multi-user deployments. Query code borrows from this pool rather than
- * opening its own connections.
+ * opening its own connections. A local board uses a database inside this
+ * process instead.
  */
 export declare const pool: import("pg").Pool;
 /**
