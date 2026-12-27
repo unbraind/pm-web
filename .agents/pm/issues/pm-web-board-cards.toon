@@ -1,0 +1,19 @@
+id: pm-web-board-cards
+title: Cards on the board cut off the type and the priority
+description: "On a laptop a card showed the id, the type and the priority as one text that broke at hyphens, so its last line was cut in half. Empty room for a rare note made each card 250 pixels high, and an always empty column for canceled items made the board scroll sideways. The list showed slivers of a second line of tags."
+type: Issue
+status: closed
+priority: 1
+tags[2]: board,ui
+created_at: "2026-12-27T12:36:22.696Z"
+updated_at: "2026-12-27T12:36:25.265Z"
+closed_at: "2026-12-27T12:36:24.436Z"
+completed_at: "2026-12-27T12:36:24.436Z"
+author: claude-orchestrator
+acceptance_criteria: "The type, the priority and whole tags are readable at every width; four columns fit at 1280 pixels; a live change moves no card"
+repro_steps: Open the board at 1280 by 720 pixels with an item id of 20 characters or more
+resolution: The id has its own line and gives way with an ellipsis; the note about a live change lies over the tags for five seconds; the canceled column appears only when it has items; tags show one whole line
+expected_result: Readable cards
+actual_result: "Checked in a browser at 1280 and 390 pixels, light and dark, with a long id and title and with a live change: no card moved and the page is not wider than the screen"
+close_reason: Cards show whole information in less room
+body: ""

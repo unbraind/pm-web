@@ -172,10 +172,17 @@ export function liveFieldValue(field: string, item: LiveRecord): string {
   return Array.isArray(value) ? value.join(', ') : String(value ?? '');
 }
 
+/** Returns the line above a title in parts, so that a long id gives way and the type and the priority stay readable. */
+export function stripMarkup(item: LiveRecord): string {
+  const [id = '', ...kind] = liveFieldValue('strip', item).split(' · ');
+  return `<span class="strip-id">${escHtml(id)}</span><span class="strip-separator"> · </span><span class="strip-kind">${escHtml(kind.join(' · '))}</span>`;
+}
+
 /** Update one readonly value, keeping its node, reserved geometry and neighboring controls. */
 function writeField(field: HTMLElement, item: LiveRecord, value: string): void {
   const name = field.dataset.liveField;
   if (name === 'comments' || name === 'history') reconcileCollection(field, item[name] || []);
+  else if (name === 'strip') field.innerHTML = stripMarkup(item);
   else if (name === 'detailStatus') field.innerHTML = value === 'closed' ? '<span class="closed-stamp">Closed</span>' : statusBadge(value);
   else if (name === 'tags' && field.classList.contains('item-tags')) {
     field.innerHTML = (item.tags || []).map(tag => `<span class="tag">${escHtml(tag)}</span>`).join('');
