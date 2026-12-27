@@ -1,0 +1,13 @@
+id: pm-web-worker-mixed-versions
+title: After a release the worker can serve program files of two versions together
+description: "The service worker answers a request for a program file from its cache and refreshes that one file in the background. After a release, the worker of the old version so replaces its files one by one. If one refresh fails, a new file can import a name that an old file does not have, and the application does not start until the new worker takes over. Any release that adds an export is affected."
+type: Issue
+status: open
+priority: 1
+tags[2]: offline,release
+created_at: "2026-12-27T15:23:06.635Z"
+updated_at: "2026-12-27T15:23:06.635Z"
+author: claude-orchestrator
+acceptance_criteria: A worker serves program files of its own version only; a test replaces one file on the server and still gets the old set; offline use keeps working
+repro_steps: "Open the application, release a version in which one module imports a new name from another, let the refresh of the second file fail, and navigate"
+body: ""

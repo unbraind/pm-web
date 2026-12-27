@@ -78,8 +78,8 @@ export function tickPhysics(nodes: PhysicsNode[], edges: PhysicsEdge[], params: 
 
 /** Most characters of a label on the canvas. */
 export const LABEL_LENGTH = 28;
-/** More nodes than this fit on a screen only at a scale at which nobody reads labels. */
-const LABELLED_NODES = 150;
+/** More nodes than this fit on a screen only at a scale at which nobody reads whole labels. */
+const LABELLED_NODES = 60;
 
 /** Returns the font size of the label below a node. */
 export function labelSize(radius: number): number {
@@ -89,8 +89,10 @@ export function labelSize(radius: number): number {
 /** Returns the room that a node takes with the label below it, as half its width and its reach above and below the centre. */
 export function nodeRoom(node: Pick<PhysicsNode, 'r' | 'label' | 'id'>): { half: number; above: number; below: number } {
   const size = labelSize(node.r);
-  // A letter of the body font is a little more than half as wide as it is high; the canvas has no measure in a worker.
-  const text = Math.min((node.label || node.id).length, LABEL_LENGTH) * size * 0.56 + 8;
+  // A worker cannot measure text. A letter of the body font is a little more than half as wide as it is high, and a
+  // character of a script such as Chinese, or an emoji, is as wide as it is high.
+  const letters = [...(node.label || node.id)].slice(0, LABEL_LENGTH).reduce((sum, letter) => sum + (letter >= '\u1100' ? 1.05 : 0.56), 0);
+  const text = letters * size + 8;
   return { half: Math.max(node.r, text / 2) + 3, above: node.r + 3, below: node.r + size + 11 };
 }
 
@@ -112,7 +114,8 @@ export function separateLabels(nodes: PhysicsNode[]): void {
       if (wide <= 0.01 || high <= 0.01) continue;
       moved = true;
       // Measured in its own room, a pair moves on in the direction in which it lies already, so the layout keeps its shape.
-      const axis = high / height <= wide / width ? 'y' : 'x';
+      // Now and then it takes the other direction, which frees a node that is caught between two pinned ones.
+      const axis = high / height <= wide / width !== round % 40 >= 30 ? 'y' : 'x';
       const step = (axis === 'y' ? (below ? high : -high) : (right ? wide : -wide)) / free;
       if (a.fx === null) a[axis] -= step;
       if (b.fx === null) b[axis] += step;

@@ -458,6 +458,8 @@ export class GraphCanvas {
   /** Animates the camera to frame all visible nodes with padding by setting a fly-to target computed from their bounding box. */
   fitView(): void {
     if (!this.nodes.length) return;
+    // The nodes are about to move, so the view is fitted once more when they have.
+    if (this.settleTimer !== null || this.settleWorker) this.initialFitDone = false;
     const vis = this.filter.visibleNodeIds;
     const ns  = vis ? this.nodes.filter((n) => vis.has(n.id)) : this.nodes;
     if (!ns.length) return;
@@ -483,7 +485,7 @@ export class GraphCanvas {
   }
 
   /** Recompute a settled graph layout immediately, without ambient motion. */
-  togglePhysics(): boolean { this.reheat(); return true; }
+  togglePhysics(): boolean { this.reheat(); this.initialFitDone = false; return true; }
 
   /** Cancel superseded control requests and stop their background computation. */
   private cancelSettle(): void {
@@ -1186,7 +1188,7 @@ export class GraphCanvas {
 
   private drawMinimap(): void {
     // On a phone the picture would cover the graph that it explains.
-    if (this.w < 640) return;
+    if (matchMedia('(max-width: 768px)').matches) return;
     if (this.nodes.length < 3) return;
     const { ctx, w, h } = this;
 
