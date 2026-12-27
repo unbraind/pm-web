@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { escHtml } from '../utils.js';
 import { toast } from '../components/toast.js';
 import { loadItemsBadge } from './projects.js';
-import { parseYamlItems, requestParts } from '../import-file.js';
+import { parseYamlItems, requestParts, sendParts } from '../import-file.js';
 
 /** Renders the export and import panel for the current project: JSON/CSV/YAML export buttons and a file picker for importing a JSON or YAML file. */
 export async function renderExportView(): Promise<void> {
@@ -123,7 +123,7 @@ export async function importData(file: File): Promise<void> {
 
     const items = rawItems.map((item: unknown) => {
       const i = item as Record<string, unknown>;
-      const mapped: Record<string, string> = {
+      const mapped: Record<string, string> & { title: string } = {
         title: String(i['title'] || 'Imported item'),
         type: String(i['type'] || 'Task'),
         priority: String(i['priority'] ?? 3),
@@ -142,21 +142,10 @@ export async function importData(file: File): Promise<void> {
     });
 
     const projectId = state.currentProject.id;
-    let created = 0, failed = 0, stopped = '';
-    for (const part of requestParts(items)) {
-      try {
-        const result = await api('POST', `/projects/${projectId}/pm/import`, { items: part }) as { created?: string[]; errors?: string[] };
-        created += result.created?.length ?? 0;
-        failed += result.errors?.length ?? 0;
-      } catch (err: unknown) {
-        // Items of earlier parts exist already, so the number must reach the user together with the reason.
-        if (created === 0) throw err;
-        stopped = err instanceof Error ? err.message : String(err);
-        break;
-      }
-    }
-    statusEl.innerHTML = `<div style="padding:12px;font-size:13px"><span style="color:var(--app-status-closed)">✓ Imported ${created} items</span>${failed ? `<span style="color:var(--app-status-blocked);margin-left:12px">✗ ${failed} failed</span>` : ''}${stopped ? `<span style="color:var(--app-status-blocked);margin-left:12px">The import stopped after ${created + failed} of ${items.length} items: ${escHtml(stopped)}</span>` : ''}</div>`;
-    toast(stopped ? 'The import is not complete' : `Imported ${created} items`, stopped ? 'error' : 'success');
+    const { complete, lines } = await sendParts(requestParts(items), part => api('POST', `/projects/${projectId}/pm/import`, { items: part }));
+    const [first, ...rest] = lines;
+    statusEl.innerHTML = `<div style="padding:12px;font-size:13px"><div style="color:var(--app-status-closed)">${complete ? '✓ ' : ''}${escHtml(first)}</div>${rest.map(line => `<div style="color:var(--app-status-blocked)">${escHtml(line)}</div>`).join('')}</div>`;
+    toast(complete ? lines[0]! : 'The import is not complete', complete ? 'success' : 'error');
     void loadItemsBadge();
   } catch(err: unknown) {
     statusEl.innerHTML = `<div style="color:var(--app-status-blocked);font-size:13px;padding:12px">Import failed. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div>`;

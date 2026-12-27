@@ -593,6 +593,7 @@ export async function renderItemsView(keepPages = false): Promise<void> {
   // Apply any filters carried in the URL query string (shared/bookmarked link).
   loadFiltersFromUrl();
 
+  shownPath = '';
   el.innerHTML = `
     <div class="page-header">
       <div>

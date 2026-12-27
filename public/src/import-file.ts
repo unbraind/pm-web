@@ -79,20 +79,59 @@ function parseYamlValue(text: string, json: boolean): unknown {
   return v;
 }
 
+/** Most bytes of JSON in one part of an import. */
+const PART_BYTES = 500_000;
+/** Most bytes of JSON in one item. The server accepts 1 MB in one request. */
+const ITEM_BYTES = 1_000_000;
+
 /**
- * Splits items into parts that each fit into one request.
+ * Splits items into parts that each fit into one request; an item larger than a part goes alone.
  *
- * @param items - Items to send.
- * @param limit - Most bytes of JSON in one part. The server accepts 1 MB; an item larger than the limit gets its own part.
+ * @throws When an item is too large for any request, so that nothing is sent before the user knows.
  */
-export function requestParts<Entry>(items: readonly Entry[], limit = 500_000): Entry[][] {
+export function requestParts<Entry extends { title: string }>(items: readonly Entry[]): Entry[][] {
   const parts: Entry[][] = [];
   let size = Infinity;
   for (const item of items) {
     const bytes = new TextEncoder().encode(JSON.stringify(item)).length + 1;
-    if (size + bytes > limit) { parts.push([]); size = 0; }
+    if (bytes > ITEM_BYTES) throw new Error(`"${item.title.slice(0, 80)}" is larger than 1 MB, so nothing was imported.`);
+    if (size + bytes > PART_BYTES) { parts.push([]); size = 0; }
     parts.at(-1)!.push(item);
     size += bytes;
   }
   return parts;
+}
+
+/** What the server says about one part; `queued` when the browser keeps it until the connection is back. */
+export interface PartResult { created?: string[]; errors?: string[]; queued?: boolean }
+
+/**
+ * Sends the parts of an import one after the other and describes what became of the items.
+ *
+ * @param parts - Items from {@link requestParts}.
+ * @param send - Sends one part. A TypeError means that no answer arrived, as with `fetch`.
+ * @returns One sentence per outcome, and whether all items were saved.
+ * @throws What the server answered, if it refused the first part: nothing was saved then.
+ */
+export async function sendParts<Entry>(parts: readonly Entry[][], send: (items: Entry[]) => Promise<PartResult>): Promise<{ complete: boolean; lines: string[] }> {
+  const total = parts.flat().length;
+  let created = 0, failed = 0, waiting = 0, stopped = '';
+  for (const part of parts) {
+    try {
+      const result = await send(part);
+      created += result.created?.length ?? 0;
+      failed += result.errors?.length ?? 0;
+      if (result.queued) waiting += part.length;
+    } catch (error: unknown) {
+      if (error instanceof TypeError) stopped = `The connection broke while ${part.length} more were on their way. Some of these may exist already, so look at the list before you import the rest.`;
+      else if (created + failed + waiting === 0) throw error;
+      else stopped = `The import stopped after ${created + failed + waiting} of ${total} items: ${error instanceof Error ? error.message : String(error)}`;
+      break;
+    }
+  }
+  const lines = [`Imported ${created} item${created === 1 ? '' : 's'}`];
+  if (failed > 0) lines.push(`${failed} failed`);
+  if (waiting > 0) lines.push(`${waiting} wait in this browser until the connection is back. Do not import the file again.`);
+  if (stopped !== '') lines.push(stopped);
+  return { complete: created === total, lines };
 }

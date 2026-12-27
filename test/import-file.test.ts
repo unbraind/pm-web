@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "yaml";
-import { parseYamlItems, requestParts } from "../public/src/import-file.ts";
+import { parseYamlItems, requestParts, sendParts } from "../public/src/import-file.ts";
 import { yamlItems } from "../src/export-yaml.ts";
 
 const texts = ["[draft]", "{a: b}", "true", "no", "null", "~", "123", "0x1F", "1e3", "2026-12-27", "- item", "? key", "*alias", "&anchor", "!tag", "| block", "> fold", "%YAML", "@at", "`tick`",
@@ -73,7 +73,26 @@ test("a large import is sent in parts that the server accepts", () => {
   assert.ok(parts.length > 1);
   assert.deepEqual(parts.flat(), items);
   for (const part of parts) assert.ok(Buffer.byteLength(JSON.stringify({ items: part })) < 1_000_000);
-  assert.deepEqual(requestParts([1, 2]), [[1, 2]]);
-  assert.deepEqual(requestParts(["x".repeat(20), "y"], 10), [["x".repeat(20)], ["y"]], "an item over the limit goes alone");
+  const large = { title: "large", body: "x".repeat(600_000) }, small = { title: "small", body: "" };
+  assert.deepEqual(requestParts([small, large, small]), [[small], [large], [small]], "an item larger than a part goes alone");
   assert.deepEqual(requestParts([]), []);
+  assert.throws(() => requestParts([small, { title: "huge", body: "x".repeat(1_000_000) }]), /"huge" is larger than 1 MB, so nothing was imported/);
+});
+
+test("an import says what became of every item", async () => {
+  const parts = [["a", "b"], ["c"], ["d"]];
+  const send = (...answers: (object | Error)[]) => async () => {
+    const answer = answers.shift()!;
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const saved = (...created: string[]) => ({ created, errors: [] });
+  assert.deepEqual(await sendParts(parts, send(saved("1", "2"), saved("3"), saved("4"))), { complete: true, lines: ["Imported 4 items"] });
+  assert.deepEqual(await sendParts([["a", "b"]], send({ created: ["1"], errors: ["no title"] })), { complete: false, lines: ["Imported 1 item", "1 failed"] });
+  assert.deepEqual(await sendParts(parts, send(saved("1", "2"), { queued: true }, { queued: true })),
+    { complete: false, lines: ["Imported 2 items", "2 wait in this browser until the connection is back. Do not import the file again."] });
+  assert.deepEqual(await sendParts(parts, send(saved("1", "2"), new Error("Too large"))), { complete: false, lines: ["Imported 2 items", "The import stopped after 2 of 4 items: Too large"] });
+  const lost = "more were on their way. Some of these may exist already, so look at the list before you import the rest.";
+  assert.deepEqual(await sendParts(parts, send(new TypeError("Failed to fetch"))), { complete: false, lines: ["Imported 0 items", `The connection broke while 2 ${lost}`] });
+  await assert.rejects(sendParts(parts, send(new Error("Forbidden"))), /Forbidden/);
 });
