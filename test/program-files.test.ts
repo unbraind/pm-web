@@ -53,9 +53,12 @@ test("the worker keeps every module and catalog, and the server delivers each of
   const worker = await fetch(server.url(`/sw.js`));
   assert.match(worker.headers.get("content-type") ?? "", /javascript/);
   const { version, files } = programOf(await worker.text());
-  const modules = readdirSync(path.join(PUBLIC, "src"), { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".js") || name.endsWith(".json")).map(name => `/v/${version}/src/${name.split(path.sep).join("/")}`);
-  assert.ok(modules.length > 60);
-  assert.deepEqual(modules.filter(name => !files.includes(name)), []);
+  // The sources say which modules there are. sw.ts and cookie-consent.ts are built to files next to the page.
+  const expected = readdirSync(path.join(PUBLIC, "src"), { recursive: true, encoding: "utf8" })
+    .filter(name => /\.(?:ts|json)$/.test(name) && !/^(?:sw|cookie-consent)\.ts$/.test(name))
+    .map(name => `/v/${version}/src/${name.split(path.sep).join("/").replace(/\.ts$/, ".js")}`);
+  assert.ok(expected.includes(`/v/${version}/src/app.js`));
+  assert.deepEqual(expected.filter(name => !files.includes(name)), []);
   for (const file of files) {
     const answer = await fetch(server.url(file));
     assert.equal(answer.status, 200, file);
