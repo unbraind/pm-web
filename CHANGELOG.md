@@ -8,6 +8,7 @@
 
 ### Closed
 
+- Closed: The filters of the item list work ([pm-web-item-filters](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-item-filters.toon))
 - Closed: A reload keeps the open view ([pm-web-reload-keeps-view](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-reload-keeps-view.toon))
 - Closed: Lists, search and activity show every row ([pm-web-complete-lists](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-complete-lists.toon))
 - Closed: The storage notice can be closed on a phone ([pm-web-phone-notice-button](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-phone-notice-button.toon))

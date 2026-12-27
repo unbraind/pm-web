@@ -851,10 +851,12 @@ router.post("/items/:itemId/history-repair", ownProjectMutation(async (req: Auth
 
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
+/** Filters of the item list that pm applies itself, so that totals and pages are right. */
+const LIST_FILTERS = ["type", "limit", "priority", "sprint", "release", "assignee", "tag"] as const;
 registerProjectRead(router, "/list", 'item-folders', (req, res, kind) =>
-  sendCursorList(req, res, kind, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
+  sendCursorList(req, res, kind, "list", ["status", ...LIST_FILTERS]));
 registerProjectRead(router, "/list-all", 'item-folders', (req, res, kind) =>
-  sendCursorList(req, res, kind, "list", ["type", "limit"], true));
+  sendCursorList(req, res, kind, "list", LIST_FILTERS, true));
 
 // GET /api/projects/:projectId/pm/board
 // Kanban board: items grouped into columns by the workspace's runtime statuses

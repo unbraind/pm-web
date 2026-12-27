@@ -646,14 +646,16 @@ export async function renderItemsView(): Promise<void> {
     <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>
     <div id="items-more" class="items-more"></div>`;
 
-  await fetchAndRenderItems();
+  await startItems();
 }
 
 let itemsRequestSeq = 0;
 /** Items per request. */
 const ITEMS_PAGE = 200;
-/** Pages to show for one combination of project and filters; another combination starts with one page again. */
-let itemPages = { query: '', count: 1 };
+/** Pages that are on display. It changes only when all pages of a request have arrived. */
+let shownPages = 1;
+/** Pages that the next request loads. A live update during Load more asks for the additional page too. */
+let wantedPages = 1;
 /** Pause before a refresh that lost a page tries again, in milliseconds. */
 const REFRESH_RETRY_MS = 5000;
 
@@ -677,21 +679,34 @@ async function loadItemPages(path: string, pages: number): Promise<{ items: Item
 
 /** Shows one more page of the current list. */
 export function loadMoreItems(): Promise<void> {
-  itemPages.count++;
+  wantedPages = shownPages + 1;
+  return fetchAndRenderItems();
+}
+
+/** Goes back to the pages on display after an additional one failed. */
+function forgetMoreItems(): void {
+  wantedPages = shownPages;
+}
+
+/** Loads the list from its start, for another project or filter. */
+function startItems(): Promise<void> {
+  wantedPages = 1;
   return fetchAndRenderItems();
 }
 
 /**
- * Fetches items for the current project using the active filters (page by
- * page, with tags filtered client-side because the list endpoint has no tag
- * flag), stores them in state, updates the count subtitle, and renders the
+ * Fetches items for the current project page by page with the active
+ * filters, which pm applies, stores them in state, updates the count subtitle, and renders the
  * list. Live reconciliation preserves existing rows, captions and focus while
  * updating membership and board positions. Shows an error state if the request fails.
+ *
+ * @param preserveRows - Keep the cards that are on the page and patch them, for a live update.
  */
 export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   const pid = state.currentProject?.id;
   if (!pid) return;
   const requestSeq = ++itemsRequestSeq;
+  const pages = wantedPages;
   const previousOrder = preserveRows ? new Map(state.items.map((item, index) => [item.id, index])) : null;
   const f = state.itemFilters;
   let params = `limit=${ITEMS_PAGE}`;
@@ -701,36 +716,26 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   if (f.sprint) params += `&sprint=${encodeURIComponent(f.sprint)}`;
   if (f.release) params += `&release=${encodeURIComponent(f.release)}`;
   if (f.assignee) params += `&assignee=${encodeURIComponent(f.assignee)}`;
+  if (f.tag?.trim()) params += `&tag=${encodeURIComponent(f.tag.trim())}`;
 
   const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
-  if (itemPages.query !== path) itemPages = { query: path, count: 1 };
 
   try {
-    const { items: loaded, total, more, failed } = await loadItemPages(path, itemPages.count);
+    const { items: loaded, total, more, failed } = await loadItemPages(path, pages);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    if (failed && preserveRows) {
-      // A part of the answer cannot be told apart from deleted items, so the page stays as it is until all of it arrives.
-      setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(true); }, REFRESH_RETRY_MS);
+    if (failed) {
+      // A part of the answer cannot be told apart from deleted items, so the page stays as it is.
+      if (pages > shownPages) {
+        forgetMoreItems();
+        toast('More items could not be loaded. Try again.', 'error');
+      } else setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(preserveRows); }, REFRESH_RETRY_MS);
       return;
     }
-    if (failed) {
-      toast('Some items could not be loaded. Try again.', 'error');
-      // Never replace what is on the page with less. Only a page without cards shows the part that arrived.
-      if (document.querySelector('#items-list .item-row')) { itemPages.count = Math.max(1, itemPages.count - 1); return; }
-    }
-    let items = loaded;
-    // Tag is filtered client-side (pm list has no --tag flag): match items
-    // whose tag list contains the requested tag (case-insensitive).
-    const tag = (f.tag || '').trim().toLowerCase();
-    if (tag) {
-      items = items.filter((i) => (i.tags || []).some((t) => t.toLowerCase() === tag));
-    }
-    if (previousOrder) items.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
-    rememberItems(items);
+    shownPages = pages;
+    if (previousOrder) loaded.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
+    rememberItems(loaded);
     const sub = document.getElementById('items-subtitle');
-    const shown = `${state.items.length} item${state.items.length!==1?'s':''}`;
-    // Tags are matched on this page, so with more pages to come the number of matches is not known yet.
-    if (sub) sub.textContent = !more ? shown : tag ? `${shown} with this tag in the first ${loaded.length} of ${total}` : `${state.items.length} of ${total} items`;
+    if (sub) sub.textContent = more ? `${state.items.length} of ${total} items` : `${state.items.length} item${state.items.length!==1?'s':''}`;
     const moreEl = document.getElementById('items-more');
     if (moreEl) moreEl.innerHTML = more ? `<button class="btn btn-secondary" onclick="window.__app.loadMoreItems()">Load more</button>` : '';
     renderItemsList(preserveRows);
@@ -830,7 +835,7 @@ export function applyItemFilters(): void {
   state.itemFilters.assignee = fas?.value || '';
   state.itemFilters.tag = ftg?.value || '';
   syncFiltersToUrl();
-  fetchAndRenderItems();
+  void startItems();
 }
 
 /**
@@ -845,7 +850,7 @@ export function clearFilters(): void {
     if (el) el.value = '';
   });
   syncFiltersToUrl();
-  fetchAndRenderItems();
+  void startItems();
 }
 
 /**

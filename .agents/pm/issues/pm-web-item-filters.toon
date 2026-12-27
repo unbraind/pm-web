@@ -1,0 +1,19 @@
+id: pm-web-item-filters
+title: The filters of the item list work
+description: "Without a status, the server ignored the filters for priority, sprint, release and assignee and returned all items. The tag filter ran in the browser on answers that contain no tags, so it always found nothing, and cards never showed their tags."
+type: Issue
+status: closed
+priority: 1
+tags[1]: ui
+created_at: "2026-12-27T10:07:56.553Z"
+updated_at: "2026-12-27T10:07:59.948Z"
+closed_at: "2026-12-27T10:07:58.553Z"
+completed_at: "2026-12-27T10:07:58.553Z"
+author: claude-orchestrator
+acceptance_criteria: "Each filter returns exactly the matching items and their number, with and without a status; cards show tags"
+repro_steps: "Open the items of a project, set the tag or the assignee and leave the status on All"
+resolution: "Both list routes pass all filters to pm, the browser filters nothing itself, and the list asks for the fields that a card shows"
+expected_result: Matching items only
+actual_result: "The start test sets tag, priority, assignee, sprint and release with and without a status: one match and a total of one each time, and the tags arrive"
+close_reason: pm applies every filter of the item list
+body: ""

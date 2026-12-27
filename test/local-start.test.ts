@@ -92,6 +92,16 @@ test("one command serves the tracker, keeps the project and leaves nothing behin
     const rows = Object.values(body).find((value) => Array.isArray(value) && value.length > 5) as unknown[];
     assert.equal(rows.length, target.startsWith("activity") ? 100 : 120, `${target} is complete`);
   }
+  const marked = await client.create({ title: "Marked", type: "Chore", description: "d", tags: "red,round", priority: "0", assignee: "ada", sprint: "s1", release: "r1" });
+  for (const filter of ["tag=red", "priority=0", "assignee=ada", "sprint=s1", "release=r1"]) {
+    for (const target of ["list-all", "list?status=open"]) {
+      const { body } = await api("GET", `/projects/${id}/pm/${target}${target.includes("?") ? "&" : "?"}limit=200&${filter}`);
+      const { items, total } = body as { items: { id: string; tags: string[] }[]; total: number };
+      assert.deepEqual(items.map((item) => item.id), [marked.item.id], `${target} applies ${filter}`);
+      assert.equal(total, 1, `${target} counts what ${filter} leaves`);
+      assert.deepEqual(items[0]!.tags, ["red", "round"], "a card can show the tags");
+    }
+  }
   const found = (await api("POST", `/projects/${id}/pm/search`, { query: "Row", limit: 200 })).body as { items: unknown[] };
   assert.equal(found.items.length, 118, "the search is complete");
 
@@ -107,7 +117,7 @@ test("one command serves the tracker, keeps the project and leaves nothing behin
   assert.deepEqual(lines, [`Board for demo: ${url}`, "Only this computer can open it. Press Ctrl+C to stop."]);
 
   const { items } = pm(workspace, "list", "--output-budget", "unbounded") as { items: { id: string; title: string }[] };
-  assert.deepEqual(items.map(({ title }) => title).filter((title) => !title.startsWith("Row ")).sort(), ["Already here", "From the board"]);
+  assert.deepEqual(items.map(({ title }) => title).filter((title) => !title.startsWith("Row ") && title !== "Marked").sort(), ["Already here", "From the board"]);
   const made = items.find(({ title }) => title === "From the board")!;
   const history = fs.readFileSync(path.join(workspace, `.agents/pm/history/${made.id}.jsonl`), "utf8");
   assert.match(history, /"author":"Ada"/, "the person at the browser is the author");

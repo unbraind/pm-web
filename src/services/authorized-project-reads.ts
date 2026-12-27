@@ -20,6 +20,8 @@ import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChang
  * rows: a list of 200 items ended after about 105. The size of a response is limited by the read policies of the server.
  */
 const WHOLE_ANSWER = { outputBudget: 'unbounded' } as const;
+/** What a card or a row shows. The default projection of the SDK leaves out the tags. */
+const LIST_FIELDS = 'id,title,status,type,priority,parent,updated_at,tags,assignee,sprint,release,deadline';
 
 /** Fixed, read-only browser command set. Unlisted actions cannot cross this seam. */
 export type ProjectListAction = 'list' | 'list-draft' | 'list-open' | 'list-in-progress' | 'list-blocked' | 'list-closed' | 'list-canceled';
@@ -139,7 +141,7 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       list: async (action: ProjectListAction, filters: Record<string, string | boolean>, token?: string) => {
         const query = [action, filters];
         const after = openProjectCursor(key, query, token);
-        const result = await client.run(action, { options: { ...filters, ...(after ? { after } : {}), ...WHOLE_ANSWER } }) as { next_cursor?: string | null };
+        const result = await client.run(action, { options: { ...filters, fields: LIST_FIELDS, ...(after ? { after } : {}), ...WHOLE_ANSWER } }) as { next_cursor?: string | null };
         return bindProjectCursor(key, query, result);
       },
       search: async (query: string, options: NonNullable<Parameters<PmClient['search']>[1]>, token?: string) => {
