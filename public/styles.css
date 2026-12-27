@@ -2421,8 +2421,8 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .item-strip.live-field { height: 1.5rem; overflow: hidden; white-space: pre; }
 .item-strip.live-field:not(.live-copy-cover), .item-strip > .live-field-source, .item-strip > .live-copy-sheet { display: flex; flex-flow: row nowrap; gap: 0; }
 .strip-id, .strip-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* The id gives way first; the type follows only when nothing is left of the id. */
-.strip-id { flex: 0 1000 auto; }
+/* The id gives way first, down to its first characters; then the type follows. */
+.strip-id { flex: 0 1000 auto; min-width: 6ch; }
 .item-strip .strip-kind { display: flex; flex: 0 1 auto; min-width: 0; }
 .strip-priority { flex: none; }
 .item-detail-id { overflow-wrap: anywhere; }
