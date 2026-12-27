@@ -5,6 +5,9 @@ import { escHtml, fmtDate, relTime, statusBadge } from './utils.js';
 import type { Item, User, PresenceUser, Comment, HistoryEntry } from './types.js';
 import type { ItemResponse, ListResponse, CommentsResponse, HistoryResponse } from './api-types.js';
 
+/** Fields that a live update can write into a card or an open item. A missing one would be shown as empty. */
+const LIVE_FIELDS = 'id,title,status,type,priority,tags,description,acceptance_criteria,blocked_reason,assignee,sprint,release,deadline,updated_at';
+
 /** Additive identity metadata accepted from both API and committed-history SSE events. */
 export interface LiveUpdate {
   itemId?: string;
@@ -163,7 +166,7 @@ export function liveFieldValue(field: string, item: LiveRecord): string {
   if (field === 'strip') return `${item.id} · ${item.type || 'Item'} · P${item.priority ?? 4}`;
   if (field === 'acceptanceCriteria') return item.acceptanceCriteria || item.acceptance_criteria || '';
   if (field === 'detailStatus') return item.status || 'draft';
-  if (field === 'blockedReason') return item.blockedReason || item['blocked-reason'] || '';
+  if (field === 'blockedReason') return item.blocked_reason || item.blockedReason || item['blocked-reason'] || '';
   if (field === 'comments' || field === 'history') return JSON.stringify(item[field] || []);
   const value = item[field as keyof Item];
   return Array.isArray(value) ? value.join(', ') : String(value ?? '');
@@ -277,7 +280,7 @@ export async function receiveLiveUpdate(raw: string, projectId: string, sessionI
   try {
     const list = event.itemId
       ? await api<ItemResponse>('GET', `/projects/${projectId}/pm/get/${encodeURIComponent(event.itemId)}`).then(data => [data.item || data as Item])
-      : await api<ListResponse>('GET', `/projects/${projectId}/pm/list-all?limit=200`).then(data => data.items || []);
+      : await api<ListResponse>('GET', `/projects/${projectId}/pm/list-all?limit=200&fields=${LIVE_FIELDS}`).then(data => data.items || []);
     if (state.currentProject?.id !== projectId || state.user?.id !== user.id || pending.get(key) !== revision) return true;
     const detail = roots.find(root => root.classList.contains('modal-body'));
     const detailItem = list.find(item => item.id === detail?.dataset.itemId);

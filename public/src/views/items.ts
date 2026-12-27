@@ -605,14 +605,14 @@ export async function renderItemsView(): Promise<void> {
           <button class="btn btn-secondary btn-sm" data-items-layout="board" aria-pressed="${itemsLayout === 'board'}" onclick="window.__app.setItemsLayout('board')">Board</button>
         </div>
         <div class="items-secondary-actions">
-        <button class="btn btn-secondary btn-sm" onclick="window.__app.renderItemsView()" title="Refresh">↺ Refresh</button>
+        <button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()" title="Refresh">↺ Refresh</button>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.showBulkUpdateModal()">⊞ Bulk update</button>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.showBulkCloseModal()" title="Close or cancel many items at once">⊘ Bulk close</button>
         </div>
         <details class="items-more-actions">
           <summary class="btn btn-secondary btn-sm">More actions</summary>
           <div class="items-actions-menu">
-        <button class="btn btn-secondary btn-sm" onclick="this.closest('details').open = false; window.__app.renderItemsView()" title="Refresh">↺ Refresh</button>
+        <button class="btn btn-secondary btn-sm" onclick="this.closest('details').open = false; window.__app.refreshItems()" title="Refresh">↺ Refresh</button>
         <button class="btn btn-ghost btn-sm" onclick="this.closest('details').open = false; window.__app.showBulkUpdateModal()">⊞ Bulk update</button>
         <button class="btn btn-ghost btn-sm" onclick="this.closest('details').open = false; window.__app.showBulkCloseModal()" title="Close or cancel many items at once">⊘ Bulk close</button>
           </div>
@@ -688,9 +688,16 @@ function forgetMoreItems(): void {
   wantedPages = shownPages;
 }
 
+/** Loads all pages on display again. */
+export function refreshItems(): Promise<void> {
+  return fetchAndRenderItems();
+}
+
 /** Loads the list from its start, for another project or filter. */
 function startItems(): Promise<void> {
   wantedPages = 1;
+  // The button belongs to the old list until the new one is here.
+  document.getElementById('items-more')?.replaceChildren();
   return fetchAndRenderItems();
 }
 
@@ -1079,7 +1086,7 @@ export async function openItemDetail(itemId: string): Promise<void> {
         </div>
         <div class="form-group">
           <label class="form-label">Blocked reason</label>
-          <textarea class="form-textarea" id="edit-blocked-reason" rows="2" placeholder="Why is this item blocked?">${escHtml(item.blockedReason||item['blocked-reason']||'')}</textarea>
+          <textarea class="form-textarea" id="edit-blocked-reason" rows="2" placeholder="Why is this item blocked?">${escHtml(liveFieldValue('blockedReason', item))}</textarea>
         </div>
         <button class="btn btn-primary" onclick="window.__app.updateItem('${escHtml(itemId)}')">Save changes</button>
       </div>

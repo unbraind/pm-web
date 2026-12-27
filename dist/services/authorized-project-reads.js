@@ -18,7 +18,7 @@ import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChang
  * rows: a list of 200 items ended after about 105. The size of a response is limited by the read policies of the server.
  */
 const WHOLE_ANSWER = { outputBudget: 'unbounded' };
-/** What a card or a row shows. The default projection of the SDK leaves out the tags. */
+/** What a card, a row or a day of the calendar shows. The default projection of the SDK has neither tags nor deadline. */
 const LIST_FIELDS = 'id,title,status,type,priority,parent,updated_at,tags,assignee,sprint,release,deadline';
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
@@ -106,7 +106,7 @@ function directoryReader(storage, key) {
             list: async (action, filters, token) => {
                 const query = [action, filters];
                 const after = openProjectCursor(key, query, token);
-                const result = await client.run(action, { options: { ...filters, fields: LIST_FIELDS, ...(after ? { after } : {}), ...WHOLE_ANSWER } });
+                const result = await client.run(action, { options: { ...(filters.full ? {} : { fields: LIST_FIELDS }), ...filters, ...(after ? { after } : {}), ...WHOLE_ANSWER } });
                 return bindProjectCursor(key, query, result);
             },
             search: async (query, options, token) => {

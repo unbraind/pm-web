@@ -423,6 +423,17 @@ async function sendCursorList(req, res, kind, action, filters, all = false) {
         if (typeof value === "string" && value)
             options[key] = value;
     }
+    const fields = req.query["fields"];
+    if (fields !== undefined) {
+        if (typeof fields !== "string" || !/^[a-z_]{1,40}(,[a-z_]{1,40}){0,39}$/.test(fields)) {
+            res.status(400).json({ error: "fields must be all or a comma-separated list of item fields", items: [] });
+            return;
+        }
+        if (fields === "all")
+            options.full = true;
+        else
+            options.fields = fields;
+    }
     const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
     if (result)
         res.json(result.value);

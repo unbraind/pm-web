@@ -87,7 +87,7 @@ export async function exportData(format: string): Promise<void> {
     }
 
     // For JSON/YAML: fetch from list-all with all fields, then format client-side
-    const data = await api('GET', `/projects/${projectId}/pm/list-all?limit=9999`);
+    const data = await api('GET', `/projects/${projectId}/pm/list-all?limit=9999&fields=all`);
     const items = (data as { items?: unknown[] }).items || [];
     if (items.length === 0) { statusEl.innerHTML = '<div style="color:var(--app-text-muted);font-size:13px;padding:12px">No items to export</div>'; return; }
 

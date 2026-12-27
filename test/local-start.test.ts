@@ -102,6 +102,11 @@ test("one command serves the tracker, keeps the project and leaves nothing behin
       assert.deepEqual(items[0]!.tags, ["red", "round"], "a card can show the tags");
     }
   }
+  const whole = (await api("GET", `/projects/${id}/pm/list-all?limit=9999&fields=all&tag=red`)).body as { items: Record<string, unknown>[] };
+  assert.deepEqual(["description", "author", "created_at", "assignee"].filter((name) => !whole.items[0]?.[name]), [], "an export with all fields has them");
+  const chosen = (await api("GET", `/projects/${id}/pm/list-all?limit=5&fields=id,description&tag=red`)).body as { items: unknown[] };
+  assert.deepEqual(chosen.items, [{ id: marked.item.id, description: "d" }]);
+  for (const fields of ["id;drop", "", "a,,b", "ID"]) assert.equal((await api("GET", `/projects/${id}/pm/list-all?fields=${encodeURIComponent(fields)}`)).status, 400, `fields=${fields}`);
   const found = (await api("POST", `/projects/${id}/pm/search`, { query: "Row", limit: 200 })).body as { items: unknown[] };
   assert.equal(found.items.length, 118, "the search is complete");
 
