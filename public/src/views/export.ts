@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { escHtml } from '../utils.js';
 import { toast } from '../components/toast.js';
 import { loadItemsBadge } from './projects.js';
-import { parseYamlItems, yamlItems } from '../yaml.js';
+import { parseYamlItems } from '../yaml.js';
 
 /** Renders the export and import panel for the current project: JSON/CSV/YAML export buttons and a file picker for importing a JSON or YAML file. */
 export async function renderExportView(): Promise<void> {
@@ -58,55 +58,26 @@ export async function renderExportView(): Promise<void> {
     </div>`;
 }
 
-/** Exports the current project's items in the given format ("csv" via the server export endpoint, "json" or "yaml" assembled client-side from the full list), then triggers a browser download and reports the count. */
+/** Exports the current project's items in the given format ("json", "csv" or "yaml") from the server, then triggers a browser download and reports the count. */
 export async function exportData(format: string): Promise<void> {
   const statusEl = document.getElementById('export-status');
   if (!state.currentProject || !statusEl) return;
   statusEl.style.display = '';
   statusEl.innerHTML = '<div class="loading-state" style="padding:16px"><div class="loading-spinner"></div></div>';
   try {
-    // Use server-side export endpoint which fetches --full --include-body data
-    const projectId = state.currentProject.id;
-    const slug = state.currentProject.slug;
-    const exportedAt = new Date().toISOString();
-
-    if (format === 'csv') {
-      // Fetch via the dedicated server-side export endpoint for CSV
-      const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/pm/export?format=csv`, {
-        credentials: 'include',
-      });
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({ error: 'Export failed' })) as { error?: string };
-        throw new Error(err.error || `Export failed (${resp.status})`);
-      }
-      const content = await resp.text();
-      const lineCount = content.split('\n').length - 1; // subtract header
-      downloadFile(content, `${slug}-items.csv`, 'text/csv');
-      statusEl.innerHTML = `<div style="color:var(--app-status-closed);font-size:13px;padding:12px">✓ Exported ${lineCount} items as CSV</div>`;
-      toast(`Exported ${lineCount} items as CSV`, 'success');
-      return;
+    const { id, slug } = state.currentProject;
+    const resp = await fetch(`/api/projects/${encodeURIComponent(id)}/pm/export?format=${encodeURIComponent(format)}`, { credentials: 'include' });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: 'Export failed' })) as { error?: string };
+      throw new Error(err.error || `Export failed (${resp.status})`);
     }
-
-    // For JSON/YAML: fetch from list-all with all fields, then format client-side
-    const data = await api('GET', `/projects/${projectId}/pm/list-all?limit=9999&fields=all`);
-    const items = (data as { items?: unknown[] }).items || [];
-    if (items.length === 0) { statusEl.innerHTML = '<div style="color:var(--app-text-muted);font-size:13px;padding:12px">No items to export</div>'; return; }
-
-    let content: string, filename: string, mime: string;
-
-    if (format === 'yaml') {
-      const header = `# pm-web export\n# project: ${state.currentProject.name.replace(/\s+/g, ' ')}\n# exported_at: ${exportedAt}\n# version: "2.0"\n`;
-      content = header + yamlItems(items as Record<string, unknown>[]);
-      filename = `${slug}-items.yaml`;
-      mime = 'text/yaml';
-    } else {
-      content = JSON.stringify({ exportedAt, project: state.currentProject.name, version: '2.0', items }, null, 2);
-      filename = `${slug}-items.json`;
-      mime = 'application/json';
-    }
-    downloadFile(content, filename, mime);
-    statusEl.innerHTML = `<div style="color:var(--app-status-closed);font-size:13px;padding:12px">✓ Exported ${items.length} items as ${format.toUpperCase()}</div>`;
-    toast(`Exported ${items.length} items`, 'success');
+    const count = Number(resp.headers.get('X-Item-Count'));
+    if (count === 0) { statusEl.innerHTML = '<div style="color:var(--app-text-muted);font-size:13px;padding:12px">No items to export</div>'; return; }
+    const content = format === 'json' ? JSON.stringify(await resp.json(), null, 2) : await resp.text();
+    downloadFile(content, `${slug}-items.${format}`, format === 'json' ? 'application/json' : `text/${format}`);
+    const done = `Exported ${count} item${count === 1 ? '' : 's'} as ${format.toUpperCase()}`;
+    statusEl.innerHTML = `<div style="color:var(--app-status-closed);font-size:13px;padding:12px">✓ ${done}</div>`;
+    toast(done, 'success');
   } catch(err: unknown) {
     statusEl.innerHTML = `<div style="color:var(--app-status-blocked);font-size:13px;padding:12px">Export failed. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div>`;
   }

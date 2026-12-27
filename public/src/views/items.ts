@@ -739,12 +739,23 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
       toast('More items could not be loaded. Try again.', 'error');
       return;
     }
+    if (preserveRows && document.querySelector('#items-list .item-row')) {
+      // Nobody asked for this update, so the cards stay. The next one that succeeds replaces the note.
+      const note = document.getElementById('items-subtitle');
+      if (note) note.textContent = 'Could not be updated. Refresh to try again.';
+      return;
+    }
     // The number and the button belong to cards that the message replaces.
     document.getElementById('items-subtitle')?.replaceChildren();
     document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');
     if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div><button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()">Try again</button></div>`;
   }
+}
+
+/** Gives the keyboard focus back to a card after the cards were built again or moved. */
+function focusCard(el: HTMLElement, id: string | undefined): void {
+  if (id !== undefined) el.querySelector<HTMLElement>(`.item-row[data-item-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
 /** Returns the values that the fields of a card show. */
@@ -758,9 +769,9 @@ function shownValues(row: HTMLElement): string {
  */
 function renderItemsList(preserveRows = false, el = document.getElementById('items-list')): void {
   if (!el) return;
+  const focusedId = el.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('.item-row')?.dataset.itemId : undefined;
   if (preserveRows) {
     const previous = new Map([...el.querySelectorAll<HTMLElement>('.item-row')].map(row => [row.dataset.itemId, row]));
-    const focused = document.activeElement;
     const staging = document.createElement('div');
     // Render the new membership offscreen, then reuse the patched rows and their captions.
     renderItemsList(false, staging);
@@ -772,13 +783,11 @@ function renderItemsList(preserveRows = false, el = document.getElementById('ite
       if (existing && shownValues(existing) === shownValues(row)) row.replaceWith(existing);
     });
     el.replaceChildren(...staging.childNodes);
-    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    focusCard(el, focusedId);
     return;
   }
-  // The cards are built again; the one with the keyboard focus gets it back.
-  const focusedId = el.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('.item-row')?.dataset.itemId : undefined;
   el.innerHTML = itemsMarkup();
-  if (focusedId !== undefined) el.querySelector<HTMLElement>(`.item-row[data-item-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+  focusCard(el, focusedId);
 }
 
 /** Returns the markup of the current items: a notice when there are none, a board or a list otherwise. */

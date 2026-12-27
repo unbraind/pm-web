@@ -39,6 +39,7 @@ import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
 import { createHash, randomUUID } from "node:crypto";
 import { registerProjectRead } from './project-read-routes.ts';
+import { yamlItems } from '../export-yaml.ts';
 import { routeParam, requireUuidParams } from "./route-params.ts";
 import { pool } from "../db.ts";
 
@@ -1568,6 +1569,7 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
   const { data, project } = read.value;
   const format = (req.query["format"] as string) || "json";
   const exportedAt = new Date().toISOString();
+  res.setHeader("X-Item-Count", String(data?.items?.length ?? 0));
 
   if (format === "csv") {
     const items = data?.items ?? [];
@@ -1598,42 +1600,10 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
     res.send(csvLines.join("\n"));
   } else if (format === "yaml") {
     const items = (data?.items ?? []) as Record<string, unknown>[];
-    // Simple YAML serializer for this data shape
-    function yamlEscape(v: unknown, indent: number): string {
-      const pad = "  ".repeat(indent);
-      if (v === null || v === undefined) return "null";
-      if (typeof v === "boolean") return v ? "true" : "false";
-      if (typeof v === "number") return String(v);
-      if (Array.isArray(v)) {
-        if (v.length === 0) return "[]";
-        return "\n" + v.map((item) => `${pad}- ${yamlEscape(item, indent + 1)}`).join("\n");
-      }
-      if (typeof v === "object") {
-        const entries = Object.entries(v as Record<string, unknown>).filter(([, val]) => val !== null && val !== undefined);
-        if (entries.length === 0) return "{}";
-        return "\n" + entries.map(([k, val]) => {
-          const valStr = yamlEscape(val, indent + 1);
-          return valStr.startsWith("\n") ? `${pad}${k}:${valStr}` : `${pad}${k}: ${valStr}`;
-        }).join("\n");
-      }
-      const str = String(v);
-      if (str.includes("\n") || str.includes(":") || str.includes("#") || str.includes('"') || str.startsWith(" ") || str.endsWith(" ")) {
-        return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
-      }
-      return str || '""';
-    }
-    const yamlItems = items.map((item) => {
-      const fields = Object.keys(item).filter((k) => item[k] !== null && item[k] !== undefined && item[k] !== "");
-      const lines = fields.map((f) => {
-        const valStr = yamlEscape(item[f], 1);
-        return valStr.startsWith("\n") ? `  ${f}:${valStr}` : `  ${f}: ${valStr}`;
-      });
-      return "- " + lines.join("\n").trimStart();
-    });
-    const header = `# pm-web export\n# project: ${project.slug}\n# exported_at: ${exportedAt}\n# version: "2.0"\nitems:\n`;
+    const header = `# pm-web export\n# project: ${project.slug}\n# exported_at: ${exportedAt}\n# version: "2.0"\n`;
     res.setHeader("Content-Type", "text/yaml");
     res.setHeader("Content-Disposition", `attachment; filename="${project.slug}-export.yaml"`);
-    res.send(header + yamlItems.join("\n"));
+    res.send(header + yamlItems(items));
   } else {
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Content-Disposition", `attachment; filename="${project.slug}-export.json"`);

@@ -1,25 +1,9 @@
-/** Marks a file whose values are JSON. Files without it come from older exports or were written by hand. */
-const JSON_VALUES = '# values: json';
-
-/**
- * Writes items as YAML with one line per field.
- *
- * Each value is JSON, which YAML understands. Without quotes `[draft]` would come back as a list, `true` as a boolean and
- * `2026-12-27` as a date. One line per field also lets {@link parseYamlItems} read lists and objects again.
- *
- * @param items - Items with the fields to write; fields without a value are left out.
- */
-export function yamlItems(items: readonly Record<string, unknown>[]): string {
-  if (items.length === 0) return `${JSON_VALUES}\nitems: []\n`;
-  return `${JSON_VALUES}\nitems:\n${items.map(item => `- ${Object.entries(item).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n  ')}`).join('\n')}\n`;
-}
-
 /** Parses the pm-web YAML export format into an array of item records, recognizing only the flat `key: value` entries under an `items:` list. */
 export function parseYamlItems(text: string): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
   // Strip comment lines and find items block
   const lines = text.split('\n');
-  const json = lines.some(line => line.trimEnd() === JSON_VALUES);
+  const json = lines.some(line => line.trimEnd() === '# values: json');
   let inItems = false;
   let current: Record<string, unknown> | null = null;
 
@@ -43,7 +27,7 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
         if (colonIdx > 0) {
           const k = rest.slice(0, colonIdx).trim();
           const v = rest.slice(colonIdx + 1).trim();
-          current[k] = json ? JSON.parse(v) : parseYamlValue(v);
+          current[k] = parseYamlValue(v, json);
         }
       }
     } else if (current && stripped.match(/^ {2}[a-zA-Z_"]/)) {
@@ -54,7 +38,7 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
         const k = inner.slice(0, colonIdx).trim();
         const v = inner.slice(colonIdx + 1).trim();
         if (v) {
-          current[k] = json ? JSON.parse(v) : parseYamlValue(v);
+          current[k] = parseYamlValue(v, json);
         }
       }
     }
@@ -63,19 +47,32 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
   return items;
 }
 
-/** Converts a single YAML scalar string into its JavaScript value, handling null, booleans, numbers, quoted strings, and inline `[a, b]` lists. */
-function parseYamlValue(v: string): unknown {
+/** Reads the JSON value at the start of a text that may end with a YAML comment; undefined if there is none. */
+function jsonValue(text: string): unknown {
+  // A # can also be part of the value, so the longest text comes first and then each place where a comment can start.
+  for (const end of [text.length, ...[...text.matchAll(/\s#/g)].map(match => match.index)]) {
+    try { return JSON.parse(text.slice(0, end)); } catch { /* the comment starts somewhere else */ }
+  }
+  return undefined;
+}
+
+/**
+ * Converts one YAML value into its JavaScript value.
+ *
+ * @param text - What follows the name of the field.
+ * @param json - The file has JSON values, so `{}` and `[]` are an object and a list. Older exports wrote the text `{}` that way.
+ */
+function parseYamlValue(text: string, json: boolean): unknown {
+  const known = json || text.startsWith('"') ? jsonValue(text) : undefined;
+  if (known !== undefined) return known;
+  const v = text.replace(/\s#.*$/, '').trim();
   if (!v || v === 'null') return null;
   if (v === 'true') return true;
   if (v === 'false') return false;
   if (/^\d+(\.\d+)?$/.test(v)) return Number(v);
-  // Quoted string
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    return v.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-  }
-  // Inline list
-  if (v.startsWith('[') && v.endsWith(']')) {
-    return v.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean);
-  }
+  // Quotes with something JSON does not allow, such as a tab
+  if (/^".*"$/.test(v)) return v.slice(1, -1).replace(/\\(.)/g, (_, char: string) => char === 'n' ? '\n' : char);
+  if (/^'.*'$/.test(v)) return v.slice(1, -1).replace(/''/g, "'");
+  if (/^\[.*\]$/.test(v)) return v.slice(1, -1).split(',').map(entry => entry.trim()).filter(Boolean);
   return v;
 }
