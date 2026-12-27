@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import { createApp } from "../src/app.ts";
-import { readProgramFiles } from "../src/program-files.ts";
+import { readProgram } from "../src/program-files.ts";
 import { startEphemeralServer } from "./helpers/ephemeral-server.ts";
 
 const PUBLIC = fileURLToPath(new URL("../public/", import.meta.url));
@@ -25,19 +25,23 @@ function copy(t: TestContext): string {
 
 test("every change of a program file gives the page, the worker and all addresses a new version", (t) => {
   const folder = copy(t);
-  const first = readProgramFiles(folder);
-  assert.deepEqual(readProgramFiles(folder), first);
+  const first = readProgram(folder);
+  assert.deepEqual(readProgram(folder), first);
   for (const file of ["src/views/graph-physics.js", "src/i18n/de.json", "styles.css", "index.html"]) {
-    const before = readProgramFiles(folder);
+    const before = readProgram(folder);
     writeFileSync(path.join(folder, file), "changed", { flag: "a" });
-    const after = readProgramFiles(folder);
+    const after = readProgram(folder);
     assert.notEqual(after.version, before.version, file);
-    assert.equal(after.page.includes(before.version) || after.worker.includes(before.version), false, file);
+    assert.equal(after.page.includes(before.version) || after.worker!.includes(before.version), false, file);
   }
   for (const address of [`src="/v/${first.version}/src/app.js"`, `href="/v/${first.version}/styles.css"`, `src="/v/${first.version}/cookie-consent.js"`]) assert.ok(first.page.includes(address), address);
   assert.doesNotMatch(first.page, /(?:src|href)="\/(?:src\/|styles|cookie-consent)/);
   writeFileSync(path.join(folder, "sw.js"), "no place");
-  assert.throws(() => readProgramFiles(folder), /no place for the version/);
+  assert.throws(() => readProgram(folder), /Run npm run build:frontend/);
+  for (const file of ["sw.js", "cookie-consent.js", "src/app.js"]) rmSync(path.join(folder, file));
+  const unbuilt = readProgram(folder);
+  assert.equal(unbuilt.worker, null, "a fresh checkout has no generated files, and the server starts all the same");
+  assert.match(unbuilt.page, /src="\/src\/app\.js/);
 });
 
 test("the worker keeps every module and catalog, and the server delivers each of them for good", async (t) => {
@@ -63,13 +67,36 @@ test("the worker keeps every module and catalog, and the server delivers each of
     assert.equal(page.headers.get("cache-control"), "no-cache", address);
     assert.ok((await page.text()).includes(`/v/${version}/src/app.js`), address);
   }
-  const old = await fetch(server.url(`/v/0123456789abcdef/src/views/graph-settle-worker.js`));
-  assert.deepEqual([old.status, old.headers.get("cache-control")], [200, "no-store"], "an open page of an older version gets a file that nobody keeps");
-  const missing = await fetch(server.url(`/v/${version}/src/missing.js`));
-  assert.equal(missing.status, 404, "a missing file is not the page");
+  assert.ok(files.includes(`/v/${version}/index.html`), "the page belongs to the version, so the worker cannot keep another one");
+  for (const address of [`/v/0123456789abcdef/src/app.js`, `/v/${version}/src/missing.js`, `/v/${version}/../package.json`, `/v/${version}/src/app.ts`, "/v/"]) {
+    const answer = await fetch(server.url(address));
+    const page = (await answer.text()).includes("<title>");
+    assert.ok(answer.status === 404 || page, `${address} gives no file of this version`);
+    if (address.endsWith(".js")) assert.deepEqual([answer.status, answer.headers.get("cache-control")], [404, "no-store"], address);
+  }
 });
 
 test("no module names another by a fixed address, which would leave its version", () => {
   const modules = readdirSync(path.join(PUBLIC, "src"), { recursive: true, encoding: "utf8" }).filter(name => name.endsWith(".js") && !/^sw\.js$/.test(name));
   for (const name of modules) assert.doesNotMatch(readFileSync(path.join(PUBLIC, "src", name), "utf8"), /(?:from|import|import\(|fetch\()\s*[`'"]\/(?:src|v)\//, name);
+});
+
+test("a build next to a running server changes no address, and in development the next visit gets it", async (t) => {
+  const environment = process.env.NODE_ENV;
+  t.after(() => { if (environment === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = environment; });
+  for (const production of [true, false]) {
+    if (production) process.env.NODE_ENV = "production"; else delete process.env.NODE_ENV;
+    const publicDir = copy(t);
+    const server = await startEphemeralServer(createApp({ publicDir }));
+    const entry = async () => /src="(\/v\/[^"]+\/src\/app\.js)"/.exec(await (await fetch(server.url("/"))).text())![1];
+    const text = async (address: string) => (await fetch(server.url(address))).text();
+    const first = await entry();
+    const before = await text(first);
+    appendFileSync(path.join(publicDir, "src/app.js"), "\n// rebuilt\n");
+    assert.equal(await text(first), before, "the address still means the same file");
+    const second = await entry();
+    assert.equal(second === first, production);
+    assert.equal((await text(second)).endsWith("// rebuilt\n"), !production);
+    await server.close();
+  }
 });

@@ -26,9 +26,10 @@ const MUTATION_STORE = 'mutations';
 const SESSION_STORE = 'session';
 const SESSION_KEY = 'current';
 
-/** The page and pictures that it can do without. */
+/** The page of this version; its address is in the list like those of the modules. */
+const PAGE = `/v/${PROGRAM.version}/index.html`;
+/** Pictures and styles of the brand, which the page can do without. */
 const OTHER_ASSETS: readonly string[] = [
-  '/',
   '/brand/assets.css',
   '/brand/mark.svg',
   '/brand/mark-dark.svg',
@@ -631,7 +632,7 @@ async function updateRecoveryRecords(ownerId: string, update: (store: IDBObjectS
 sw.addEventListener('install', (event: ExtendableEvent) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      // All program files or none: without one of them this worker is not installed, and the browser tries again later.
+      // The page and all its files, or none: if one is missing, this worker is not installed and the one before it stays.
       await cache.addAll(PROGRAM.files);
       // These addresses stay the same in every version, so the browser has to ask again instead of using its own copy.
       await Promise.all(OTHER_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'no-cache' })).catch(() => null)));
@@ -746,7 +747,7 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
       fetch(event.request, { cache: 'no-cache' })
         .catch(async () => {
           // Try cached shell first
-          const cached = await caches.match('/');
+          const cached = await caches.match(PAGE);
           if (cached) return cached;
           // Return offline fallback page
           return new Response(OFFLINE_HTML, {

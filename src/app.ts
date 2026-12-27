@@ -1,4 +1,4 @@
-import { readProgramFiles } from "./program-files.ts";
+import { readProgram, type Program } from "./program-files.ts";
 import { localBoardAccess } from "./local-access.ts";
 import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
@@ -196,28 +196,34 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.use(cookieParser());
 
   const publicDir = deps?.publicDir ?? PUBLIC_DIR;
-  const program = readProgramFiles(publicDir);
+  const production = process.env.NODE_ENV === "production";
+  let program = readProgram(publicDir);
+  /** Returns the version to load now; during development that is the one of the last build. */
+  const currentProgram = (): Program => production ? program : program = readProgram(publicDir);
   app.get("/sw.js", limiters.staticAssets, (_req, res) => {
+    const { worker } = currentProgram();
+    if (worker === null) { res.status(404).end(); return; }
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
-    res.type("js").send(program.worker);
+    res.type("js").send(worker);
   });
 
   /** Sends the page; browsers ask each time, because it decides which version of the application they load. */
   const sendPage = (_req: express.Request, res: express.Response): void => {
     res.setHeader("Cache-Control", "no-cache");
-    res.type("html").send(program.page);
+    res.type("html").send(currentProgram().page);
   };
   app.get(["/", "/index.html"], limiters.staticAssets, sendPage);
 
-  // The files of an older version are gone. A page that is still open and loads a late file, such as the layout worker of
-  // the graph, gets the current one, which nobody keeps under the old address.
-  app.use("/v/:version", (req, res, next) => {
-    const current = req.params.version === program.version && process.env.NODE_ENV === "production";
-    res.setHeader("Cache-Control", current ? "public, max-age=31536000, immutable" : "no-store");
-    next();
-  }, express.static(publicDir, { cacheControl: false, index: false }), (_req, res) => { res.status(404).end(); });
+  // Only the files of this version exist. A file of another one would not fit the page that asks for it.
+  app.get("/v/{*file}", (req, res) => {
+    const name = req.path.slice("/v/".length);
+    const content = program.files.get(name);
+    if (content === undefined) { res.setHeader("Cache-Control", "no-store"); res.status(404).end(); return; }
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    res.type(path.extname(name)).send(content);
+  });
 
   app.use(
     express.static(publicDir, {

@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[2]: offline,release
 created_at: "2026-12-27T15:23:06.635Z"
-updated_at: "2026-12-27T15:45:28.846Z"
+updated_at: "2026-12-27T16:08:56.594Z"
 closed_at: "2026-12-27T15:45:28.059Z"
 completed_at: "2026-12-27T15:45:28.059Z"
 author: claude-orchestrator
@@ -15,5 +15,7 @@ repro_steps: "Open the application, release a version in which one module import
 resolution: "The server computes a fingerprint of all program files and puts it into the page, the worker and the addresses (/v/<version>/...); modules import each other relative to that. The worker gets the whole list of files from the server, keeps all of them or none, and serves the kept ones"
 expected_result: "A page never gets files of two versions, and offline use keeps working"
 actual_result: "A browser test starts version one, releases a version in which one module needs a new name from another, and then stops the server: the page starts each time with one version. The same with the worker of main as the first version"
+comments[1]{created_at,author,text}:
+  "2026-12-27T16:08:56.594Z",claude-orchestrator,"After review: the server keeps one version in memory and serves only that one below /v/, so a build next to it changes nothing and another version gets 404 instead of a file that does not fit. The page is one of the files of its version, so the worker cannot keep the page of another one."
 close_reason: One version in every address
 body: ""
