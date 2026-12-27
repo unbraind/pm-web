@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { SESSION_COOKIE } from "./auth.js";
 import { isUnsafeMethod } from "./rate-limit.js";
 /**
  * Name of the double-submit CSRF token cookie.
@@ -99,7 +100,7 @@ export function csrfProtection() {
     return (req, res, next) => {
         ensureCsrfCookie(req, res);
         const cookies = req.cookies;
-        const sessionCookie = cookies?.pm_token;
+        const sessionCookie = cookies?.[SESSION_COOKIE];
         const cookieToken = cookies?.[CSRF_COOKIE_NAME];
         const headerToken = req.get("x-csrf-token");
         const validDoubleSubmit = typeof cookieToken === "string" &&

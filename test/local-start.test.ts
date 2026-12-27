@@ -6,6 +6,7 @@ import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { PmClient } from "@unbrained/pm-cli/sdk/core";
 import { prepareLocalBoard, type PreparedBoard } from "../src/local-board.ts";
 import { openLocalBoard, runLocalBoard, type LocalBoardOutcome } from "../src/local-start.ts";
 
@@ -82,6 +83,18 @@ test("one command serves the tracker, keeps the project and leaves nothing behin
   const { id } = projects[0]!;
   assert.equal((await api("POST", `/projects/${id}/pm/create`, { title: "From the board", type: "Task", description: "d" })).status, 201);
 
+  // More rows than the 4,000 tokens that the SDK gives an agent by default.
+  const client = new PmClient({ pmRoot: path.join(workspace, ".agents/pm"), cwd: workspace, author: "somebody" });
+  for (let index = 0; index < 118; index++) await client.create({ title: `Row ${index} with a title of an ordinary length`, type: "Chore", description: "d" });
+  for (const target of ["list-all?limit=200", "list?status=open&limit=200", "activity?limit=100"]) {
+    const { status, body } = await api("GET", `/projects/${id}/pm/${target}`);
+    assert.equal(status, 200, target);
+    const rows = Object.values(body).find((value) => Array.isArray(value) && value.length > 5) as unknown[];
+    assert.equal(rows.length, target.startsWith("activity") ? 100 : 120, `${target} is complete`);
+  }
+  const found = (await api("POST", `/projects/${id}/pm/search`, { query: "Row", limit: 200 })).body as { items: unknown[] };
+  assert.equal(found.items.length, 118, "the search is complete");
+
   const refused = await api("DELETE", `/projects/${id}`);
   assert.equal(refused.status, 403);
   assert.equal(fs.readFileSync(path.join(workspace, "precious.txt"), "utf8"), "keep me");
@@ -93,8 +106,8 @@ test("one command serves the tracker, keeps the project and leaves nothing behin
   assert.equal(fs.existsSync(prepared.root), false);
   assert.deepEqual(lines, [`Board for demo: ${url}`, "Only this computer can open it. Press Ctrl+C to stop."]);
 
-  const { items } = pm(workspace, "list") as { items: { id: string; title: string }[] };
-  assert.deepEqual(items.map(({ title }) => title).sort(), ["Already here", "From the board"]);
+  const { items } = pm(workspace, "list", "--output-budget", "unbounded") as { items: { id: string; title: string }[] };
+  assert.deepEqual(items.map(({ title }) => title).filter((title) => !title.startsWith("Row ")).sort(), ["Already here", "From the board"]);
   const made = items.find(({ title }) => title === "From the board")!;
   const history = fs.readFileSync(path.join(workspace, `.agents/pm/history/${made.id}.jsonl`), "utf8");
   assert.match(history, /"author":"Ada"/, "the person at the browser is the author");

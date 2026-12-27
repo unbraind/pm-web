@@ -1,0 +1,19 @@
+id: pm-web-reload-keeps-view
+title: A reload keeps the open view
+description: "After a reload of a page such as /stats the items view opened, because selecting the project always switched to the items."
+type: Issue
+status: closed
+priority: 1
+tags[1]: ui
+created_at: "2026-12-27T09:10:43.021Z"
+updated_at: "2026-12-27T09:10:46.460Z"
+closed_at: "2026-12-27T09:10:45.327Z"
+completed_at: "2026-12-27T09:10:45.327Z"
+author: claude-orchestrator
+acceptance_criteria: "A reload of /stats, /activity, /calendar and /create stays there"
+repro_steps: Open the statistics and reload the page
+resolution: The project selection opens the view of the address
+expected_result: The statistics
+actual_result: Checked in Chromium for four views
+close_reason: The project selection opens the view of the address
+body: ""

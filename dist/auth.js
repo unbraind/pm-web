@@ -1,8 +1,11 @@
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
+import { localBoard } from "./local-board.js";
 const DEV_JWT_SECRET = crypto.randomBytes(32).toString("base64url");
 const JWT_SECRET = process.env.JWT_SECRET ?? (process.env.NODE_ENV === "production" ? "" : DEV_JWT_SECRET);
 const JWT_EXPIRES = "30d";
+/** Name of the cookie that carries the session. */
+export const SESSION_COOKIE = localBoard()?.cookie ?? "pm_token";
 if (!JWT_SECRET) {
     throw new Error("JWT_SECRET is required when running pm-web in production.");
 }
@@ -11,7 +14,7 @@ export function signToken(payload) {
 }
 export function setSessionCookie(res, payload) {
     const token = signToken(payload);
-    res.cookie("pm_token", token, {
+    res.cookie(SESSION_COOKIE, token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -27,7 +30,7 @@ export function extractToken(req) {
     if (authHeader?.startsWith("Bearer ")) {
         return authHeader.slice(7);
     }
-    const cookie = req.cookies?.pm_token;
+    const cookie = req.cookies?.[SESSION_COOKIE];
     if (cookie)
         return cookie;
     // Allow a `?token=` query param. Calendar clients subscribing to an .ics

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
+import path from "node:path";
 import { LOCAL_BOARD_VARIABLE } from "./local-board.js";
 import { redactStartupLog } from "./startup-config.js";
 /** Settings of a regular server that must not reach a local board, whatever the user's shell exports. */
@@ -26,26 +27,32 @@ export async function runLocalBoard(serverPath, port, prepared, print = console.
         // The notice explains the cookies of a website. This page never leaves the computer.
         PM_WEB_STORAGE_NOTICE: "off",
     };
-    const child = spawn(process.execPath, [serverPath], { env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    // In the package folder the server finds the pm CLI that it was built for. On Windows it could not start a global one.
+    const child = spawn(process.execPath, [serverPath], { env, cwd: path.dirname(path.dirname(serverPath)), stdio: ["ignore", "pipe", "pipe", "ipc"] });
     // The server writes a structured log. Keep its end for a failure and show nothing of it otherwise.
     let log = "";
     for (const stream of [child.stdout, child.stderr])
         stream?.on("data", (chunk) => { log = (log + chunk.toString("utf8")).slice(-4000); });
     let actualPort = Number(port);
+    let portTaken = false;
     child.on("message", (message) => {
+        if (message.type === "pm-web-bind-error")
+            portTaken = true;
         if (message.type !== "pm-web-listening" || message.port === undefined)
             return;
         actualPort = message.port;
         print(`Board for ${prepared.board.projectName}: http://127.0.0.1:${actualPort}/local/${prepared.board.token}`);
         print("Only this computer can open it. Press Ctrl+C to stop.");
     });
-    // Ctrl+C reaches both processes; stay until the server has finished its work.
-    const forward = (signal) => { child.kill(signal); };
+    // Ask instead of sending a signal: Windows would end the server in the middle of a write. Stay until it has finished.
+    const forward = () => { if (child.connected)
+        child.send({ type: "pm-web-stop" }); };
     process.on("SIGINT", forward).on("SIGTERM", forward);
     try {
         // A failed launch rejects, because `once` listens for the error event too.
-        const [code, signal] = await once(child, "exit");
-        if (log.includes('"event":"bind_error"'))
+        // "close" comes after the last message and the last line of the log.
+        const [code, signal] = await once(child, "close");
+        if (portTaken)
             throw new PortUnavailableError(`Port ${port} is not available. Choose another one with --port; --port 0 picks a free one.`);
         if (code !== 0 && signal !== "SIGINT" && signal !== "SIGTERM") {
             throw new Error(`The board stopped with ${code === null ? `signal ${String(signal)}` : `exit code ${code}`}.\n${redactStartupLog(log, env).trim()}`);

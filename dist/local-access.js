@@ -5,8 +5,8 @@ import { isUnsafeMethod } from "./rate-limit.js";
 function namesThisComputer(req) {
     return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
 }
-/** Writing requests that a local board accepts: work on items and signing out. Express ignores the case of a path, so this does too. */
-const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/provision\b)|auth\/logout$)/i;
+/** Writing requests that a local board accepts: work on the tracker and signing out. Graph services and agent context need a server. Express ignores the case of a path, so this does too. */
+const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/(provision|sync)\b|agent-context\b)|auth\/logout$)/i;
 /**
  * Turn the application into a board for one person.
  *

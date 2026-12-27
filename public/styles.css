@@ -2562,3 +2562,6 @@ button.sidebar-item.active { background: var(--pm-stamp-wash); color: var(--pm-s
 
 /* A local board (pm web local) shows one tracker: what manages accounts, projects or packages needs a server. */
 .local-board .server-only { display: none !important; }
+
+.items-more { display: flex; justify-content: center; padding: 1rem 0; }
+.items-more:empty { display: none; }

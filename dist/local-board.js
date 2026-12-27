@@ -2,7 +2,7 @@
  * Prepare a local board. The extension entry imports this file for every pm command, so it must not import the server:
  * its modules read secrets and settings when they load, and refuse to load without them in production.
  */
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +16,11 @@ export function localBoard(env = process.env) {
 /** Turn a folder name into the slug of its project. */
 export function localSlug(name) {
     return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "project";
+}
+/** Derive an ID that is the same for every start of the same person on the same tracker. */
+function stableId(...parts) {
+    const hex = createHash("sha256").update(parts.join("\0")).digest("hex");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 /** Read the item prefix of a tracker; the server only displays it. */
 function trackerPrefix(tracker) {
@@ -47,8 +52,11 @@ export function prepareLocalBoard(tracker, author) {
         throw new Error(`No pm tracker at ${absolute}. Run "pm init" in the project folder first.`);
     }
     const projectName = path.basename(workspace) || "project";
+    const real = fs.realpathSync(workspace);
+    const userId = stableId("account", real, author);
     const board = {
-        token: randomBytes(24).toString("base64url"), userId: randomUUID(),
+        token: randomBytes(24).toString("base64url"), cookie: `pm_local_${userId.slice(0, 8)}`,
+        userId, projectId: stableId("project", real),
         email: `${localSlug(author)}@localhost`, displayName: author,
         projectName, slug: localSlug(projectName), prefix: trackerPrefix(absolute),
     };
@@ -74,6 +82,6 @@ export function prepareLocalBoard(tracker, author) {
 export async function registerLocalBoard(pool, board) {
     // "!" is no bcrypt hash, so no password matches.
     await pool.query("INSERT INTO pm_users (id, email, password_hash, display_name) VALUES ($1, $2, '!', $3)", [board.userId, board.email, board.displayName]);
-    await pool.query("INSERT INTO pm_projects (user_id, name, slug, prefix) VALUES ($1, $2, $3, $4)", [board.userId, board.projectName, board.slug, board.prefix]);
+    await pool.query("INSERT INTO pm_projects (id, user_id, name, slug, prefix) VALUES ($1, $2, $3, $4, $5)", [board.projectId, board.userId, board.projectName, board.slug, board.prefix]);
 }
 //# sourceMappingURL=local-board.js.map

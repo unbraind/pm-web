@@ -52,7 +52,10 @@ initSchema()
     const listening = (err) => {
         if (err) {
             logError("bind_error", err);
-            process.exit(1);
+            if (!process.send)
+                process.exit(1);
+            process.send({ type: "pm-web-bind-error" }, () => process.exit(1));
+            return;
         }
         const address = server.address();
         if (process.send && typeof address === "object" && address)
@@ -84,6 +87,12 @@ initSchema()
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
+    if (board) {
+        // The command that started the board asks it to stop. If that command is gone, nobody else would.
+        process.on("message", (message) => { if (message.type === "pm-web-stop")
+            shutdown(); });
+        process.once("disconnect", shutdown);
+    }
 })
     .catch((err) => {
     process.stderr.write("PostgreSQL initialization failed. Check DATABASE_URL or POSTGRES_* settings, database reachability and CREATE/ALTER permissions. Connection details redacted.\n");

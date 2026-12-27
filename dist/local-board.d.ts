@@ -3,7 +3,11 @@ import type { Pool } from "pg";
 export interface LocalBoard {
     /** Secret part of the address that signs the browser in. */
     token: string;
+    /** Name of the session cookie. Cookies ignore the port, so the boards of two trackers need two names. */
+    cookie: string;
+    /** Account and project keep their IDs across starts, so that the browser can deliver edits it queued while the board was closed. */
     userId: string;
+    projectId: string;
     email: string;
     displayName: string;
     projectName: string;

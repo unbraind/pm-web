@@ -1,6 +1,7 @@
 import { registerEvidenceInspectionRoutes } from './evidence-inspection.js';
 import { registerPermissionImpactRoutes } from './permission-impact.js';
 import { registerContractExplorerRoutes } from './contract-explorer.js';
+import { localBoard } from "../local-board.js";
 import { registerAgentContextRoutes } from './agent-context.js';
 import { DecisionInboxError, decisionInboxNumber, listDecisionInboxFrom, requestDecision, respondToDecision } from '../services/decision-inbox.js';
 import { readMaintenanceCapabilities } from "../services/maintenance-providers.js";
@@ -272,6 +273,9 @@ async function syncProjectGraph(project) {
  * @param reason - Free-text cause included in the broadcast event.
  */
 function scheduleGraphSync(projectId, project, reason) {
+    // A local board has no graph database to keep up to date.
+    if (localBoard())
+        return;
     currentProjectWork()?.debounce(projectId, 750, async () => {
         try {
             const result = await syncProjectGraph(project);
@@ -1177,7 +1181,7 @@ router.delete("/rel", ownProjectMutation((req, res) => runRelationshipMutation(r
 registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, async (reader, access) => {
         const { graph, extensionAvailable } = await reader.graph();
-        return { ok: true, canProvision: access.permission === "edit", graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
+        return { ok: true, canProvision: access.permission === "edit" && !localBoard(), graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
     });
     if (result)
         res.json(result.value);
@@ -1919,10 +1923,10 @@ async function decisionRoute(req, res, input) {
         if (!project)
             return;
         const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), '.agents', 'pm');
-        const actor = { author: req.user.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
+        const actor = { author: localBoard()?.displayName ?? req.user.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
         const result = action === 'request' ? await requestDecision(pmRoot, actor, req.body)
             : await respondToDecision(pmRoot, actor, req.body);
-        broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: actor.author } });
+        broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: req.user.userId } });
         res.status(action === 'request' ? 201 : 200).json(result);
     }
     catch (error) {

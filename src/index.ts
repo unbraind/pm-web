@@ -200,15 +200,14 @@ export function emitOwnedOutput<TResult>(
 // ---------------------------------------------------------------------------
 
 function runtimeDependenciesInstalled(): boolean {
-  const expressPackage = path.join(packageRoot, "node_modules", "express", "package.json");
-  return fs.existsSync(expressPackage);
+  // Express stands for the first releases, PGlite for the newest dependency: an older installation has only the former.
+  return ["express", "@electric-sql/pglite"].every((name) => fs.existsSync(path.join(packageRoot, "node_modules", name, "package.json")));
 }
 
 /**
  * Ensure pm-web's runtime dependencies are installed before launch.
  *
- * A no-op when `node_modules/express` is present (the proxy for "deps
- * installed"); otherwise runs `npm install --omit=dev` in the package root
+ * A no-op when the oldest and the newest dependency are present; otherwise runs `npm install --omit=dev` in the package root
  * with `NODE_ENV=production` and throws a {@link CommandError} (or the spawn
  * error) if the install fails. Called at the start of `pm web` so a freshly
  * copied package self-bootstraps.

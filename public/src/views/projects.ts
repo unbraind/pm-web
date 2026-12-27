@@ -51,11 +51,12 @@ async function fetchProjectSchema(projectId: string): Promise<void> {
 /**
  * Handles a selection: clears state and returns to the projects view when
  * deselected, otherwise activates the chosen project, wires the SSE stream,
- * fetches its schema, opens the items view, and refreshes the items badge.
+ * fetches its schema, opens a view, and refreshes the items badge.
  *
  * @param id - identifier of the selected project, or empty string for none.
+ * @param view - view to open, the items by default.
  */
-export async function onProjectSelect(id: string): Promise<void> {
+export async function onProjectSelect(id: string, view = 'items'): Promise<void> {
   if (!id) {
     state.currentProject = null;
     state.schema = null;
@@ -75,7 +76,7 @@ export async function onProjectSelect(id: string): Promise<void> {
   browserWindow().__app?.connectSSE(proj.id);
   // Fetch schema in background — views use fallback until it resolves
   fetchProjectSchema(proj.id);
-  showView('items');
+  showView(view);
   loadItemsBadge();
 }
 
@@ -87,7 +88,7 @@ export async function loadItemsBadge(): Promise<void> {
   if (!state.currentProject) return;
   try {
     const data = await api<ListResponse>('GET',`/projects/${state.currentProject.id}/pm/list?status=open&limit=200`);
-    const count = (data.items||[]).length;
+    const count = data.total ?? (data.items||[]).length;
     const badge = document.getElementById('badge-items');
     if (badge) badge.textContent = count ? String(count) : '';
   } catch(_) { /* ignore */ }

@@ -25,7 +25,9 @@ You need no database server, no account and no settings:
   each time. Items always live in the tracker.
 - The server listens on `127.0.0.1` only. The secret part of the address signs the browser in and changes with every start.
 - Your project folder stays yours: the server works through a link to it and never deletes or replaces it. Accounts,
-  projects, sharing, groups, extensions and GitHub links are hidden and refused, because they need a pm-web server.
+  projects, sharing, groups, extensions, stored agent context, graph services and GitHub links are hidden and refused,
+  because they need a pm-web server.
+- Boards of different projects can be open at the same time.
 - Without `--port` it takes port 4000, or a free one if that is busy. Press Ctrl+C to stop; nothing is left behind.
 
 The database needs about 27 MB on disk and 550 MB of memory while the board runs. For a team, or for access from other

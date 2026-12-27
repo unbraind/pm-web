@@ -643,16 +643,44 @@ export async function renderItemsView(): Promise<void> {
       <button class="btn btn-ghost btn-sm" onclick="window.__app.clearFilters()">Clear</button>
       <button class="btn btn-ghost btn-sm" onclick="window.__app.copyFilterLink()" title="Copy a shareable link to this filtered view">🔗 Copy link</button>
     </div>
-    <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>`;
+    <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>
+    <div id="items-more" class="items-more"></div>`;
 
   await fetchAndRenderItems();
 }
 
 let itemsRequestSeq = 0;
+/** Items per request. */
+const ITEMS_PAGE = 200;
+/** Pages to show for one combination of project and filters; another combination starts with one page again. */
+let itemPages = { query: '', count: 1 };
 
 /**
- * Fetches items for the current project using the active filters (capped at
- * 200, with tags filtered client-side because the list endpoint has no tag
+ * Loads the first pages of a list. If the tracker changes in between, the cursor of a later page can be refused; the
+ * pages read so far are still right, so they are shown with the offer to load more.
+ */
+async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean }> {
+  const first = await api<ListResponse>('GET', path);
+  const items = first.items || [];
+  let next = first.next_cursor ?? null;
+  for (let page = 1; page < pages && next !== null; page++) {
+    let data: ListResponse;
+    try { data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`); } catch { break; }
+    items.push(...(data.items || []));
+    next = data.next_cursor ?? null;
+  }
+  return { items, total: first.total ?? items.length, more: next !== null };
+}
+
+/** Shows one more page of the current list. */
+export function loadMoreItems(): Promise<void> {
+  itemPages.count++;
+  return fetchAndRenderItems(true);
+}
+
+/**
+ * Fetches items for the current project using the active filters (page by
+ * page, with tags filtered client-side because the list endpoint has no tag
  * flag), stores them in state, updates the count subtitle, and renders the
  * list. Live reconciliation preserves existing rows, captions and focus while
  * updating membership and board positions. Shows an error state if the request fails.
@@ -663,7 +691,7 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   const requestSeq = ++itemsRequestSeq;
   const previousOrder = preserveRows ? new Map(state.items.map((item, index) => [item.id, index])) : null;
   const f = state.itemFilters;
-  let params = 'limit=200';
+  let params = `limit=${ITEMS_PAGE}`;
   if (f.status) params += `&status=${encodeURIComponent(f.status)}`;
   if (f.type) params += `&type=${encodeURIComponent(f.type)}`;
   if (f.priority) params += `&priority=${encodeURIComponent(f.priority)}`;
@@ -671,12 +699,13 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   if (f.release) params += `&release=${encodeURIComponent(f.release)}`;
   if (f.assignee) params += `&assignee=${encodeURIComponent(f.assignee)}`;
 
-  const endpoint = f.status ? `list?${params}` : `list-all?${params}`;
+  const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
+  if (itemPages.query !== path) itemPages = { query: path, count: 1 };
 
   try {
-    const data = await api<ListResponse>('GET',`/projects/${pid}/pm/${endpoint}`);
+    const { items: loaded, total, more } = await loadItemPages(path, itemPages.count);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    let items: Item[] = data.items || [];
+    let items = loaded;
     // Tag is filtered client-side (pm list has no --tag flag): match items
     // whose tag list contains the requested tag (case-insensitive).
     const tag = (f.tag || '').trim().toLowerCase();
@@ -686,7 +715,9 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
     if (previousOrder) items.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
     rememberItems(items);
     const sub = document.getElementById('items-subtitle');
-    if (sub) sub.textContent = `${state.items.length} item${state.items.length!==1?'s':''}`;
+    if (sub) sub.textContent = more ? `${state.items.length} of ${total} items` : `${state.items.length} item${state.items.length!==1?'s':''}`;
+    const moreEl = document.getElementById('items-more');
+    if (moreEl) moreEl.innerHTML = more ? `<button class="btn btn-secondary" onclick="window.__app.loadMoreItems()">Load more</button>` : '';
     renderItemsList(preserveRows);
   } catch(err: unknown) {
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;

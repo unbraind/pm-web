@@ -23,7 +23,7 @@ function project(t: TestContext, settings: string | null = '{"id_prefix":"demo-"
   return { workspace, tracker };
 }
 
-const board: LocalBoard = { token: "a".repeat(32), userId: "00000000-0000-4000-8000-000000000001", email: "a@localhost", displayName: "a", projectName: "p", slug: "p", prefix: "pm-" };
+const board: LocalBoard = { token: "a".repeat(32), cookie: "pm_local_test", userId: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", email: "a@localhost", displayName: "a", projectName: "p", slug: "p", prefix: "pm-" };
 
 /** Serve the application of {@link board} and return its port. */
 async function serve(t: TestContext): Promise<number> {
@@ -37,8 +37,8 @@ test("a prepared board links to the workspace and takes nothing but the link awa
   const { workspace, tracker } = project(t);
   const prepared = prepareLocalBoard(tracker, "Ada Lovelace");
   const { board: made, root } = prepared;
-  assert.deepEqual({ ...made, token: made.token.length, userId: made.userId.length },
-    { token: 32, userId: 36, email: "ada-lovelace@localhost", displayName: "Ada Lovelace", projectName: "My Project", slug: "my-project", prefix: "demo-" });
+  assert.deepEqual({ ...made, token: made.token.length, userId: made.userId.length, projectId: made.projectId.length, cookie: made.cookie.length },
+    { token: 32, userId: 36, projectId: 36, cookie: 17, email: "ada-lovelace@localhost", displayName: "Ada Lovelace", projectName: "My Project", slug: "my-project", prefix: "demo-" });
   const link = path.join(root, made.userId, made.slug);
   assert.equal(fs.realpathSync(link), fs.realpathSync(workspace));
 
@@ -55,6 +55,22 @@ test("a prepared board links to the workspace and takes nothing but the link awa
   assert.deepEqual(fs.readdirSync(again.root), ["unexpected.txt"], "a folder with content stays");
   fs.rmSync(again.root, { recursive: true });
   assert.equal(fs.readFileSync(path.join(workspace, "precious.txt"), "utf8"), "keep me");
+});
+
+test("IDs and cookie name stay the same for a tracker and differ between two", (t) => {
+  const one = project(t), other = project(t);
+  /** Prepare a board, take it down again and keep what identifies it. */
+  const identity = (tracker: string, author: string): string[] => {
+    const prepared = prepareLocalBoard(tracker, author);
+    prepared.remove();
+    return [prepared.board.userId, prepared.board.projectId, prepared.board.cookie];
+  };
+  const first = identity(one.tracker, "Ada");
+  assert.deepEqual(identity(one.tracker, "Ada"), first, "queued edits of the browser find their account and project after a restart");
+  const second = identity(other.tracker, "Ada");
+  first.forEach((value, index) => { assert.notEqual(value, second[index], "cookies ignore the port, so two boards need two names"); });
+  for (const id of [...first.slice(0, 2), ...second.slice(0, 2)]) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notEqual(identity(one.tracker, "Grace")[0], first[0]);
 });
 
 test("only an initialized tracker at .agents/pm can be shown", (t) => {
@@ -97,7 +113,7 @@ test("the address signs in, and everything outside the work on items is refused"
   for (const [method, target] of [
     ["DELETE", `/api/projects/${id}`], ["PATCH", `/api/projects/${id}`], ["POST", "/api/projects"], ["POST", "/api/auth/register"], ["POST", "/api/auth/login"],
     ["POST", "/api/groups"], ["POST", `/api/projects/${id}/shares`], ["POST", `/api/projects/${id}/extensions/x/install`], ["POST", `/api/projects/${id}/github/import`],
-    ["POST", `/api/projects/${id}/pm/upgrade`], ["POST", `/api/projects/${id}/pm/UPGRADE`], ["DELETE", `/API/Projects/${id}`], ["POST", `/api/projects/${id}/pm/graph/provision`], ["DELETE", `/api/projects/${id}/pm/../`],
+    ["POST", `/api/projects/${id}/pm/upgrade`], ["POST", `/api/projects/${id}/pm/UPGRADE`], ["DELETE", `/API/Projects/${id}`], ["POST", `/api/projects/${id}/pm/graph/provision`], ["POST", `/api/projects/${id}/pm/graph/sync`], ["POST", `/api/projects/${id}/pm/agent-context`], ["DELETE", `/api/projects/${id}/pm/agent-context/x`], ["DELETE", `/api/projects/${id}/pm/../`],
   ] as const) {
     const response = await send(target, { method });
     assert.equal(response.status, 403, `${method} ${target}`);

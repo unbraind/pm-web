@@ -3,7 +3,7 @@ import { logError } from "../observability.ts";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { pool } from "../db.ts";
-import { setSessionCookie } from "../auth.ts";
+import { SESSION_COOKIE, setSessionCookie } from "../auth.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
 import { encryptSecret } from "../crypto.ts";
 import { isUniqueViolation } from "./route-helpers.ts";
@@ -128,7 +128,7 @@ router.post("/login", async (req, res) => {
 });
 
 router.post("/logout", requireAuth, (_req, res) => {
-  res.clearCookie("pm_token");
+  res.clearCookie(SESSION_COOKIE);
   res.json({ ok: true });
 });
 

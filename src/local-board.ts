@@ -2,7 +2,7 @@
  * Prepare a local board. The extension entry imports this file for every pm command, so it must not import the server:
  * its modules read secrets and settings when they load, and refuse to load without them in production.
  */
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,11 @@ import type { Pool } from "pg";
 export interface LocalBoard {
   /** Secret part of the address that signs the browser in. */
   token: string;
+  /** Name of the session cookie. Cookies ignore the port, so the boards of two trackers need two names. */
+  cookie: string;
+  /** Account and project keep their IDs across starts, so that the browser can deliver edits it queued while the board was closed. */
   userId: string;
+  projectId: string;
   email: string;
   displayName: string;
   projectName: string;
@@ -32,6 +36,12 @@ export function localBoard(env: NodeJS.ProcessEnv = process.env): LocalBoard | n
 /** Turn a folder name into the slug of its project. */
 export function localSlug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "project";
+}
+
+/** Derive an ID that is the same for every start of the same person on the same tracker. */
+function stableId(...parts: string[]): string {
+  const hex = createHash("sha256").update(parts.join("\0")).digest("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /** Read the item prefix of a tracker; the server only displays it. */
@@ -70,8 +80,11 @@ export function prepareLocalBoard(tracker: string, author: string): PreparedBoar
     throw new Error(`No pm tracker at ${absolute}. Run "pm init" in the project folder first.`);
   }
   const projectName = path.basename(workspace) || "project";
+  const real = fs.realpathSync(workspace);
+  const userId = stableId("account", real, author);
   const board: LocalBoard = {
-    token: randomBytes(24).toString("base64url"), userId: randomUUID(),
+    token: randomBytes(24).toString("base64url"), cookie: `pm_local_${userId.slice(0, 8)}`,
+    userId, projectId: stableId("project", real),
     email: `${localSlug(author)}@localhost`, displayName: author,
     projectName, slug: localSlug(projectName), prefix: trackerPrefix(absolute),
   };
@@ -95,5 +108,5 @@ export function prepareLocalBoard(tracker: string, author: string): PreparedBoar
 export async function registerLocalBoard(pool: Pick<Pool, "query">, board: LocalBoard): Promise<void> {
   // "!" is no bcrypt hash, so no password matches.
   await pool.query("INSERT INTO pm_users (id, email, password_hash, display_name) VALUES ($1, $2, '!', $3)", [board.userId, board.email, board.displayName]);
-  await pool.query("INSERT INTO pm_projects (user_id, name, slug, prefix) VALUES ($1, $2, $3, $4)", [board.userId, board.projectName, board.slug, board.prefix]);
+  await pool.query("INSERT INTO pm_projects (id, user_id, name, slug, prefix) VALUES ($1, $2, $3, $4, $5)", [board.projectId, board.userId, board.projectName, board.slug, board.prefix]);
 }

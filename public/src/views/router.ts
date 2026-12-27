@@ -116,6 +116,14 @@ export function getViewForPath(path: string): string {
   return PATH_TO_VIEW[firstSegment] || 'projects';
 }
 
+/** Views that manage accounts, projects, packages or stored context, which a local board refuses. */
+export const SERVER_VIEWS: ReadonlySet<string> = new Set(['projects', 'sharing', 'groups', 'shared', 'github', 'packages', 'agent-context', 'admin']);
+
+/** Whether this page shows the tracker of one folder (`pm web local`). */
+export function isLocalBoard(): boolean {
+  return document.documentElement.classList.contains('local-board');
+}
+
 /**
  * Activates a named view: updates the URL via history pushState (unless
  * suppressed), toggles content containers and sidebar highlighting for the
@@ -126,6 +134,7 @@ export function getViewForPath(path: string): string {
  * @param pushState - whether to push a new history entry (false on popstate).
  */
 export function showView(view: string, pushState = true): void {
+  if (isLocalBoard() && SERVER_VIEWS.has(view)) view = 'items';
   if (view === 'admin' && !state.user?.is_admin) {
     history.replaceState({ view: 'projects' }, '', '/');
     view = 'projects';

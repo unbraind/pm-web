@@ -10,7 +10,7 @@ import { initInteractions } from './interactions.js';
 import { state } from './state.js';
 import { api, csrfTokenFromCookie, syncServiceWorkerSession } from './api.js';
 import type { AuthMeResponse, SearchResponse } from './api-types.js';
-import { showView, setOnViewChange, getViewForPath } from './views/router.js';
+import { showView, setOnViewChange, getPathForView, getViewForPath, isLocalBoard, SERVER_VIEWS } from './views/router.js';
 import { loadProjects, onProjectSelect, loadItemsBadge, renderProjectsView, selectProject, deleteProject, buildCreateProjectModal, submitCreateProject, submitCreateProject2 } from './views/projects.js';
 import * as itemsView from './views/items.js';
 import { submitCreateItem, submitCreateItemAndOpen } from './views/create.js';
@@ -728,7 +728,7 @@ export async function bootApp(): Promise<void> {
 async function handleLaunchAction(): Promise<void> {
   const action = new URLSearchParams(window.location.search).get('action');
 
-    if (action === 'new-project') {
+    if (action === 'new-project' && !isLocalBoard()) {
     showView('projects');
     showModal('create-project-modal');
     setTimeout(() => document.getElementById('cp-name')?.focus(), 50);
@@ -752,12 +752,17 @@ async function handleLaunchAction(): Promise<void> {
   }
 
   // Restore view from URL path (supports refresh/bookmark)
-  const view = getViewForPath(window.location.pathname);
+  let view = getViewForPath(window.location.pathname);
+  if (isLocalBoard() && SERVER_VIEWS.has(view)) {
+    view = 'items';
+    history.replaceState({ view }, '', getPathForView(view));
+  }
 
   // If view requires a project and none is selected, try to select first one
   const projectRequired = view !== 'projects' && view !== 'settings' && view !== 'admin' && view !== 'shared' && view !== 'groups' && view !== 'guide';
   if (projectRequired && !state.currentProject && state.projects[0]) {
-    await onProjectSelect(state.projects[0].id);
+    // Keep the address: with the default view, a reload of the statistics would end at the items.
+    await onProjectSelect(state.projects[0].id, view);
   }
   if (view === 'admin' && !state.user?.is_admin) {
     history.replaceState({ view: 'projects' }, '', '/');
@@ -843,12 +848,6 @@ window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => 
 // Apply the persisted locale + catalog BEFORE the auth screen or main app
 // is shown so package-owned strings render in the right language on first
 // paint (after the inline <html lang> hint in index.html).
-/** Views that manage accounts, projects or packages, which a local board refuses. */
-const SERVER_VIEWS = new Set(['projects', 'sharing', 'groups', 'shared', 'github', 'packages', 'admin']);
-
-/** Whether this page shows a local board. */
-const isLocalBoard = (): boolean => document.documentElement.classList.contains('local-board');
-
 /** Show one local tracker: hide what needs a server and start with the items as a board. */
 function useLocalBoard(): void {
   document.documentElement.classList.add('local-board');

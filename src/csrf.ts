@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Request, RequestHandler, Response } from "express";
+import { SESSION_COOKIE } from "./auth.ts";
 import { isUnsafeMethod } from "./rate-limit.ts";
 
 /**
@@ -102,7 +103,7 @@ export function csrfProtection(): RequestHandler {
     const cookies = (req as Request & {
       cookies?: Record<string, string | undefined>;
     }).cookies;
-    const sessionCookie = cookies?.pm_token;
+    const sessionCookie = cookies?.[SESSION_COOKIE];
     const cookieToken = cookies?.[CSRF_COOKIE_NAME];
     const headerToken = req.get("x-csrf-token");
     const validDoubleSubmit =

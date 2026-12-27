@@ -1,0 +1,19 @@
+id: pm-web-complete-lists
+title: "Lists, search and activity show every row"
+description: "The SDK shortens an answer to 4,000 tokens by default. The item list asked for 200 items and got about 105, the search 90 and the activity 76, and the page showed the shortened number as the total. A second page could not be loaded."
+type: Issue
+status: closed
+priority: 1
+tags[1]: ui
+created_at: "2026-12-27T09:10:37.052Z"
+updated_at: "2026-12-27T09:10:40.329Z"
+closed_at: "2026-12-27T09:10:39.299Z"
+completed_at: "2026-12-27T09:10:39.299Z"
+author: claude-orchestrator
+acceptance_criteria: "A list of 120 items, a search with 118 hits and 100 activity entries arrive complete; beyond 200 items the page shows the total and loads more"
+repro_steps: Open a project with 230 items and compare the number of cards
+resolution: Page reads ask the SDK for the whole answer; the items view follows the cursor with Load more
+expected_result: 230 items
+actual_result: Before 105 of 230 without a hint; now 200 of 230 and all 230 after Load more
+close_reason: Page reads ask the SDK for the whole answer; the items view follows the cursor with Load more
+body: ""
