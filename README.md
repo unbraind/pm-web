@@ -6,6 +6,31 @@ Features user auth, multi-project support, sharing, groups, GitHub import/sync, 
 
 ---
 
+## Your tracker as a board, in one command
+
+In a project folder with a pm tracker (`pm init` creates one):
+
+```bash
+pm package install npm:@unbrained/pm-web --project
+pm web local
+```
+
+The command prints an address such as `http://127.0.0.1:4000/local/...`. Open it in a browser on the same computer. The
+items of the tracker appear as a board with a column for each status. You can create, edit and close them there, and
+every change goes into the tracker files with your name as the author (`PM_AUTHOR`, or your user name).
+
+You need no database server, no account and no settings:
+
+- PostgreSQL runs inside the process and in memory. It holds only the sign-in and the project entry, so it starts empty
+  each time. Items always live in the tracker.
+- The server listens on `127.0.0.1` only. The secret part of the address signs the browser in and changes with every start.
+- Your project folder stays yours: the server works through a link to it and never deletes or replaces it. Accounts,
+  projects, sharing, groups, extensions and GitHub links are hidden and refused, because they need a pm-web server.
+- Without `--port` it takes port 4000, or a free one if that is busy. Press Ctrl+C to stop; nothing is left behind.
+
+The database needs about 27 MB on disk and 550 MB of memory while the board runs. For a team, or for access from other
+devices, run a server as described next.
+
 ## Quick Start (Self-Hosted)
 
 pm-web requires a reachable **PostgreSQL** database for accounts, project metadata
