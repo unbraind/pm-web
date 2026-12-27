@@ -633,7 +633,8 @@ sw.addEventListener('install', (event: ExtendableEvent) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       // All program files or none: without one of them this worker is not installed, and the browser tries again later.
       await cache.addAll(PROGRAM.files);
-      await Promise.all(OTHER_ASSETS.map((asset) => cache.add(asset).catch(() => null)));
+      // These addresses stay the same in every version, so the browser has to ask again instead of using its own copy.
+      await Promise.all(OTHER_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'no-cache' })).catch(() => null)));
       try {
         const manifest = await fetch('/brand/assets.json').then(response => response.json()) as { urls?: string[] };
         await Promise.all((manifest.urls || []).map(asset => cache.add(asset).catch(() => null)));
@@ -739,9 +740,10 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
 
   // Navigation (SPA shell): network-first, cache fallback, offline page fallback. The kept page is the one of the
   // installed version; a newer page from the network would ask for files that this worker does not have.
+  // Servers before this version let browsers keep the page for an hour, so the browser has to ask again.
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' })
         .catch(async () => {
           // Try cached shell first
           const cached = await caches.match('/');

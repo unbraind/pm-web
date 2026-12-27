@@ -2,12 +2,18 @@ id: pm-web-worker-mixed-versions
 title: After a release the worker can serve program files of two versions together
 description: "The service worker answers a request for a program file from its cache and refreshes that one file in the background. After a release, the worker of the old version so replaces its files one by one. If one refresh fails, a new file can import a name that an old file does not have, and the application does not start until the new worker takes over. Any release that adds an export is affected."
 type: Issue
-status: open
+status: closed
 priority: 1
 tags[2]: offline,release
 created_at: "2026-12-27T15:23:06.635Z"
-updated_at: "2026-12-27T15:23:06.635Z"
+updated_at: "2026-12-27T15:45:28.846Z"
+closed_at: "2026-12-27T15:45:28.059Z"
+completed_at: "2026-12-27T15:45:28.059Z"
 author: claude-orchestrator
 acceptance_criteria: A worker serves program files of its own version only; a test replaces one file on the server and still gets the old set; offline use keeps working
 repro_steps: "Open the application, release a version in which one module imports a new name from another, let the refresh of the second file fail, and navigate"
+resolution: "The server computes a fingerprint of all program files and puts it into the page, the worker and the addresses (/v/<version>/...); modules import each other relative to that. The worker gets the whole list of files from the server, keeps all of them or none, and serves the kept ones"
+expected_result: "A page never gets files of two versions, and offline use keeps working"
+actual_result: "A browser test starts version one, releases a version in which one module needs a new name from another, and then stops the server: the page starts each time with one version. The same with the worker of main as the first version"
+close_reason: One version in every address
 body: ""

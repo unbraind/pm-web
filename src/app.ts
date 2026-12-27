@@ -144,6 +144,8 @@ export interface CreateAppDeps {
   readonly health?: HealthProbeDeps;
   /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
   readonly localBoard?: LocalBoard | null;
+  /** Folder with the web page, for a test that serves two versions one after the other. */
+  readonly publicDir?: string;
   /** Override the project-work deadline for a controlled embedding. */
   readonly projectWorkTimeoutMs?: number;
 }
@@ -193,7 +195,8 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 
-  const program = readProgramFiles(PUBLIC_DIR);
+  const publicDir = deps?.publicDir ?? PUBLIC_DIR;
+  const program = readProgramFiles(publicDir);
   app.get("/sw.js", limiters.staticAssets, (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
@@ -214,10 +217,10 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
     const current = req.params.version === program.version && process.env.NODE_ENV === "production";
     res.setHeader("Cache-Control", current ? "public, max-age=31536000, immutable" : "no-store");
     next();
-  }, express.static(PUBLIC_DIR, { cacheControl: false, index: false }), (_req, res) => { res.status(404).end(); });
+  }, express.static(publicDir, { cacheControl: false, index: false }), (_req, res) => { res.status(404).end(); });
 
   app.use(
-    express.static(PUBLIC_DIR, {
+    express.static(publicDir, {
       maxAge: process.env.NODE_ENV === "production" ? "1h" : 0,
       /** Cache exact-commit assets immutably while revalidating the version pointer. */
       setHeaders(res, file) {

@@ -85,9 +85,8 @@ test("generated sw.js is valid JavaScript served at /sw.js with no TypeScript an
   // are erased by tsc so a regression to hand-written TS-as-JS is caught.
   assert.ok(!src.includes("as unknown as"), "sw.js must not leak TS casts");
   assert.ok(!/\binterface \w+\s+extends\b/.test(stripComments(src)), "sw.js must not leak TS interfaces");
-  // Deterministic placeholder preserved verbatim (no build-time substitution).
+  // The server puts the version and the files here when it sends the worker (src/program-files.ts).
   assert.ok(src.includes('{"version":"none","files":[]}'), "sw.js keeps the place for its version and files");
-  assert.ok(src.includes("Date.now().toString(36)"), "sw.js preserves the runtime cache-name fallback");
   // Service worker behavior markers.
   assert.ok(src.includes("pm-web-"), "sw.js builds the pm-web cache name");
   assert.ok(src.includes("MUTATIONS_REPLAYED"), "sw.js replays queued mutations");
@@ -176,8 +175,7 @@ test("emitted sw.js preserves service-worker behavioral contracts", () => {
   assert.ok(src.includes("MUTATIONS_PARTIAL"), "sw.js notifies clients of partial replay");
   // Offline fallback page contract.
   assert.ok(src.includes("You're offline"), "sw.js ships the offline fallback page");
-  // Cache-name + build-placeholder determinism.
+  // One cache per version.
   assert.ok(src.includes("pm-web-"), "sw.js builds the pm-web cache name");
   assert.ok(src.includes('{"version":"none","files":[]}'), "sw.js keeps the place for its version and files");
-  assert.ok(src.includes("Date.now().toString(36)"), "sw.js preserves the runtime cache-name fallback");
 });

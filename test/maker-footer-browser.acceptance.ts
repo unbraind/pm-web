@@ -1,4 +1,4 @@
-/** Check the shipped maker footer with the browser's HTML parser, layout engine and cache keys. */
+/** Check the shipped maker footer with the browser's HTML parser and layout engine. */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -14,11 +14,6 @@ let origin = '';
 
 before(async () => {
   const app = express();
-  // Model a browser retaining the previous URL's stylesheet after deployment.
-  app.get('/styles.css', (request, response, next) => {
-    if (request.query.v !== '21') return next();
-    response.set('Cache-Control', 'public, max-age=3600').type('css').send('/* Previous stylesheet without maker footer rules. */');
-  });
   app.use(express.static('public'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
