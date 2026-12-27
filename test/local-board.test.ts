@@ -100,8 +100,9 @@ test("the address signs in, and everything outside the work on items is refused"
     const answer = await send(`/local/${board.token}`, { headers: { cookie: `theme=dark; ${cookie}` } });
     return answer.headers.getSetCookie().filter((value) => value.includes("1970")).map((value) => value.split("=")[0]!);
   };
-  assert.deepEqual(await deleted(...Array<number>(10).fill(100)), [], "a few cookies bother nobody");
-  assert.deepEqual(await deleted(...Array<number>(10).fill(1), 100, "broken"), ["pm_local_10", "pm_local_11"], "with many, only the old ones go");
+  assert.deepEqual(await deleted(...Array<number>(10).fill(100)), [], "ten other boards stay signed in");
+  assert.deepEqual((await deleted(9, 1, 2, 3, "broken", 4, 5, 6, 7, 8, 1, 2)).sort(), ["pm_local_0", "pm_local_4"], "of more than ten, the oldest go");
+  assert.equal((await deleted(...Array<number>(40).fill(0))).length, 30, "many starts in a row cannot pile up either");
   for (const token of ["b".repeat(32), "short"]) {
     const refused = await send(`/local/${token}`);
     assert.equal(refused.status, 403);

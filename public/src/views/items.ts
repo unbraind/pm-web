@@ -713,7 +713,11 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
       setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(true); }, REFRESH_RETRY_MS);
       return;
     }
-    if (failed) toast('Some items could not be loaded. Try again.', 'error');
+    if (failed) {
+      toast('Some items could not be loaded. Try again.', 'error');
+      // Never replace what is on the page with less. Only a page without cards shows the part that arrived.
+      if (document.querySelector('#items-list .item-row')) { itemPages.count = Math.max(1, itemPages.count - 1); return; }
+    }
     let items = loaded;
     // Tag is filtered client-side (pm list has no --tag flag): match items
     // whose tag list contains the requested tag (case-insensitive).

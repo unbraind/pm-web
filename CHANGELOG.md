@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- pm web local opens a board for the current tracker without a database ([pm-web-local-board](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-local-board.toon))
+
 ### Closed
 
 - Closed: A reload keeps the open view ([pm-web-reload-keeps-view](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-reload-keeps-view.toon))

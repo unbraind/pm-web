@@ -4,10 +4,8 @@ import { setSessionCookie } from "./auth.ts";
 import { LOCAL_COOKIE, type LocalBoard } from "./local-board.ts";
 import { isUnsafeMethod } from "./rate-limit.ts";
 
-/** Cookies of other boards that never bother anybody. */
-const FEW_COOKIES = 10;
-/** Age in seconds from which a board counts as gone once there are more. */
-const OLD_COOKIE = 24 * 60 * 60;
+/** Other boards that stay signed in, the newest ones. */
+const OTHER_BOARDS = 10;
 
 /** Read when a session was issued. The signature belongs to another board and does not matter here. */
 function issuedAt(session: string): number {
@@ -17,14 +15,13 @@ function issuedAt(session: string): number {
 
 /**
  * Names of the cookies to delete at a sign-in. Each start of a board leaves one until the browser closes, and dozens of
- * them would make every request too large. Cookies ignore the port, so nobody can tell which boards still run: only old
- * ones go, and only when there are many.
+ * them would make every request too large for the server. Cookies ignore the port, so nobody can tell which boards still
+ * run; a board that loses its cookie opens again with its address.
  */
 function outdatedCookies(header: string, own: string): string[] {
   const others = header.split(/;\s*/).map((pair) => { const [name, session] = pair.split("="); return { name: name!, session: session ?? "" }; })
     .filter(({ name }) => name.startsWith(LOCAL_COOKIE) && name !== own);
-  const limit = Date.now() / 1000 - OLD_COOKIE;
-  return others.length > FEW_COOKIES ? others.filter(({ session }) => issuedAt(session) < limit).map(({ name }) => name) : [];
+  return others.sort((a, b) => issuedAt(b.session) - issuedAt(a.session)).slice(OTHER_BOARDS).map(({ name }) => name);
 }
 
 /** Whether a request names this computer, so that a foreign website cannot reach the board through its own domain name. */
