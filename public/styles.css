@@ -2091,22 +2091,11 @@ hr.section-divider { border: none; border-top: 1px solid var(--app-border); marg
     text-overflow: ellipsis;
   }
   .graph-hud-center { order: 3; max-width: 100%; width: 100%; }
-  .graph-hud-right {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    width: 100%;
-    flex-shrink: 1;
-    justify-content: stretch;
-  }
-  .graph-hud-btn,
-  .graph-hud-select {
-    width: 100%;
-    height: 32px;
-    justify-content: center;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .graph-preset-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* The controls take one row each, which the reader can push sideways, so that the graph keeps most of the screen. */
+  .graph-hud-right, .graph-preset-rail { display: flex; flex-wrap: nowrap; width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .graph-hud-btn, .graph-hud-select { flex: none; width: auto; height: 32px; }
+  .graph-preset-btn { flex: none; }
+  .graph-legend-hud { display: none; }
   .graph-preset-btn { height: 30px; padding-inline: 6px; font-size: 11px; }
   .graph-info-drawer { width: 100%; top: auto; height: 60vh; transform: translateY(100%); }
   .graph-info-drawer.open { transform: translateY(0); }

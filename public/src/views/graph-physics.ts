@@ -2,7 +2,7 @@ import type { CanvasNode } from './graph-canvas.js';
 import { repelNodes } from './graph-repulsion.js';
 
 /** Mutable physics position, copied to a worker so the visible graph stays static. */
-export interface PhysicsNode extends CanvasNode { x: number; y: number; vx: number; vy: number; fx: number | null; fy: number | null }
+export interface PhysicsNode extends CanvasNode { x: number; y: number; r: number; vx: number; vy: number; fx: number | null; fy: number | null }
 /** Spring endpoints share the copied node identities. */
 export interface PhysicsEdge { source: PhysicsNode; target: PhysicsNode }
 /** Current control values used by both frame physics and background settling. */
@@ -74,4 +74,57 @@ export function tickPhysics(nodes: PhysicsNode[], edges: PhysicsEdge[], params: 
 
     return a * .98;
 
+}
+
+/** Most characters of a label on the canvas. */
+export const LABEL_LENGTH = 28;
+/** More nodes than this fit on a screen only at a scale at which nobody reads labels. */
+const LABELLED_NODES = 150;
+
+/** Returns the font size of the label below a node. */
+export function labelSize(radius: number): number {
+  return Math.max(9, Math.min(12, radius * 0.85));
+}
+
+/** Returns the room that a node takes with the label below it, as half its width and its reach above and below the centre. */
+export function nodeRoom(node: Pick<PhysicsNode, 'r' | 'label' | 'id'>): { half: number; above: number; below: number } {
+  const size = labelSize(node.r);
+  // A letter of the body font is a little more than half as wide as it is high; the canvas has no measure in a worker.
+  const text = Math.min((node.label || node.id).length, LABEL_LENGTH) * size * 0.56 + 8;
+  return { half: Math.max(node.r, text / 2) + 3, above: node.r + 3, below: node.r + size + 11 };
+}
+
+/** Moves nodes apart until no label covers another node or label. A node that the reader has pinned stays where it is. */
+export function separateLabels(nodes: PhysicsNode[]): void {
+  if (nodes.length > LABELLED_NODES) return;
+  const rooms = nodes.map(nodeRoom);
+  for (let round = 0, moved = true; moved && round < 400; round++) {
+    moved = false;
+    // Dense groups push each other back and forth, so the whole layout grows a little when that goes on.
+    if (round % 20 === 19) for (const node of nodes) if (node.fx === null) { node.x *= 1.1; node.y *= 1.1; }
+    for (const [i, a] of nodes.entries()) for (let j = i + 1; j < nodes.length; j++) {
+      const b = nodes[j];
+      const free = Number(a.fx === null) + Number(b.fx === null);
+      if (free === 0) continue;
+      const right = b.x >= a.x, below = b.y >= a.y;
+      const width = rooms[i].half + rooms[j].half, height = below ? rooms[i].below + rooms[j].above : rooms[j].below + rooms[i].above;
+      const wide = width - Math.abs(b.x - a.x), high = height - Math.abs(b.y - a.y);
+      if (wide <= 0.01 || high <= 0.01) continue;
+      moved = true;
+      // Measured in its own room, a pair moves on in the direction in which it lies already, so the layout keeps its shape.
+      const axis = high / height <= wide / width ? 'y' : 'x';
+      const step = (axis === 'y' ? (below ? high : -high) : (right ? wide : -wide)) / free;
+      if (a.fx === null) a[axis] -= step;
+      if (b.fx === null) b[axis] += step;
+    }
+  }
+}
+
+/** Computes the layout of a request: 180 steps of the forces, then room for the labels. */
+export function settle({ nodes, edges, params, tags }: SettleRequest): { x: number; y: number; vx: number; vy: number }[] {
+  const tagColors = new Set(tags);
+  let alpha = .3;
+  for (let step = 0; step < 180; step++) alpha = tickPhysics(nodes, edges, params, tagColors, alpha);
+  separateLabels(nodes);
+  return nodes.map(({ x, y, vx, vy }) => ({ x, y, vx, vy }));
 }

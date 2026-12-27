@@ -5,7 +5,7 @@ export function graphFixture(count: number, shape: 'chain' | 'clusters' = 'chain
   const nodes: PhysicsNode[] = Array.from({ length: count }, (_, i) => {
     const radius = 70 + Math.sqrt(i) * 60;
     return {
-      id: `scale-${i}`, label: `Task ${i + 1}`, type: 'Task', status: 'open', lane: 'item', degree: 2,
+      id: `scale-${i}`, label: `Task ${i + 1}`, type: 'Task', status: 'open', lane: 'item', degree: 2, r: 12,
       x: Math.cos(i * 2.399963) * radius, y: Math.sin(i * 2.399963) * radius,
       vx: 0, vy: 0, fx: null, fy: null,
     };

@@ -1,4 +1,4 @@
-import { tickPhysics } from './graph-physics.js';
+import { LABEL_LENGTH, labelSize, nodeRoom, tickPhysics } from './graph-physics.js';
 import { brandValue, brandPalette, brandRevision } from '../brand.js';
 // ═══════════════════════════════════════════════════════════════
 // GRAPH CANVAS — Triplicate knowledge graph
@@ -38,6 +38,8 @@ export interface GraphCanvasOptions {
   layout?: LayoutMode;
   edgeBundling?: boolean;
   onExportPng?(canvas: HTMLCanvasElement): void;
+  /** Heights at the top and the bottom of the canvas that controls cover, so that a fitted graph stays between them. */
+  covered?(): { top: number; bottom: number };
 }
 
 export interface CanvasFilter {
@@ -307,6 +309,7 @@ export class GraphCanvas {
   private onContextMenu:  (id: string, x: number, y: number) => void;
   private onContextMenuEdge?: (fromId: string, toId: string, type: string, x: number, y: number) => void;
   private onExportPng:    ((canvas: HTMLCanvasElement) => void) | undefined;
+  private covered:        () => { top: number; bottom: number };
 
   constructor(container: HTMLElement, options: GraphCanvasOptions) {
     this.onSelectNode  = options.onSelectNode;
@@ -314,6 +317,7 @@ export class GraphCanvas {
     this.onContextMenu = options.onContextMenu;
     this.onContextMenuEdge = options.onContextMenuEdge;
     this.onExportPng   = options.onExportPng;
+    this.covered       = options.covered ?? (() => ({ top: 0, bottom: 0 }));
     this.layout        = options.layout ?? 'force';
     this.edgeBundling  = options.edgeBundling ?? false;
 
@@ -460,18 +464,20 @@ export class GraphCanvas {
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const n of ns) {
-      minX = Math.min(minX, n.x - n.r);
-      minY = Math.min(minY, n.y - n.r);
-      maxX = Math.max(maxX, n.x + n.r);
-      maxY = Math.max(maxY, n.y + n.r);
+      const { half, above, below } = nodeRoom(n);
+      minX = Math.min(minX, n.x - half);
+      minY = Math.min(minY, n.y - above);
+      maxX = Math.max(maxX, n.x + half);
+      maxY = Math.max(maxY, n.y + below);
     }
-    const pad = 72;
-    const gw  = maxX - minX + pad * 2;
-    const gh  = maxY - minY + pad * 2;
-    const s   = Math.min(this.w / gw, this.h / gh, 2.5);
+    const pad = 24;
+    const { top, bottom } = this.covered();
+    // Controls can cover nearly all of a phone; then the graph takes a third of the canvas and reaches below them.
+    const free = Math.max(this.h - top - bottom, this.h / 3);
+    const s   = Math.min((this.w - pad * 2) / (maxX - minX), (free - pad * 2) / (maxY - minY), 1.6);
     this.flyTarget = {
       tx:    this.w / 2 - ((minX + maxX) / 2) * s,
-      ty:    this.h / 2 - ((minY + maxY) / 2) * s,
+      ty:    Math.min(top, this.h - free) + free / 2 - ((minY + maxY) / 2) * s,
       scale: s,
     };
   }
@@ -1179,6 +1185,8 @@ export class GraphCanvas {
   // ── Minimap ────────────────────────────────────────────────
 
   private drawMinimap(): void {
+    // On a phone the picture would cover the graph that it explains.
+    if (this.w < 640) return;
     if (this.nodes.length < 3) return;
     const { ctx, w, h } = this;
 
@@ -1557,9 +1565,9 @@ export class GraphCanvas {
     // Label — always show at scale > 0.14 (was 0.32), with background pill for readability
     const showLabel = this.scale > 0.14 || prominent;
     if (showLabel) {
-      const maxLen = this.scale > 0.72 ? 28 : this.scale > 0.45 ? 20 : this.scale > 0.25 ? 15 : 10;
+      const maxLen = this.scale > 0.72 ? LABEL_LENGTH : this.scale > 0.45 ? 20 : this.scale > 0.25 ? 15 : 10;
       const label  = truncate(node.label || node.id, maxLen);
-      const fSize  = prominent ? Math.max(10, Math.min(13, r * 0.95)) : Math.max(9, Math.min(12, r * 0.85));
+      const fSize  = prominent ? Math.max(10, Math.min(13, r * 0.95)) : labelSize(r);
       const labelAlpha = 1;
 
       ctx.font        = `${selected ? 600 : 400} ${fSize}px ${brandValue('--pm-font-body')}`;
