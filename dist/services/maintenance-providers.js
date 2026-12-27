@@ -2,6 +2,7 @@ import { getProjectDir, readProjectCommandOwners } from "./pm-runner.js";
 /** Maintenance actions and the bundled commands that implement them. */
 const PROVIDERS = {
     "comments-audit": { provider: "pm-governance-audit", command: "item audit-comments", owner: "builtin-governance-audit" },
+    "dedupe-audit": { provider: "pm-governance-audit", command: "item duplicates audit", owner: "builtin-governance-audit" },
     normalize: { provider: "pm-governance-audit", command: "normalize", owner: "builtin-governance-audit" },
     reindex: { provider: "pm-search-advanced", command: "reindex", owner: "builtin-search-advanced" },
 };

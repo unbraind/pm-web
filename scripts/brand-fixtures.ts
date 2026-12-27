@@ -35,9 +35,18 @@ export function fixtureResponse(pathname: string): unknown {
   if (pathname.endsWith('/schema')) return { types: ['Task', 'Feature', 'Bug', 'Chore'], statuses: ['open', 'in_progress', 'blocked', 'closed', 'canceled'] };
   if (/\/list(-all)?$/.test(pathname)) return { items: fixtureItems };
   if (pathname.includes('/get/')) return { item: fixtureItems.find(item => item.id === pathname.split('/').at(-1)) };
-  if (pathname.endsWith('/calendar')) return { events: fixtureItems.slice(0, 3).map(item => ({ ...item, date: item.deadline })) };
+  if (pathname.endsWith('/calendar')) return { events: fixtureItems.slice(0, 3).map(item => ({ item_id: item.id, item_title: item.title, event_title: null, item_type: item.type, kind: 'deadline', date: item.deadline })) };
+  if (pathname.endsWith('/activity')) return { activity_digest: fixtureItems.map(item => ({ ...item, last_ts: '2026-10-16T10:00:00Z', operations: 'update:2,create:1' })), activity_summary: { event_count: fixtureItems.length * 3, item_count: fixtureItems.length, author_count: 2 }, window: { from: '2026-09-16T10:00:00Z', to: '2026-10-16T10:00:00Z' }, has_more: false };
+  if (pathname.endsWith('/stats')) return { totals: { items: 4, history_entries: 12 }, by_status: { open: 1, in_progress: 1, blocked: 1, closed: 1 }, by_type: [{ type: 'Task', total: 3 }, { type: 'Bug', total: 1 }] };
+  if (pathname.endsWith('/context')) return { summary: { total_items: 4, active_items: 3, in_progress: 1, blocked: 1, closed: 1 }, high_level: [], low_level: fixtureItems.slice(0, 3), activity: [] };
+  if (pathname.endsWith('/validate')) return { ok: true, checks: [{ name: 'metadata', status: 'warn' }], warnings: ['validate_metadata_missing_estimate:2'] };
+  if (pathname.endsWith('/health')) return { ok: false, checks: [{ name: 'history_drift', status: 'warn' }], findings: [{ warning: 'history_drift_hash_mismatch:note-1', check: 'history_drift', severity: 'gate_failing' }] };
+  if (pathname.endsWith('/templates')) return { templates: ['bug', 'feature'], user_templates: [] };
+  if (pathname.endsWith('/dedupe-audit')) return { clusters: [{ canonical: fixtureItems[0], duplicates: [fixtureItems[1]] }] };
+  if (pathname.endsWith('/normalize')) return { item_plans: [{ id: 'note-1', changes: [{ field: 'resolution', before: null, after: 'Finished' }] }] };
   if (pathname.includes('/graph')) return { graph: { nodes: fixtureItems.map(item => ({ id: item.id, labels: ['Item'], properties: item })), relationships: [{ from: 'note-2', to: 'note-3', type: 'BLOCKED_BY' }, { from: 'note-1', to: 'note-2', type: 'DEPENDS_ON' }] } };
-  if (pathname.endsWith('/extensions')) return { canManagePackages: true, packages: [
+  const maintenance = { available: true, provider: 'pm-governance-audit', hint: '' };
+  if (pathname.endsWith('/extensions')) return { canManagePackages: true, maintenance: { normalize: maintenance, 'dedupe-audit': maintenance, 'comments-audit': maintenance, reindex: maintenance }, packages: [
     { name: 'pm-graph', title: 'pm-graph', description: 'Explore relationships between items and their evidence.', commands: ['graph'], capabilities: ['Relationships'], category: 'extension', installed: true, version: '2026.10.14', active: true, enabled: true, runtimeActive: true, availability: 'published' },
     { name: 'pm-calendar', title: 'pm-calendar', description: 'Keep deadlines and scheduled work in view.', commands: ['calendar'], capabilities: ['Calendar'], category: 'extension', installed: false, version: null, availability: 'published' },
   ] };

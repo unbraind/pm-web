@@ -54,19 +54,6 @@ export async function checkRound5(page: Page, only: string, capture: CaptureRevi
     }
     await page.keyboard.press('Escape');
   }
-  if (run('health')) {
-    for (const [score, token, label] of [[49, '--pm-danger', 'Needs repair'], [50, '--pm-graphite', 'Needs attention'], [79, '--pm-graphite', 'Needs attention'], [80, '--pm-stamp', 'Healthy']] as const) {
-      await page.route('**/api/projects/*/pm/health', route => route.fulfill({ json: { health: { score, issues: score < 80 ? [{ message: 'Review the outstanding context and link its evidence.' }] : [] } } }));
-      await page.evaluate(() => (window as unknown as ReviewWindow).__app.showView('health'));
-      await page.waitForFunction(score => document.querySelector('.health-score-number')?.textContent === String(score), score);
-      const number = page.locator('.health-score-number');
-      assert.equal(await number.evaluate((el, token) => el.style.color, token), `var(${token})`);
-      assert.match(await page.locator('.health-score-label').textContent() || '', new RegExp(label));
-      if (score === 50) await capture('health-warning');
-      await page.unroute('**/api/projects/*/pm/health');
-    }
-    passed.push('health: 49/50/79/80 boundaries use danger/graphite/stamp and explicit state labels');
-  }
   if (run('contrast')) {
     await page.evaluate(() => {
       const probe = document.createElement('span'); probe.id = 'round5-transparent'; probe.textContent = 'Invisible source';

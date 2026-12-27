@@ -20,3 +20,8 @@ export const state: AppState = {
   calOffset: 0,
   schema: null,
 };
+
+/** Whether this page shows the tracker of one folder (`pm web local`). */
+export function isLocalBoard(): boolean {
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('local-board');
+}

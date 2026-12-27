@@ -6,6 +6,10 @@
 
 - pm web local opens a board for the current tracker without a database ([pm-web-local-board](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-local-board.toon))
 
+### Fixed
+
+- Nine pages show empty or wrong data, and a damaged tracker looks healthy ([pm-web-report-answers](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-report-answers.toon))
+
 ### Closed
 
 - Closed: The release gate misses its coverage limit on Node 22 ([pm-web-plan-route-tests](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-plan-route-tests.toon))

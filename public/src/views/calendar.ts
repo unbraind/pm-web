@@ -3,10 +3,11 @@
 // ═══════════════════════════════════════════════════════════════
 import { state } from '../state.js';
 import { api } from '../api.js';
-import { escHtml, typeIcon, statusBadge, skeletonRows } from '../utils.js';
+import { escHtml, skeletonRows } from '../utils.js';
 import { showModal, createModal } from '../components/modals.js';
 import { renderItemRow } from './items.js';
-import type { CalendarListItem, CalendarResponse, ListResponse } from '../api-types.js';
+import { eventsMarkup, type CalendarAnswer } from '../reports.js';
+import type { ListResponse } from '../api-types.js';
 import type { Item } from '../types.js';
 
 /** Renders the calendar view for the current project: a month grid (offset by state.calOffset) of items with deadlines, prev/next/today navigation, an iCalendar export link, and an upcoming-events list. */
@@ -19,7 +20,7 @@ export async function renderCalendarView(): Promise<void> {
       <div><div class="page-title">Calendar</div><div class="page-subtitle">Upcoming events &amp; deadlines</div></div>
       <div class="page-actions">
         <button class="btn btn-ghost btn-sm" onclick="window.__app.calNav(-1)">← Prev</button>
-        <span id="cal-month-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center"></span>
+        <span id="cal-month-label"></span>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.calNav(1)">Next →</button>
         <button class="btn btn-secondary btn-sm" onclick="window.__app.renderCalendarView()">↺ Today</button>
         <a class="btn btn-secondary btn-sm" href="/api/projects/${escHtml(state.currentProject.id)}/pm/calendar.ics" download="pm-calendar.ics" title="Download an iCalendar (.ics) file of all item deadlines for Google/Outlook/Apple Calendar">◷ Export .ics</a>
@@ -30,10 +31,9 @@ export async function renderCalendarView(): Promise<void> {
   try {
     const [itemsData, calData] = await Promise.all([
       api<ListResponse>('GET',`/projects/${state.currentProject.id}/pm/list-all?limit=9999`),
-      api<CalendarResponse>('GET',`/projects/${state.currentProject.id}/pm/calendar`).catch(()=>({events:[]} as CalendarResponse)),
+      api<CalendarAnswer>('GET',`/projects/${state.currentProject.id}/pm/calendar`).catch((): CalendarAnswer => ({ events: [] })),
     ]);
     const allItems = (itemsData.items || []).filter((i) => i.deadline || i.type === 'Event' || i.type === 'Meeting' || i.type === 'Reminder');
-    const calEvents: CalendarListItem[] = calData.events || calData.items || [];
 
     state.calOffset = state.calOffset || 0;
     const now = new Date();
@@ -72,7 +72,7 @@ export async function renderCalendarView(): Promise<void> {
       gridHtml += `<div class="cal-day${isToday?' today':''}" onclick="window.__app.showDayItems('${dateStr}')">`;
       gridHtml += `<div class="cal-day-num">${d}</div>`;
       dayItems.slice(0, 3).forEach((item) => {
-        gridHtml += `<div class="cal-event-dot status-${item.status}" title="${escHtml(item.title)}" onclick="event.stopPropagation();window.__app.openItemDetail('${escHtml(item.id)}')">${escHtml(item.title.slice(0,12))}</div>`;
+        gridHtml += `<div class="cal-event-dot status-${item.status}" title="${escHtml(item.title)}" onclick="event.stopPropagation();window.__app.openItemDetail('${escHtml(item.id)}')">${escHtml(item.title)}</div>`;
       });
       if (dayItems.length > 3) {
         gridHtml += `<div class="cal-event-dot more">+${dayItems.length - 3} more</div>`;
@@ -86,21 +86,8 @@ export async function renderCalendarView(): Promise<void> {
     }
     gridHtml += '</div>';
 
-    let upcomingHtml = '';
-    if (calEvents.length > 0) {
-      upcomingHtml = '<div class="card" style="margin-top:16px"><div class="card-header"><div class="card-title">Upcoming Events</div></div><div class="card-body">';
-      calEvents.slice(0, 10).forEach((ev) => {
-        upcomingHtml += `<div class="calendar-event" onclick="window.__app.openItemDetail('${escHtml(ev.id||ev.itemId||'')}')">
-          <div class="calendar-event-id">${typeIcon(ev.type||'')} ${escHtml(ev.id||'')}</div>
-          <div class="calendar-event-title">${escHtml(ev.title||ev.name||'')}</div>
-          <div class="calendar-event-date">${escHtml(ev.date||ev.dueDate||ev.timestamp||'')}</div>
-        </div>`;
-      });
-      upcomingHtml += '</div></div>';
-    }
-
     const contentEl = document.getElementById('calendar-content');
-    if (contentEl) contentEl.innerHTML = gridHtml + upcomingHtml;
+    if (contentEl) contentEl.innerHTML = gridHtml + eventsMarkup(calData);
   } catch(err: unknown) {
     const contentEl = document.getElementById('calendar-content');
     if (contentEl) contentEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div></div>`;
