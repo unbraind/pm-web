@@ -20,7 +20,7 @@ export async function renderCalendarView(): Promise<void> {
       <div><div class="page-title">Calendar</div><div class="page-subtitle">Upcoming events &amp; deadlines</div></div>
       <div class="page-actions">
         <button class="btn btn-ghost btn-sm" onclick="window.__app.calNav(-1)">← Prev</button>
-        <span id="cal-month-label" style="font-size:13px;font-weight:600;min-width:120px;text-align:center"></span>
+        <span id="cal-month-label"></span>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.calNav(1)">Next →</button>
         <button class="btn btn-secondary btn-sm" onclick="window.__app.renderCalendarView()">↺ Today</button>
         <a class="btn btn-secondary btn-sm" href="/api/projects/${escHtml(state.currentProject.id)}/pm/calendar.ics" download="pm-calendar.ics" title="Download an iCalendar (.ics) file of all item deadlines for Google/Outlook/Apple Calendar">◷ Export .ics</a>
@@ -72,7 +72,7 @@ export async function renderCalendarView(): Promise<void> {
       gridHtml += `<div class="cal-day${isToday?' today':''}" onclick="window.__app.showDayItems('${dateStr}')">`;
       gridHtml += `<div class="cal-day-num">${d}</div>`;
       dayItems.slice(0, 3).forEach((item) => {
-        gridHtml += `<div class="cal-event-dot status-${item.status}" title="${escHtml(item.title)}" onclick="event.stopPropagation();window.__app.openItemDetail('${escHtml(item.id)}')">${escHtml(item.title.slice(0,12))}</div>`;
+        gridHtml += `<div class="cal-event-dot status-${item.status}" title="${escHtml(item.title)}" onclick="event.stopPropagation();window.__app.openItemDetail('${escHtml(item.id)}')">${escHtml(item.title)}</div>`;
       });
       if (dayItems.length > 3) {
         gridHtml += `<div class="cal-event-dot more">+${dayItems.length - 3} more</div>`;

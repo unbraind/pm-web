@@ -53,6 +53,25 @@ export interface TemplatesAnswer { templates: string[]; user_templates: string[]
 /** Answer of `pm calendar`. */
 export interface CalendarAnswer { events: { date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
 
+/** Answer of `pm dedupe-audit`: items with the same title, the one to keep first. */
+export interface DedupeAnswer { clusters: { canonical: ReportItem; duplicates: ReportItem[] }[] }
+
+/** Answer of `pm normalize` without `--apply`. */
+export interface NormalizeAnswer { item_plans: { id: string; changes: { field: string; before: unknown; after: unknown }[] }[] }
+
+/** Who reads a report, and what the project calls the end of its work. */
+export interface Reader {
+  projectId: string;
+  /** Whether the reader may change the project; others see no repair. */
+  mayEdit: boolean;
+  /** Whether the tracker lies in a folder of the reader, so that a command in a terminal reaches it. */
+  local: boolean;
+  /** Status of finished items. */
+  closed: string;
+  /** Status of items that were given up. */
+  canceled: string;
+}
+
 /** Returns a number with its noun, such as "1 item" or "1,200 items". */
 function amount(count: number, noun: string): string {
   return `${count.toLocaleString('en-US')} ${noun}${count === 1 ? '' : 's'}`;
@@ -116,15 +135,16 @@ export function activityMarkup(data: ActivityAnswer): string {
 }
 
 /** Returns the numbers of a project and how its items spread over statuses and types. */
-export function statsMarkup(data: StatsAnswer): string {
+export function statsMarkup(data: StatsAnswer, reader: Pick<Reader, 'closed' | 'canceled'>): string {
   const count = (status: string): number => data.by_status[status] ?? 0;
-  const relevant = data.totals.items - count('canceled');
+  const closed = count(reader.closed);
+  const relevant = data.totals.items - count(reader.canceled);
   const bars = (entries: [string, number][]): string => {
     const most = Math.max(...entries.map(([, value]) => value));
     return entries.sort((a, b) => b[1] - a[1]).map(([label, value]) => `<div class="breakdown-row"><span class="breakdown-label">${label}</span><div class="breakdown-bar-wrap"><div class="breakdown-bar" style="width:${Math.round(value / most * 100)}%"></div></div><span class="breakdown-count">${value}</span></div>`).join('') || nothing('No items yet');
   };
-  return numbers([['Items', data.totals.items], ['Open', count('open')], ['In progress', count('in_progress')], ['Blocked', count('blocked')], ['Closed', count('closed')],
-    ...(relevant > 0 ? [['Done', `${Math.round(count('closed') / relevant * 100)}%`] as [string, string]] : []), ['Changes recorded', data.totals.history_entries.toLocaleString('en-US')]])
+  return numbers([['Items', data.totals.items], ['Open', count('open')], ['In progress', count('in_progress')], ['Blocked', count('blocked')], ['Closed', closed],
+    ...(relevant > 0 ? [['Done', `${Math.round(closed / relevant * 100)}%`] as [string, string]] : []), ['Changes recorded', data.totals.history_entries.toLocaleString('en-US')]])
     + `<div class="report-columns">${card('By status', bars(Object.entries(data.by_status).map(([status, value]) => [statusBadge(status), value])))}${card('By type', bars(data.by_type.map(({ type, total }) => [`${typeIcon(type)} ${escHtml(type)}`, total])))}</div>`;
 }
 
@@ -154,18 +174,37 @@ export function validateMarkup(data: ValidateAnswer): string {
 }
 
 /** Returns the state of the tracker, problems first, with a repair for each item whose history does not match. */
-export function healthMarkup(data: HealthAnswer, projectId: string): string {
+export function healthMarkup(data: HealthAnswer, reader: Pick<Reader, 'projectId' | 'mayEdit' | 'local'>): string {
   const failing = (finding: HealthAnswer['findings'][number]): boolean => finding.severity === 'gate_failing';
   const problems = data.findings.filter(failing).length;
   const hints = data.findings.length - problems;
   const verdict = data.ok ? `✓ The tracker is sound: ${amount(data.checks.length, 'check')}${hints > 0 ? `, ${amount(hints, 'hint')}` : ', nothing to report'}` : `✗ The tracker needs repair: ${amount(problems, 'problem')}${hints > 0 ? ` and ${amount(hints, 'hint')}` : ''}`;
-  const repair = (item: string, preview: boolean): string => `<button class="btn ${preview ? 'btn-ghost' : 'btn-secondary'} btn-sm" data-project="${escHtml(projectId)}" data-item="${escHtml(item)}" onclick="window.__app.repairItemHistory(this.dataset.project,this.dataset.item,${preview})">${preview ? 'Preview' : 'Repair'}</button>`;
+  const repair = (item: string, preview: boolean): string => `<button class="btn ${preview ? 'btn-ghost' : 'btn-secondary'} btn-sm" data-project="${escHtml(reader.projectId)}" data-item="${escHtml(item)}" onclick="window.__app.repairItemHistory(this.dataset.project,this.dataset.item,${preview})">${preview ? 'Preview' : 'Repair'}</button>`;
   return card('Project health', `<p class="report-verdict" data-ok="${data.ok}">${verdict}</p>` + [...data.findings].sort((a, b) => Number(failing(b)) - Number(failing(a))).map(finding => {
     const { text, item } = readWarning(finding.warning);
-    // The page runs next to the tracker already, so the reader does not need its path.
-    const command = finding.remediation?.replace(/ --pm-path (?:"[^"]*"|'[^']*'|\S+)/, '');
-    return `<div class="health-issue-item" data-severity="${escHtml(finding.severity)}">${failing(finding) ? '✗' : '⚠'} ${escHtml(text)}${item === null ? '' : ` ${itemLink(item, item)}`}${item !== null && finding.check === 'history_drift' ? ` ${repair(item, false)} ${repair(item, true)}` : command ? `<div class="activity-time">In a terminal: <code>${escHtml(command)}</code></div>` : ''}</div>`;
+    const repairable = reader.mayEdit && item !== null && finding.check === 'history_drift';
+    // Only a local board has a folder in which the command finds the same tracker, and there it needs no path.
+    const command = reader.local ? finding.remediation?.replace(/ --pm-path (?:"[^"]*"|'[^']*'|\S+)/, '') : undefined;
+    return `<div class="health-issue-item" data-severity="${escHtml(finding.severity)}">${failing(finding) ? '✗' : '⚠'} ${escHtml(text)}${item === null ? '' : ` ${itemLink(item, item)}`}${repairable ? ` ${repair(item, false)} ${repair(item, true)}` : command ? `<div class="activity-time">In the project folder: <code>${escHtml(command)}</code></div>` : ''}</div>`;
   }).join(''));
+}
+
+/** Returns groups of items with the same title, and how to close the later ones. */
+export function dedupeMarkup(data: DedupeAnswer, reader: Pick<Reader, 'local'>): string {
+  if (data.clusters.length === 0) return nothing('No two open items have the same title');
+  return data.clusters.map(({ canonical, duplicates }) => {
+    const rows = [canonical, ...duplicates].map(item => row(typeIcon(item.type), `${itemLink(item.id, item.title)} ${statusBadge(item.status)}`, `<span class="mono">${escHtml(item.id)}</span>${item === canonical ? ' · keep this one' : reader.local ? ` · in the project folder: <code>pm close ${escHtml(item.id)} "Duplicate of ${escHtml(canonical.id)}"</code>` : ` · close as a duplicate of ${escHtml(canonical.id)}`}`));
+    return card(amount(rows.length, 'item') + ' with the same title', rows.join(''));
+  }).join('');
+}
+
+/** Returns the fields that the lifecycle rules would fill in, item by item. */
+export function normalizeMarkup(data: NormalizeAnswer, reader: Pick<Reader, 'local'>): string {
+  const plans = data.item_plans.filter(plan => plan.changes.length > 0);
+  if (plans.length === 0) return nothing(`Nothing to change in ${amount(data.item_plans.length, 'item')}`);
+  const value = (text: unknown): string => text === null || text === undefined || text === '' ? 'nothing' : `“${escHtml(typeof text === 'string' ? text : JSON.stringify(text))}”`;
+  return card(`${amount(plans.length, 'item')} would change`, `<p class="report-note">This is a preview; nothing was changed.${reader.local ? ' To make the changes, run <code>pm normalize --apply</code> in the project folder.' : ''}</p>`
+    + plans.map(plan => row('◎', itemLink(plan.id, plan.id), plan.changes.map(change => `${escHtml(change.field.replace(/_/g, ' '))}: ${value(change.before)} → ${value(change.after)}`).join('<br>'))).join(''));
 }
 
 /** Returns a card for each template. */

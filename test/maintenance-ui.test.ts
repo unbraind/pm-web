@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderCapabilityWarning, renderMaintenanceRequirement, requireMaintenanceCapability } from "../public/src/views/maintenance.ts";
-import { renderNormalizeView } from "../public/src/views/normalize.ts";
+import { renderDedupeAuditView, renderNormalizeView } from "../public/src/views/reports.ts";
 import { renderCommentsAuditView } from "../public/src/views/comments-audit.ts";
 import { renderSearchView } from "../public/src/views/search.ts";
 import { renderPackageCard } from "../public/src/views/packages.ts";
@@ -17,6 +17,9 @@ test("disabled maintenance requirements escape text and expose package navigatio
   const editor = renderMaintenanceRequirement({ ...capability, installAction: { method: "POST", url: "/api/projects/fixture/extensions/pm-governance-audit/install" } });
   assert.match(editor, /Install \/ enable in Packages/);
   assert.match(editor, /showView\('packages'\)/);
+  const local = renderMaintenanceRequirement({ ...capability, installAction: { method: "POST", url: "/x" } }, true);
+  assert.match(local, /<code>pm package install governance-audit --project<\/code>/, "a local board has no Packages page");
+  assert.doesNotMatch(local, /showView/);
   assert.equal(renderCapabilityWarning({ status: "available" }), "");
   const warning = renderCapabilityWarning({ status: "unavailable", error: { code: "capabilities_unavailable", message: "Retry <safely>" } });
   assert.match(warning, /role="status"/);
@@ -34,9 +37,9 @@ test("maintenance views check capabilities before running and suppress unavailab
     globalThis.fetch = previousFetch;
     state.currentProject = previousProject;
   });
-  const ids = ["content-normalize", "normalize-content", "content-comments-audit", "comments-audit-content", "content-search", "reindex-capability"];
-  const elements = new Map(ids.map((id) => [id, { id, innerHTML: "" }]));
-  globals.document = { cookie: "", getElementById: (id: string) => elements.get(id) ?? null };
+  const ids = ["content-normalize", "normalize-content", "content-dedupe", "dedupe-content", "content-comments-audit", "comments-audit-content", "content-search", "reindex-capability"];
+  const elements = new Map(ids.map((id) => [id, { id, innerHTML: "", querySelector: () => null }]));
+  globals.document = { cookie: "", documentElement: { classList: { contains: () => false } }, getElementById: (id: string) => elements.get(id) ?? null };
   state.currentProject = { id: "fixture", name: "Fixture" } as NonNullable<typeof state.currentProject>;
   const requests: string[] = [];
   let available = false;
@@ -48,23 +51,25 @@ test("maintenance views check capabilities before running and suppress unavailab
     if (fail) return new Response(JSON.stringify({ error: "Temporary read failure" }), { status: 503 });
     const capability = { available, provider: "pm-governance-audit", hint: "Ask an editor" };
     return new Response(JSON.stringify({ canManagePackages: editable, maintenance: {
-      normalize: capability, "comments-audit": capability, reindex: { ...capability, provider: "pm-search-advanced" },
+      normalize: capability, "dedupe-audit": capability, "comments-audit": capability, reindex: { ...capability, provider: "pm-search-advanced" },
     } }));
   };
   await renderNormalizeView();
+  await renderDedupeAuditView();
   await renderCommentsAuditView();
   renderSearchView();
   await new Promise<void>((resolve) => { setTimeout(resolve, 65); });
-  assert.equal(requests.length, 3);
-  for (const id of ["normalize-content", "comments-audit-content", "reindex-capability"]) {
+  assert.equal(requests.length, 4);
+  for (const id of ["normalize-content", "dedupe-content", "comments-audit-content", "reindex-capability"]) {
     assert.match(elements.get(id)!.innerHTML, /disabled>Requires pm-/);
-    assert.doesNotMatch(elements.get(id)!.innerHTML, /Install \/ enable|reindexProject|All items are normalized/);
+    assert.doesNotMatch(elements.get(id)!.innerHTML, /Install \/ enable|reindexProject|Nothing to change|same title/);
   }
-  const target = elements.get("normalize-content")! as HTMLElement;
+  const target = elements.get("normalize-content")! as unknown as HTMLElement;
   available = true;
   assert.equal(await requireMaintenanceCapability(target, "normalize"), false);
   assert.match(target.innerHTML, /edit permission/);
   assert.equal(await requireMaintenanceCapability(target, "comments-audit"), true);
+  assert.equal(await requireMaintenanceCapability(target, "dedupe-audit"), true, "a reader may look for duplicates");
   editable = true;
   assert.equal(await requireMaintenanceCapability(target, "normalize"), true);
   fail = true;

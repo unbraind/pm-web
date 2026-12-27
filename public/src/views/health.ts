@@ -6,7 +6,11 @@ import { renderHealthView } from './reports.js';
 /** Runs item history repair (or a dry-run preview) via the project's history-repair endpoint and toasts a summary of entries scanned, rehashed, and patched, including verification failures. */
 export async function repairItemHistory(projectId: string, itemId: string, dryRun: boolean): Promise<void> {
   try {
-    const data = await api<HistoryRepairResponse>('POST', `/projects/${projectId}/pm/items/${encodeURIComponent(itemId)}/history-repair`, { dryRun });
+    const data = await api<HistoryRepairResponse & { queued?: boolean }>('POST', `/projects/${projectId}/pm/items/${encodeURIComponent(itemId)}/history-repair`, { dryRun });
+    if (data.queued) {
+      toast(`No connection: ${itemId} was not checked yet. ${dryRun ? 'Ask for the preview again later.' : 'The repair starts when the connection is back.'}`, 'info');
+      return;
+    }
     // `pm history-repair --json` carries no prose field, so summarise the counts
     // it does return rather than dumping the whole payload into the toast.
     const h = data.history;

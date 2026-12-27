@@ -140,7 +140,7 @@ test('updated HTML and worker precache share a fresh stylesheet key despite a ca
     await page.goto(`${origin}/styles.css?v=21`);
     await page.goto(origin);
     const stylesheet = await page.locator('link[rel="stylesheet"][href^="/styles.css"]').getAttribute('href');
-    assert.equal(stylesheet, '/styles.css?v=24');
+    assert.equal(stylesheet, '/styles.css?v=25');
     const workerResponse = await page.request.get(`${origin}/sw.js`);
     assert.equal(workerResponse.status(), 200);
     const worker = await workerResponse.text();

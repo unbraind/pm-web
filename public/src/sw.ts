@@ -32,7 +32,7 @@ const SESSION_KEY = 'current';
 
 const STATIC_ASSETS: readonly string[] = [
   '/',
-  '/styles.css?v=24',
+  '/styles.css?v=25',
   '/app-tokens.css',
   '/brand/assets.css',
   '/brand/mark.svg',
@@ -70,7 +70,6 @@ const STATIC_ASSETS: readonly string[] = [
   '/src/views/comments-audit.js',
   '/src/views/config.js',
   '/src/views/create.js',
-  '/src/views/dedupe.js',
   '/src/views/export.js',
   '/src/views/github.js',
   '/src/views/graph-canvas.js',
@@ -82,7 +81,6 @@ const STATIC_ASSETS: readonly string[] = [
   '/src/views/guide.js',
   '/src/views/health.js',
   '/src/views/items.js',
-  '/src/views/normalize.js',
   '/src/views/maintenance.js',
   '/src/views/contract-explorer.js',
   '/src/views/evidence-inspection.js',

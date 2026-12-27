@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- Seven pages show empty or wrong data, and a damaged tracker looks healthy ([pm-web-report-answers](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-report-answers.toon))
+- Nine pages show empty or wrong data, and a damaged tracker looks healthy ([pm-web-report-answers](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-report-answers.toon))
 
 ### Closed
 

@@ -321,38 +321,6 @@ export interface SearchResponse {
   error?: string;
 }
 
-/** A duplicate-group row from `pm dedupe-audit`. */
-export interface DedupeGroup {
-  score?: number;
-  items?: Array<Item | string>;
-}
-
-/** Response from `GET /api/projects/:id/pm/dedupe-audit` — see src/routes/pm.ts. */
-export interface DedupeResponse {
-  groups?: DedupeGroup[];
-  duplicates?: DedupeGroup[];
-  error?: string;
-}
-
-/** A normalisation change from `pm normalize`. */
-export interface NormalizeChange {
-  message?: string;
-  description?: string;
-  id?: string;
-}
-
-/** The normalisation plan from `pm normalize`. */
-export interface NormalizePlan {
-  items?: NormalizeChange[];
-  changes?: NormalizeChange[];
-}
-
-/** Response from `POST /api/projects/:id/pm/normalize` — see src/routes/pm.ts. */
-export type NormalizeResponse = {
-  plan?: NormalizePlan;
-  normalization?: NormalizePlan;
-} & Partial<NormalizePlan> & { error?: string };
-
 /** A row in the `by_type` breakdown from `pm comments-audit`. */
 export interface CommentsAuditTypeRow {
   type?: string;

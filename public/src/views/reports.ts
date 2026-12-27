@@ -1,7 +1,8 @@
 import { api } from '../api.js';
-import { activityMarkup, contextMarkup, healthMarkup, statsMarkup, templatesMarkup, validateMarkup } from '../reports.js';
-import { state } from '../state.js';
+import { activityMarkup, contextMarkup, dedupeMarkup, healthMarkup, normalizeMarkup, statsMarkup, templatesMarkup, validateMarkup, type Reader } from '../reports.js';
+import { isLocalBoard, state } from '../state.js';
 import { escHtml } from '../utils.js';
+import { requireMaintenanceCapability } from './maintenance.js';
 
 /** What each report is called, where its answer comes from and how it looks. */
 const REPORTS = {
@@ -10,6 +11,8 @@ const REPORTS = {
   context: { title: 'Context', about: 'What an agent reads first about', path: 'context', markup: contextMarkup },
   validate: { title: 'Validate', about: 'Checks of the items in', path: 'validate', markup: validateMarkup },
   health: { title: 'Project health', about: 'State of the tracker of', path: 'health', markup: healthMarkup },
+  dedupe: { title: 'Dedupe audit', about: 'Items with the same title in', path: 'dedupe-audit', needs: 'dedupe-audit', markup: dedupeMarkup },
+  normalize: { title: 'Normalize', about: 'What the lifecycle rules would fill in for', path: 'normalize', needs: 'normalize', markup: normalizeMarkup },
   templates: { title: 'Templates', about: 'Starting points for items in', path: 'templates', markup: templatesMarkup },
 } as const;
 
@@ -19,21 +22,26 @@ async function renderReport(view: keyof typeof REPORTS): Promise<void> {
   if (!el) return;
   const project = state.currentProject;
   if (!project) { el.innerHTML = '<div class="empty-state"><div class="empty-state-text">No project selected</div></div>'; return; }
-  const { title, about, path } = REPORTS[view];
+  const report = REPORTS[view];
+  const { title, about, path } = report;
   // The answer is what the server sends for this path; test/reports.test.ts checks both together.
-  const markup = REPORTS[view].markup as (answer: unknown, projectId: string) => string;
+  const markup = report.markup as (answer: unknown, reader: Reader) => string;
   el.innerHTML = `
     <div class="page-header">
       <div><div class="page-title">${title}</div><div class="page-subtitle">${about} ${escHtml(project.name)}</div></div>
       <div class="page-actions"><button class="btn btn-secondary btn-sm" data-report="${view}">↺ Refresh</button></div>
     </div>
-    <div class="report"><div class="loading-state"><div class="loading-spinner"></div></div></div>`;
+    <div class="report" id="${view}-content"><div class="loading-state"><div class="loading-spinner"></div></div></div>`;
   el.querySelector('[data-report]')?.addEventListener('click', () => { void renderReport(view); });
-  const report = el.querySelector('.report')!;
+  const content = document.getElementById(`${view}-content`)!;
   try {
-    report.innerHTML = markup(await api('GET', `/projects/${project.id}/pm/${path}`), project.id);
+    if ('needs' in report && !await requireMaintenanceCapability(content, report.needs)) return;
+    // The preview of the lifecycle rules runs a command, so it is a POST although it changes nothing.
+    content.innerHTML = markup(await api(view === 'normalize' ? 'POST' : 'GET', `/projects/${project.id}/pm/${path}`), {
+      projectId: project.id, mayEdit: project.permission !== 'view', local: isLocalBoard(), closed: state.schema?.closeStatus ?? 'closed', canceled: state.schema?.canceledStatus ?? 'canceled',
+    });
   } catch (err: unknown) {
-    report.innerHTML = `<div class="empty-state"><div class="empty-state-text">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div></div>`;
+    content.innerHTML = `<div class="empty-state"><div class="empty-state-text">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div></div>`;
   }
 }
 
@@ -49,3 +57,7 @@ export const renderValidateView = (): Promise<void> => renderReport('validate');
 export const renderHealthView = (): Promise<void> => renderReport('health');
 /** Shows the templates for new items. */
 export const renderTemplatesView = (): Promise<void> => renderReport('templates');
+/** Shows items that may exist twice. */
+export const renderDedupeAuditView = (): Promise<void> => renderReport('dedupe');
+/** Shows a preview of the changes that the lifecycle rules would make. */
+export const renderNormalizeView = (): Promise<void> => renderReport('normalize');

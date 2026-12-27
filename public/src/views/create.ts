@@ -52,7 +52,7 @@ export function renderCreateView(): void {
             </div>
             <div class="form-group">
               <label class="form-label">Parent item ID</label>
-              <input class="form-input" id="ci-parent" type="text" placeholder="${escHtml(state.currentProject.prefix)}-1">
+              <input class="form-input" id="ci-parent" type="text" placeholder="${escHtml(state.currentProject.prefix.replace(/-?$/, '-'))}1a2b">
             </div>
           </div>
           <div class="two-col">

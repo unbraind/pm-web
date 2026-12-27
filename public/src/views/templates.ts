@@ -12,8 +12,12 @@ const FIELDS: Record<string, string> = {
 
 /** Opens the form for a new item with the options of a template filled in. */
 export async function createFromTemplate(name: string): Promise<void> {
+  const projectId = state.currentProject?.id;
   try {
-    const { options } = await api<{ options: Record<string, string> }>('GET', `/projects/${state.currentProject!.id}/pm/templates/${encodeURIComponent(name)}`);
+    const { options, error } = await api<{ options?: Record<string, string>; error?: string }>('GET', `/projects/${projectId}/pm/templates/${encodeURIComponent(name)}`);
+    if (!options) throw new Error(error ?? 'It does not exist any more');
+    // The reader may have gone on to another page or project while the template was loading.
+    if (state.currentProject?.id !== projectId || state.currentView !== 'templates') return;
     showView('create');
     // The form loads its types first.
     setTimeout(() => {
