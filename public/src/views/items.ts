@@ -656,26 +656,27 @@ const ITEMS_PAGE = 200;
 let itemPages = { query: '', count: 1 };
 
 /**
- * Loads the first pages of a list. If the tracker changes in between, the cursor of a later page can be refused; the
- * pages read so far are still right, so they are shown with the offer to load more.
+ * Loads the first pages of a list. A later page can fail, for example because the tracker changed and its cursor is
+ * refused; `failed` then tells that the pages read so far are not all that were asked for.
  */
-async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean }> {
+async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean; failed: boolean }> {
   const first = await api<ListResponse>('GET', path);
   const items = first.items || [];
   let next = first.next_cursor ?? null;
+  let failed = false;
   for (let page = 1; page < pages && next !== null; page++) {
     let data: ListResponse;
-    try { data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`); } catch { break; }
+    try { data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`); } catch { failed = true; break; }
     items.push(...(data.items || []));
     next = data.next_cursor ?? null;
   }
-  return { items, total: first.total ?? items.length, more: next !== null };
+  return { items, total: first.total ?? items.length, more: next !== null, failed };
 }
 
 /** Shows one more page of the current list. */
 export function loadMoreItems(): Promise<void> {
   itemPages.count++;
-  return fetchAndRenderItems(true);
+  return fetchAndRenderItems();
 }
 
 /**
@@ -703,8 +704,11 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   if (itemPages.query !== path) itemPages = { query: path, count: 1 };
 
   try {
-    const { items: loaded, total, more } = await loadItemPages(path, itemPages.count);
+    const { items: loaded, total, more, failed } = await loadItemPages(path, itemPages.count);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
+    // A refresh in the background must not take away cards that are already on the page.
+    if (failed && preserveRows) return;
+    if (failed) toast('Some items could not be loaded. Try again.', 'error');
     let items = loaded;
     // Tag is filtered client-side (pm list has no --tag flag): match items
     // whose tag list contains the requested tag (case-insensitive).
@@ -715,7 +719,9 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
     if (previousOrder) items.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
     rememberItems(items);
     const sub = document.getElementById('items-subtitle');
-    if (sub) sub.textContent = more ? `${state.items.length} of ${total} items` : `${state.items.length} item${state.items.length!==1?'s':''}`;
+    const shown = `${state.items.length} item${state.items.length!==1?'s':''}`;
+    // Tags are matched on this page, so with more pages to come the number of matches is not known yet.
+    if (sub) sub.textContent = !more ? shown : tag ? `${shown} with this tag in the first ${loaded.length} of ${total}` : `${state.items.length} of ${total} items`;
     const moreEl = document.getElementById('items-more');
     if (moreEl) moreEl.innerHTML = more ? `<button class="btn btn-secondary" onclick="window.__app.loadMoreItems()">Load more</button>` : '';
     renderItemsList(preserveRows);

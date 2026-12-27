@@ -22,6 +22,9 @@ export function localBoardAccess(board: LocalBoard): RequestHandler {
   const expected = Buffer.from(board.token);
   return (req, res, next) => {
     if (!namesThisComputer(req)) { res.status(403).json({ error: "This board answers only on this computer." }); return; }
+    // Without its service worker the page queues no edits. The database forgets at the end which edits it has already
+    // made, so a queued one could be made twice, or reach another tracker at the same address.
+    if (/^\/sw\.js$/i.test(req.path)) { res.status(404).end(); return; }
     const token = /^\/local\/([\w-]+)$/.exec(req.path)?.[1];
     if (token !== undefined) {
       const given = Buffer.from(token);

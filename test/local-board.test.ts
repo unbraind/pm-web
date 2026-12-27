@@ -57,20 +57,15 @@ test("a prepared board links to the workspace and takes nothing but the link awa
   assert.equal(fs.readFileSync(path.join(workspace, "precious.txt"), "utf8"), "keep me");
 });
 
-test("IDs and cookie name stay the same for a tracker and differ between two", (t) => {
+test("the cookie name belongs to the tracker, everything else to one start", (t) => {
   const one = project(t), other = project(t);
-  /** Prepare a board, take it down again and keep what identifies it. */
-  const identity = (tracker: string, author: string): string[] => {
-    const prepared = prepareLocalBoard(tracker, author);
-    prepared.remove();
-    return [prepared.board.userId, prepared.board.projectId, prepared.board.cookie];
-  };
-  const first = identity(one.tracker, "Ada");
-  assert.deepEqual(identity(one.tracker, "Ada"), first, "queued edits of the browser find their account and project after a restart");
-  const second = identity(other.tracker, "Ada");
-  first.forEach((value, index) => { assert.notEqual(value, second[index], "cookies ignore the port, so two boards need two names"); });
-  for (const id of [...first.slice(0, 2), ...second.slice(0, 2)]) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.notEqual(identity(one.tracker, "Grace")[0], first[0]);
+  /** Prepare a board, take it down again and return what identifies it. */
+  const prepare = (tracker: string): LocalBoard => { const prepared = prepareLocalBoard(tracker, "Ada"); prepared.remove(); return prepared.board; };
+  const [first, again, second] = [prepare(one.tracker), prepare(one.tracker), prepare(other.tracker)];
+  assert.match(first.cookie, /^pm_local_[0-9a-f]{8}$/);
+  assert.equal(again.cookie, first.cookie, "starting a board often leaves one cookie, not many");
+  assert.notEqual(second.cookie, first.cookie, "cookies ignore the port, so two boards need two names");
+  for (const key of ["token", "userId", "projectId"] as const) assert.notEqual(again[key], first[key], key);
 });
 
 test("only an initialized tracker at .agents/pm can be shown", (t) => {
@@ -122,6 +117,7 @@ test("the address signs in, and everything outside the work on items is refused"
   // Work on items passes this gate and meets the regular ones: here the missing session.
   assert.doesNotMatch(await (await send(`/api/projects/${id}/pm/create`, { method: "POST" })).text(), /local board/);
   assert.equal((await send("/api/ui-config")).status, 200);
+  assert.equal((await send("/sw.js")).status, 404, "no service worker, so no edits wait for a database that forgets them");
 });
 
 test("a foreign host name is refused, so that no website can reach the board through DNS", async (t) => {

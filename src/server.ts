@@ -52,8 +52,10 @@ initSchema()
     // as the server's 'error' handler), so ignoring the argument turns
     // EADDRINUSE into a false "running" message and a process that idles
     // forever without owning the port.
+    let bindFailed = false;
     const listening = (err?: Error): void => {
       if (err) {
+        bindFailed = true;
         logError("bind_error", err);
         if (!process.send) process.exit(1);
         process.send({ type: "pm-web-bind-error" }, () => process.exit(1));
@@ -65,6 +67,8 @@ initSchema()
     };
     const server = board ? app.listen(PORT, "127.0.0.1", listening) : app.listen(PORT, listening);
     server.on("error", (err: Error) => {
+      // The listen callback got the same error and is still telling the parent process about it.
+      if (bindFailed) return;
       logError("server_error", err);
       process.exit(1);
     });

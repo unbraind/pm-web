@@ -5,7 +5,6 @@ export interface LocalBoard {
     token: string;
     /** Name of the session cookie. Cookies ignore the port, so the boards of two trackers need two names. */
     cookie: string;
-    /** Account and project keep their IDs across starts, so that the browser can deliver edits it queued while the board was closed. */
     userId: string;
     projectId: string;
     email: string;
