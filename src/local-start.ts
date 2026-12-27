@@ -1,10 +1,14 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
 import { LOCAL_BOARD_VARIABLE, type PreparedBoard } from "./local-board.ts";
 import { redactStartupLog } from "./startup-config.ts";
 
 /** Settings of a regular server that must not reach a local board, whatever the user's shell exports. */
 const SERVER_SETTINGS = /^(DATABASE_URL|POSTGRES_|OIDC_|NEO4J_|PM_WEB_|NODE_ENV$|PM_PATH$|PM_GLOBAL_PATH$)/;
+
+/** The server could not take its port, usually because another program uses it. */
+export class PortUnavailableError extends Error {}
 
 /** The outcome that `pm web local` reports after the board was closed. */
 export interface LocalBoardOutcome { status: "stopped"; port: number; }
@@ -42,13 +46,27 @@ export async function runLocalBoard(serverPath: string, port: string, prepared: 
   const forward = (signal: NodeJS.Signals): void => { child.kill(signal); };
   process.on("SIGINT", forward).on("SIGTERM", forward);
   try {
-    await new Promise<void>((resolve, reject) => {
-      child.on("error", reject);
-      child.on("exit", (code, signal) => {
-        if (code === 0 || signal === "SIGINT" || signal === "SIGTERM") resolve();
-        else reject(new Error(`The board stopped with ${code === null ? `signal ${String(signal)}` : `exit code ${code}`}.\n${redactStartupLog(log, env).trim()}`));
-      });
-    });
+    // A failed launch rejects, because `once` listens for the error event too.
+    const [code, signal] = await once(child, "exit") as [number | null, NodeJS.Signals | null];
+    if (log.includes('"event":"bind_error"')) throw new PortUnavailableError(`Port ${port} is not available. Choose another one with --port; --port 0 picks a free one.`);
+    if (code !== 0 && signal !== "SIGINT" && signal !== "SIGTERM") {
+      throw new Error(`The board stopped with ${code === null ? `signal ${String(signal)}` : `exit code ${code}`}.\n${redactStartupLog(log, env).trim()}`);
+    }
   } finally { process.off("SIGINT", forward).off("SIGTERM", forward); }
   return { status: "stopped", port: actualPort };
+}
+
+/**
+ * Open a prepared board on the port that was asked for. Without one, take the usual port or, if it is busy, a free one.
+ *
+ * @param requested - Port from the user, if any.
+ * @param usual - Port to try first otherwise.
+ */
+export async function openLocalBoard(serverPath: string, requested: string | undefined, usual: string, prepared: PreparedBoard, print?: (line: string) => void): Promise<LocalBoardOutcome> {
+  if (requested !== undefined) return runLocalBoard(serverPath, requested, prepared, print);
+  try { return await runLocalBoard(serverPath, usual, prepared, print); }
+  catch (error) {
+    if (!(error instanceof PortUnavailableError)) throw error;
+    return runLocalBoard(serverPath, "0", prepared, print);
+  }
 }

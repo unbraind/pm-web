@@ -78,8 +78,8 @@ export async function registerLocalBoard(pool, board) {
 function namesThisComputer(req) {
     return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
 }
-/** Writing requests that a local board accepts: work on items and signing out. */
-const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/provision\b)|auth\/logout$)/;
+/** Writing requests that a local board accepts: work on items and signing out. Express ignores the case of a path, so this does too. */
+const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/provision\b)|auth\/logout$)/i;
 /**
  * Turn the application into a board for one person.
  *

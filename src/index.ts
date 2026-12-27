@@ -17,7 +17,7 @@ export { DecisionInboxError, listDecisionInbox, readDecisionInboxSnapshot, reque
 // This file registers the web server as a pm extension command.
 
 import { prepareLocalBoard } from "./local-board.ts";
-import { runLocalBoard } from "./local-start.ts";
+import { openLocalBoard } from "./local-start.ts";
 import { startDetached } from "./detached-start.ts";
 import { checkDatabase } from "./database-check.ts";
 import { integerSetting, startupConfigIssues } from "./startup-config.ts";
@@ -230,6 +230,13 @@ function ensureRuntimeDependencies(): void {
   }
 }
 
+/** Locate the built server and make sure that it can run. Source execution uses the emitted build; installed packages use its sibling. */
+function preparedServerPath(): string {
+  const moduleUrl = new URL(import.meta.url);
+  ensureRuntimeDependencies();
+  return fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
+}
+
 /** HTTP GET /healthz with a short timeout. Never throws; returns a probe result. */
 async function probeHealthz(
   port: string,
@@ -352,10 +359,7 @@ export default defineExtension({
           timeout = integerSetting(String(configuredTimeout), "--startup-timeout / PM_WEB_STARTUP_TIMEOUT_MS", 1, 300000);
         } catch (error) { throw new CommandError((error as Error).message, 2); }
 
-        // Source execution uses the emitted build; installed packages use its sibling.
-        const moduleUrl = new URL(import.meta.url);
-        const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
-        ensureRuntimeDependencies();
+        const serverPath = preparedServerPath();
 
         if (detach) {
           if (serverProcess?.pid && processAlive(serverProcess.pid)) {
@@ -407,19 +411,18 @@ export default defineExtension({
       intent: "show the current tracker as a board in the browser",
       examples: ["pm web local", "pm web local --port 8080"],
       flags: [
-        { long: "--port", value_name: "port", description: "Port to listen on (default: 4000 or PORT env var; 0 picks a free one)" },
+        { long: "--port", value_name: "port", description: "Port to listen on (default: PORT env var or 4000, or a free one if that is busy; 0 picks a free one)" },
       ],
       async run(ctx: CommandHandlerContext) {
         const port = resolvePort(ctx.options);
         try { integerSetting(port, "--port / PORT", 0, 65535); }
         catch (error) { throw new CommandError((error as Error).message, 2); }
-        const moduleUrl = new URL(import.meta.url);
-        const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
-        ensureRuntimeDependencies();
+        const serverPath = preparedServerPath();
         let prepared;
         try { prepared = prepareLocalBoard(ctx.pm_root, process.env.PM_AUTHOR?.trim() || os.userInfo().username); }
         catch (error) { throw new CommandError((error as Error).message, 3); }
-        try { return await runLocalBoard(serverPath, port, prepared); }
+        const chosen = ctx.options["port"] !== undefined || Boolean(process.env.PORT);
+        try { return await openLocalBoard(serverPath, chosen ? port : undefined, port, prepared); }
         catch (error) { throw new CommandError((error as Error).message); }
         finally { prepared.remove(); }
       },
