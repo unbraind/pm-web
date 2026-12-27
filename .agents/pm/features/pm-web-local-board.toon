@@ -6,14 +6,15 @@ status: in_progress
 priority: 1
 tags[3]: growth,local,onboarding
 created_at: "2026-12-27T07:02:01.597Z"
-updated_at: "2026-12-27T07:23:52.298Z"
+updated_at: "2026-12-27T07:25:45.550Z"
 assignee: claude-orchestrator
 claim_principal: claude-orchestrator
 author: claude-orchestrator
 acceptance_criteria: "One command in a project folder prints an address that shows the items of its tracker; no database server, account or setting is needed; no request on the board can delete or replace the project folder; the server listens on 127.0.0.1 only and refuses foreign host names and wrong tokens; nothing is left behind after Ctrl+C; actions that make no sense locally are hidden and refused; README and tests cover it on Linux and Windows"
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2026-12-27T07:02:04.146Z",claude-orchestrator,"Prototype on branch feat/local-board, 2026-12-27: works from the packed package (ready in 5.6 s, 303 sign-in, item list, project folder intact after a refused delete, clean stop). The projects root holds only a link to the workspace, so the storage layer never deletes through it. Open: redirect to the board instead of the project list; tell the interface through /api/ui-config that it is local and hide New project, delete, Groups, Shared with Me, account settings and Sign out; unit tests for local-database, local-board and local-start; a test that tries to delete the project; README; Windows; 547 MB of memory, 27 MB dependency."
   "2026-12-27T07:23:52.297Z",claude-orchestrator,"2026-12-27, second step: the address opens /items as a board; /auth/me reports localBoard and the page hides everything marked server-only (projects, sharing, groups, GitHub, packages, account cards, sign out). Creating an item in the browser works on desktop and phone and writes the author of the person. Two bugs of every installation found on the way and fixed here: each address except / answered 404 when pm-web is installed as a pm package, because sendFile refuses absolute paths with a dot folder (.agents); on a phone the fixed navigation covered the button of the storage notice for good. Open: unit tests for local-database, local-board, local-start and the 404; a test that tries to delete the project; README; Windows; changelog items for the two bugs."
+  "2026-12-27T07:25:45.550Z",claude-orchestrator,"Correction: the first two attempts to uncover the button of the storage notice did not work; a check in the browser showed it. The version in the branch adds a block after the notice, and the button is reachable at 390 pixels: covered before, clicked after."
 files[3]{path,scope}:
   src/local-board.ts,project
   src/local-database.ts,project

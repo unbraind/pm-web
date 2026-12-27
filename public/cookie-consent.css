@@ -7,5 +7,6 @@
 body:has(#auth-screen:not([style*="none"])) #app { height: auto; min-height: auto; }
 body:has(#main-app[style*="flex"]) { padding-bottom: 0; }
 @media(max-width: 540px) { .cookie-consent { width: calc(100% - 1.5rem); padding: 1rem; } .cookie-consent-text { flex-basis: 100%; } }
-/* The fixed navigation of a phone would lie over the button that closes the notice. */
-@media(max-width: 768px) { body:has(.mobile-bottom-nav.visible) .cookie-consent { margin-bottom: calc(56px + .75rem + env(safe-area-inset-bottom, 0px)); } }
+/* The fixed navigation of a phone lies over the end of the page and would cover the button that closes the notice. Only a
+   block after the notice extends the scroll area here; a margin or an offset does not. */
+@media(max-width: 768px) { body:has(.mobile-bottom-nav.visible):has(.cookie-consent:not([hidden]))::after { content: ''; display: block; height: calc(56px + env(safe-area-inset-bottom, 0px)); } }
