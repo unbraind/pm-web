@@ -255,6 +255,7 @@ function caption(roots: HTMLElement[], message: string, error = false, blocked =
     target.textContent = stamp || message;
     target.title = message;
     target.dataset.error = String(error);
+    target.dataset.instruction = String(stamp === undefined);
     target.style.setProperty('--live-copy-ink', `var(--pm-${blocked ? 'rose' : 'canary'})`);
     const timer = captionTimers.get(target);
     if (timer) clearTimeout(timer);

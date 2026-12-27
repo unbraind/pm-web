@@ -2421,7 +2421,9 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .item-strip.live-field { height: 1.5rem; overflow: hidden; white-space: pre; }
 .item-strip.live-field:not(.live-copy-cover), .item-strip > .live-field-source, .item-strip > .live-copy-sheet { display: flex; flex-flow: row nowrap; gap: 0; }
 .strip-id, .strip-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.item-strip .strip-kind { display: flex; flex: none; min-width: 0; max-width: 60%; }
+/* The id gives way first; the type follows only when nothing is left of the id. */
+.strip-id { flex: 0 1000 auto; }
+.item-strip .strip-kind { display: flex; flex: 0 1 auto; min-width: 0; }
 .strip-priority { flex: none; }
 .item-detail-id { overflow-wrap: anywhere; }
 .item-title.live-field { height: 3rem; line-height: 1.5rem; overflow: hidden; }
@@ -2477,10 +2479,10 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .board-items .item-strip.live-field { height: 2.5rem; line-height: 1.25rem; }
 .board-items .item-strip.live-field:not(.live-copy-cover), .board-items .item-strip > .live-field-source, .board-items .item-strip > .live-copy-sheet { flex-direction: column; }
 .board-items .strip-separator { display: none; }
-.board-items .strip-kind { max-width: 100%; }
 .board-items .item-title.live-field { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-/* The note about a live change lies over the card for its five seconds, so that no card keeps empty room for it. A long one, such as what to do after a failure, grows upwards. */
-.board-items .item-strip-line .live-copy-caption { position: absolute; inset: auto 0 0; z-index: 1; height: auto; min-height: 2.75rem; max-height: 100%; line-height: 1.25rem; padding: .75rem 1rem .75rem 1.5rem; white-space: normal; background: var(--pm-sheet); border-radius: 0 0 var(--pm-radius) var(--pm-radius); text-align: left; }
+/* The note about a live change lies over the card for its five seconds, so that no card keeps empty room for it. It is one line, except when it says what to do next. */
+.board-items .item-strip-line .live-copy-caption { position: absolute; inset: auto 0 0; z-index: 1; height: auto; min-height: 2.75rem; max-height: 100%; line-height: 1.25rem; padding: .75rem 1rem .75rem 1.5rem; background: var(--pm-sheet); border-radius: 0 0 var(--pm-radius) var(--pm-radius); text-align: left; }
+.board-items .live-copy-caption[data-instruction="true"] { white-space: normal; }
 .item-title.live-field { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .board-items .item-title.live-field { -webkit-line-clamp: 3; }
 .btn, .btn-sm, .tab, .sidebar-item, .nav-search-hint, .project-selector { min-height: 44px; }
