@@ -76,7 +76,10 @@ test("a large import is sent in parts that the server accepts", () => {
   const large = { title: "large", body: "x".repeat(600_000) }, small = { title: "small", body: "" };
   assert.deepEqual(requestParts([small, large, small]), [[small], [large], [small]], "an item larger than a part goes alone");
   assert.deepEqual(requestParts([]), []);
-  assert.throws(() => requestParts([small, { title: "huge", body: "x".repeat(1_000_000) }]), /"huge" is larger than 1 MB, so nothing was imported/);
+  const wrapper = Buffer.byteLength(JSON.stringify({ items: [{ title: "huge", body: "" }] }));
+  const huge = { title: "huge", body: "x".repeat(1024 * 1024 - wrapper) };
+  assert.equal(Buffer.byteLength(JSON.stringify({ items: requestParts([huge])[0] })), 1024 * 1024, "the largest request that the server accepts");
+  assert.throws(() => requestParts([small, { ...huge, body: `${huge.body}x` }]), /"huge" is larger than 1 MB, so nothing was imported/);
 });
 
 test("an import says what became of every item", async () => {

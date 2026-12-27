@@ -81,8 +81,10 @@ function parseYamlValue(text: string, json: boolean): unknown {
 
 /** Most bytes of JSON in one part of an import. */
 const PART_BYTES = 500_000;
-/** Most bytes of JSON in one item. The server accepts 1 MB in one request. */
-const ITEM_BYTES = 1_000_000;
+/** Most bytes in one request, as the server reads "1mb". */
+const REQUEST_BYTES = 1024 * 1024;
+/** Bytes around one item in a request: `{"items":[` and `]}`. */
+const WRAPPER_BYTES = 12;
 
 /**
  * Splits items into parts that each fit into one request; an item larger than a part goes alone.
@@ -93,11 +95,11 @@ export function requestParts<Entry extends { title: string }>(items: readonly En
   const parts: Entry[][] = [];
   let size = Infinity;
   for (const item of items) {
-    const bytes = new TextEncoder().encode(JSON.stringify(item)).length + 1;
-    if (bytes > ITEM_BYTES) throw new Error(`"${item.title.slice(0, 80)}" is larger than 1 MB, so nothing was imported.`);
+    const bytes = new TextEncoder().encode(JSON.stringify(item)).length;
+    if (bytes + WRAPPER_BYTES > REQUEST_BYTES) throw new Error(`"${item.title.slice(0, 80)}" is larger than 1 MB, so nothing was imported.`);
     if (size + bytes > PART_BYTES) { parts.push([]); size = 0; }
     parts.at(-1)!.push(item);
-    size += bytes;
+    size += bytes + 1;
   }
   return parts;
 }
