@@ -13,6 +13,13 @@ import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
+/**
+ * The SDK shortens an answer to 4,000 tokens by default, which suits the context of an agent. A page would silently miss
+ * rows: a list of 200 items ended after about 105. The size of a response is limited by the read policies of the server.
+ */
+const WHOLE_ANSWER = { outputBudget: 'unbounded' };
+/** What a card, a row or a day of the calendar shows. The default projection of the SDK has neither tags nor deadline. */
+const LIST_FIELDS = 'id,title,status,type,priority,parent,updated_at,tags,assignee,sprint,release,deadline';
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
     reason;
@@ -99,13 +106,13 @@ function directoryReader(storage, key) {
             list: async (action, filters, token) => {
                 const query = [action, filters];
                 const after = openProjectCursor(key, query, token);
-                const result = await client.run(action, { options: { ...filters, ...(after ? { after } : {}) } });
+                const result = await client.run(action, { options: { ...(filters.full ? {} : { fields: LIST_FIELDS }), ...filters, ...(after ? { after } : {}), ...WHOLE_ANSWER } });
                 return bindProjectCursor(key, query, result);
             },
             search: async (query, options, token) => {
                 const identity = ['search', query, options];
                 const after = openProjectCursor(key, identity, token);
-                return bindProjectCursor(key, identity, await searchPinnedProject(storage, query, { ...options, ...(after ? { after } : {}) }));
+                return bindProjectCursor(key, identity, await searchPinnedProject(storage, query, { ...options, ...(after ? { after } : {}), ...WHOLE_ANSWER }));
             },
             command: (action, options = {}) => {
                 const global = { path: storage.tracker, noExtensions: true, json: true };
@@ -123,13 +130,13 @@ function directoryReader(storage, key) {
                     case 'test':
                     case 'files':
                     case 'docs':
-                        return client.run(action, { options: { id: options.id } });
-                    case 'context': return client.run(action, { options: { depth: options.depth } });
-                    case 'activity': return client.run(action, { options: { limit: options.limit } });
+                        return client.run(action, { options: { id: options.id, ...WHOLE_ANSWER } });
+                    case 'context': return client.run(action, { options: { depth: options.depth, ...WHOLE_ANSWER } });
+                    case 'activity': return client.run(action, { options: { limit: options.limit, ...WHOLE_ANSWER } });
                     case 'stats':
                     case 'aggregate':
                     case 'health':
-                    case 'validate': return client.run(action);
+                    case 'validate': return client.run(action, { options: WHOLE_ANSWER });
                 }
             },
             config: (key) => client.config('project', key === undefined ? 'list' : 'get', key),

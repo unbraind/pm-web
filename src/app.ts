@@ -1,3 +1,5 @@
+import { localBoardAccess } from "./local-access.ts";
+import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";
@@ -139,6 +141,8 @@ export interface CreateAppDeps {
    * are down — the exact failure this handler was written to close.
    */
   readonly health?: HealthProbeDeps;
+  /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
+  readonly localBoard?: LocalBoard | null;
   /** Override the project-work deadline for a controlled embedding. */
   readonly projectWorkTimeoutMs?: number;
 }
@@ -181,6 +185,8 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   // against.
   const limiters = createTierLimiters(process.env);
 
+  // First, so that the secret address of a local board never reaches the request log.
+  if (deps?.localBoard) app.use(localBoardAccess(deps.localBoard));
   app.use(requestLogging());
   app.use(projectWork.middleware());
   app.use(express.json({ limit: "1mb" }));
@@ -190,7 +196,7 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
-    res.sendFile(path.join(PUBLIC_DIR, "sw.js"));
+    res.sendFile("sw.js", { root: PUBLIC_DIR });
   });
 
   app.use(
@@ -253,7 +259,7 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
       return;
     }
     res.setHeader("Cache-Control", "no-store");
-    res.sendFile(path.join(legalPagesDir, `${page}.html`));
+    res.sendFile(`${page}.html`, { root: legalPagesDir });
   });
 
   // CSRF guard: issued after cookie-parser (it reads/sets the csrf cookie) and
@@ -308,7 +314,9 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
 
   // SPA fallback — serve index.html for all non-API routes
   app.get("/{*splat}", limiters.staticAssets, (_req, res) => {
-    res.sendFile(path.join(PUBLIC_DIR, "index.html"));
+    // With a root, Express checks only the file name for dot folders. pm installs packages below .agents, so an
+    // absolute path there would be refused with 404.
+    res.sendFile("index.html", { root: PUBLIC_DIR });
   });
 
   app.use(unhandledErrorLogging);

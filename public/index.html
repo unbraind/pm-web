@@ -78,7 +78,7 @@
       <div class="nav-divider"></div>
       <div class="project-selector-wrap">
         <label for="project-selector" class="sr-only">Select project</label>
-        <select class="project-selector" id="project-selector" onchange="window.__app.onProjectSelect(this.value)" aria-label="Select project">
+        <select class="project-selector server-only" id="project-selector" onchange="window.__app.onProjectSelect(this.value)" aria-label="Select project">
           <option value="" data-i18n="nav.selectProject">— Select project —</option>
         </select>
       </div>
@@ -93,18 +93,18 @@
         <button type="button" class="user-avatar" id="user-avatar" data-i18n-aria="nav.accountActions" aria-label="Open navigation and account actions" onclick="window.__app.openMobileCommandSheet()">?</button>
         <span class="user-name" id="user-name-display"></span>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.showView('settings')" style="margin-right:4px" aria-label="Open settings" data-i18n-aria="nav.settings" data-i18n="nav.settings">Settings</button>
-        <button class="btn btn-ghost btn-sm" onclick="window.__app.logout()" aria-label="Sign out" data-i18n-aria="nav.signOut" data-i18n="nav.signOut">Sign out</button>
+        <button class="btn btn-ghost btn-sm server-only" onclick="window.__app.logout()" aria-label="Sign out" data-i18n-aria="nav.signOut" data-i18n="nav.signOut">Sign out</button>
       </div>
     </nav>
     <div class="live-copy-caption" id="live-copy-caption" data-live-caption></div>
     <div id="app-body">
       <nav id="sidebar" role="navigation" aria-label="Sidebar navigation">
         <div class="sidebar-section" id="sidebar-projects-section">
-          <div class="sidebar-section-label">Projects</div>
-          <div class="sidebar-item active" onclick="window.__app.showView('projects')" data-view="projects" role="button" tabindex="0" aria-label="All projects" onkeydown="if(event.key==='Enter')window.__app.showView('projects')">
+          <div class="sidebar-section-label server-only">Projects</div>
+          <div class="sidebar-item server-only active" onclick="window.__app.showView('projects')" data-view="projects" role="button" tabindex="0" aria-label="All projects" onkeydown="if(event.key==='Enter')window.__app.showView('projects')">
             <span class="sidebar-item-icon" aria-hidden="true">⊞</span> All projects
           </div>
-          <div class="sidebar-item" onclick="window.__app.showModal('create-project-modal')" style="color:var(--accent)" role="button" tabindex="0" aria-label="Create new project" onkeydown="if(event.key==='Enter')window.__app.showModal('create-project-modal')">
+          <div class="sidebar-item server-only" onclick="window.__app.showModal('create-project-modal')" style="color:var(--accent)" role="button" tabindex="0" aria-label="Create new project" onkeydown="if(event.key==='Enter')window.__app.showModal('create-project-modal')">
             <span class="sidebar-item-icon" aria-hidden="true">+</span> New project
           </div>
           <div class="sidebar-item" onclick="window.__app.showView('settings')" data-view="settings" role="button" tabindex="0" aria-label="Settings" onkeydown="if(event.key==='Enter')window.__app.showView('settings')">
@@ -127,7 +127,7 @@
             <span class="sidebar-item-icon" aria-hidden="true">◧</span> Plans
           </div>
           <button class="sidebar-item" onclick="window.__app.showView('contract-explorer')" data-view="contract-explorer"><span class="sidebar-item-icon" aria-hidden="true">⌘</span> Backend contracts</button>
-          <button class="sidebar-item" onclick="window.__app.showView('agent-context')" data-view="agent-context"><span class="sidebar-item-icon" aria-hidden="true">◈</span> Agent context</button>
+          <button class="sidebar-item server-only" onclick="window.__app.showView('agent-context')" data-view="agent-context"><span class="sidebar-item-icon" aria-hidden="true">◈</span> Agent context</button>
           <button class="sidebar-item" onclick="window.__app.showView('decision-inbox')" data-view="decision-inbox"><span class="sidebar-item-icon" aria-hidden="true">⚖</span> Decision inbox</button>
           <div class="sidebar-item" onclick="window.__app.showView('activity')" data-view="activity" role="button" tabindex="0" aria-label="Activity" onkeydown="if(event.key==='Enter')window.__app.showView('activity')">
             <span class="sidebar-item-icon" aria-hidden="true">◎</span> Activity
@@ -150,7 +150,7 @@
           <div class="sidebar-item" onclick="window.__app.showView('config')" data-view="config" role="button" tabindex="0" aria-label="Config" onkeydown="if(event.key==='Enter')window.__app.showView('config')">
             <span class="sidebar-item-icon" aria-hidden="true">⚒</span> Config
           </div>
-          <div class="sidebar-item" onclick="window.__app.showView('sharing')" data-view="sharing" role="button" tabindex="0" aria-label="Sharing" onkeydown="if(event.key==='Enter')window.__app.showView('sharing')">
+          <div class="sidebar-item server-only" onclick="window.__app.showView('sharing')" data-view="sharing" role="button" tabindex="0" aria-label="Sharing" onkeydown="if(event.key==='Enter')window.__app.showView('sharing')">
             <span class="sidebar-item-icon" aria-hidden="true">⇄</span> Sharing
           </div>
           <div class="sidebar-item" onclick="window.__app.showView('health')" data-view="health" role="button" tabindex="0" aria-label="Health" onkeydown="if(event.key==='Enter')window.__app.showView('health')">
@@ -162,7 +162,7 @@
           <div class="sidebar-item" onclick="window.__app.showView('validate')" data-view="validate" role="button" tabindex="0" aria-label="Validate" onkeydown="if(event.key==='Enter')window.__app.showView('validate')">
             <span class="sidebar-item-icon" aria-hidden="true">✓</span> Validate
           </div>
-          <div class="sidebar-item" onclick="window.__app.showView('github')" data-view="github" role="button" tabindex="0" aria-label="GitHub" onkeydown="if(event.key==='Enter')window.__app.showView('github')">
+          <div class="sidebar-item server-only" onclick="window.__app.showView('github')" data-view="github" role="button" tabindex="0" aria-label="GitHub" onkeydown="if(event.key==='Enter')window.__app.showView('github')">
             <span class="sidebar-item-icon" aria-hidden="true">⊙</span> GitHub
           </div>
           <div class="sidebar-item" onclick="window.__app.showView('export')" data-view="export" role="button" tabindex="0" aria-label="Export or import" onkeydown="if(event.key==='Enter')window.__app.showView('export')">
@@ -174,7 +174,7 @@
           <div class="sidebar-item" onclick="window.__app.showView('templates')" data-view="templates" role="button" tabindex="0" aria-label="Templates" onkeydown="if(event.key==='Enter')window.__app.showView('templates')">
             <span class="sidebar-item-icon" aria-hidden="true">⎘</span> Templates
           </div>
-          <div class="sidebar-item" onclick="window.__app.showView('packages')" data-view="packages" role="button" tabindex="0" aria-label="Packages" onkeydown="if(event.key==='Enter')window.__app.showView('packages')">
+          <div class="sidebar-item server-only" onclick="window.__app.showView('packages')" data-view="packages" role="button" tabindex="0" aria-label="Packages" onkeydown="if(event.key==='Enter')window.__app.showView('packages')">
             <span class="sidebar-item-icon" aria-hidden="true">□</span> Packages
           </div>
           <div class="sidebar-item" onclick="window.__app.showView('guide')" data-view="guide" role="button" tabindex="0" aria-label="Guide" onkeydown="if(event.key==='Enter')window.__app.showView('guide')">
@@ -187,7 +187,7 @@
             <span class="sidebar-item-icon" aria-hidden="true">↳</span> Comments audit
           </div>
         </div>
-        <div class="sidebar-section">
+        <div class="sidebar-section server-only">
           <div class="sidebar-section-label">Team</div>
           <div class="sidebar-item" onclick="window.__app.showView('groups')" data-view="groups" role="button" tabindex="0" aria-label="Groups" onkeydown="if(event.key==='Enter')window.__app.showView('groups')">
             <span class="sidebar-item-icon" aria-hidden="true">◉</span> Groups
@@ -240,7 +240,7 @@
 <div id="toast-container" data-umami-block></div>
 
 <!-- Offline Banner -->
-<div class="offline-banner" id="offline-banner">
+<div class="offline-banner server-only" id="offline-banner">
   <span data-i18n="banner.offline">You are offline — changes will sync when reconnected</span>
 </div>
 
@@ -272,7 +272,7 @@
       <div class="mobile-bottom-nav-item-icon" aria-hidden="true">◈</div>
       <div class="mobile-bottom-nav-item-label">Stats</div>
     </div>
-    <div class="mobile-bottom-nav-item" onclick="window.__app.showView('shared')" data-mobview="shared" role="button" tabindex="0" aria-label="Shared" onkeydown="if(event.key==='Enter')window.__app.showView('shared')">
+    <div class="mobile-bottom-nav-item server-only" onclick="window.__app.showView('shared')" data-mobview="shared" role="button" tabindex="0" aria-label="Shared" onkeydown="if(event.key==='Enter')window.__app.showView('shared')">
       <div class="mobile-bottom-nav-item-icon" aria-hidden="true">⇄</div>
       <div class="mobile-bottom-nav-item-label">Shared</div>
     </div>

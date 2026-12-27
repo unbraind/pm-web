@@ -195,3 +195,28 @@ jobs:
           bun --version
           bun install --no-save
           bunx --no-install pm --version
+
+  # `pm web local` is the one part of pm-web that people run on their own computers. It needs no database, so it runs on
+  # Windows too: links to folders, stopping a process and the prepared address behave differently there.
+  local-board-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Open, use and stop a local board
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --test test/local-database.test.ts test/local-board.test.ts test/local-start.test.ts

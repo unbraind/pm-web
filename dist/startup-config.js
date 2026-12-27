@@ -14,6 +14,9 @@ export function postgresPort(env = process.env) {
 /** Return all database configuration problems using setting names only. */
 export function databaseConfigIssues(env = process.env) {
     const issues = [];
+    // A local board brings its own database.
+    if (env.PM_WEB_LOCAL_BOARD)
+        return issues;
     if (env.DATABASE_URL) {
         const raw = env.DATABASE_URL;
         // pg treats a leading slash as a bare socket directory, optionally followed by a database.

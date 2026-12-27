@@ -56,6 +56,7 @@ export interface Item {
   expectedResult?: string;
   'blocked-by'?: string;
   'blocked-reason'?: string;
+  blocked_reason?: string;
   'repro-steps'?: string;
   'expected-result'?: string;
 }

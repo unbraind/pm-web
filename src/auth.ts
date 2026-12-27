@@ -1,10 +1,14 @@
 import jwt from "jsonwebtoken";
 import type { Request, Response } from "express";
 import crypto from "node:crypto";
+import { localBoard } from "./local-board.ts";
 
 const DEV_JWT_SECRET = crypto.randomBytes(32).toString("base64url");
 const JWT_SECRET = process.env.JWT_SECRET ?? (process.env.NODE_ENV === "production" ? "" : DEV_JWT_SECRET);
 const JWT_EXPIRES = "30d";
+
+/** Name of the cookie that carries the session. */
+export const SESSION_COOKIE = localBoard()?.cookie ?? "pm_token";
 
 if (!JWT_SECRET) {
   throw new Error("JWT_SECRET is required when running pm-web in production.");
@@ -26,11 +30,12 @@ export function signToken(payload: JwtPayload): string {
 
 export function setSessionCookie(res: Response, payload: JwtPayload): string {
   const token = signToken(payload);
-  res.cookie("pm_token", token, {
+  res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
-    maxAge: 30 * 24 * 60 * 60 * 1000,
+    // The session of a local board ends with the board, so its cookie need not outlive the browser.
+    ...(localBoard() ? {} : { maxAge: 30 * 24 * 60 * 60 * 1000 }),
   });
   return token;
 }
@@ -44,7 +49,7 @@ export function extractToken(req: Request): string | null {
   if (authHeader?.startsWith("Bearer ")) {
     return authHeader.slice(7);
   }
-  const cookie = (req as Request & { cookies?: Record<string, string> }).cookies?.pm_token;
+  const cookie = (req as Request & { cookies?: Record<string, string> }).cookies?.[SESSION_COOKIE];
   if (cookie) return cookie;
   // Allow a `?token=` query param. Calendar clients subscribing to an .ics
   // feed cannot send cookies or an Authorization header, so the feed URL

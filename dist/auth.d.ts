@@ -1,4 +1,6 @@
 import type { Request, Response } from "express";
+/** Name of the cookie that carries the session. */
+export declare const SESSION_COOKIE: string;
 /**
  * Claims encoded into a pm-web session JWT: the authenticated user's stable id
  * and email, both set by the OIDC login flow and later restored by

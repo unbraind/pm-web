@@ -10,7 +10,7 @@ import { initInteractions } from './interactions.js';
 import { state } from './state.js';
 import { api, csrfTokenFromCookie, syncServiceWorkerSession } from './api.js';
 import type { AuthMeResponse, SearchResponse } from './api-types.js';
-import { showView, setOnViewChange, getViewForPath } from './views/router.js';
+import { showView, setOnViewChange, getPathForView, getViewForPath, isLocalBoard, SERVER_VIEWS } from './views/router.js';
 import { loadProjects, onProjectSelect, loadItemsBadge, renderProjectsView, selectProject, deleteProject, buildCreateProjectModal, submitCreateProject, submitCreateProject2 } from './views/projects.js';
 import * as itemsView from './views/items.js';
 import { submitCreateItem, submitCreateItemAndOpen } from './views/create.js';
@@ -157,7 +157,7 @@ function buildMobileCommandSheet(): void {
       <div class="mobile-command-group">
         <div class="mobile-command-group-title">${escHtml(group.title)}</div>
         <div class="mobile-command-grid">
-          ${group.commands.filter(command => command.view !== 'admin' || state.user?.is_admin).map(command => {
+          ${group.commands.filter(command => (command.view !== 'admin' || state.user?.is_admin) && !(isLocalBoard() && SERVER_VIEWS.has(command.view))).map(command => {
             const disabled = command.requiresProject && !hasProject;
             return `
               <button class="mobile-command" ${disabled ? 'disabled' : ''} onclick="window.__app.runMobileCommand('${command.view}')">
@@ -171,7 +171,7 @@ function buildMobileCommandSheet(): void {
         </div>
       </div>`).join('')}`;
 
-  createModal('mobile-command-sheet', 'More', body, `<button class="btn btn-secondary" onclick="window.__app.hideModal('mobile-command-sheet');window.__app.logout()">Sign out</button>`, true);
+  createModal('mobile-command-sheet', 'More', body, `<button class="btn btn-secondary server-only" onclick="window.__app.hideModal('mobile-command-sheet');window.__app.logout()">Sign out</button>`, true);
 }
 
 function openMobileCommandSheet(): void {
@@ -728,7 +728,7 @@ export async function bootApp(): Promise<void> {
 async function handleLaunchAction(): Promise<void> {
   const action = new URLSearchParams(window.location.search).get('action');
 
-    if (action === 'new-project') {
+    if (action === 'new-project' && !isLocalBoard()) {
     showView('projects');
     showModal('create-project-modal');
     setTimeout(() => document.getElementById('cp-name')?.focus(), 50);
@@ -752,12 +752,17 @@ async function handleLaunchAction(): Promise<void> {
   }
 
   // Restore view from URL path (supports refresh/bookmark)
-  const view = getViewForPath(window.location.pathname);
+  let view = getViewForPath(window.location.pathname);
+  if (isLocalBoard() && SERVER_VIEWS.has(view)) {
+    view = 'items';
+    history.replaceState({ view }, '', getPathForView(view));
+  }
 
   // If view requires a project and none is selected, try to select first one
   const projectRequired = view !== 'projects' && view !== 'settings' && view !== 'admin' && view !== 'shared' && view !== 'groups' && view !== 'guide';
   if (projectRequired && !state.currentProject && state.projects[0]) {
-    await onProjectSelect(state.projects[0].id);
+    // Keep the address: with the default view, a reload of the statistics would end at the items.
+    await onProjectSelect(state.projects[0].id, view);
   }
   if (view === 'admin' && !state.user?.is_admin) {
     history.replaceState({ view: 'projects' }, '', '/');
@@ -843,6 +848,23 @@ window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => 
 // Apply the persisted locale + catalog BEFORE the auth screen or main app
 // is shown so package-owned strings render in the right language on first
 // paint (after the inline <html lang> hint in index.html).
+/**
+ * Show one local tracker: hide what needs a server and start with the items as a board.
+ *
+ * A regular pm-web at the same address may have left its service worker, which would queue edits that no later board
+ * accepts. It is removed, and the page loads once more to get out of its control.
+ *
+ * @returns Whether the page is loading again.
+ */
+async function useLocalBoard(): Promise<boolean> {
+  document.documentElement.classList.add('local-board');
+  itemsView.setItemsLayout('board');
+  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return false;
+  await Promise.all((await navigator.serviceWorker.getRegistrations()).map(registration => registration.unregister()));
+  window.location.reload();
+  return true;
+}
+
 /** Entry point: initialize i18n, probe the session via `/auth/me`, and either
  * boot the app on success or show the auth screen on failure. */
 async function init(): Promise<void> {
@@ -851,6 +873,7 @@ async function init(): Promise<void> {
     const data = await api<AuthMeResponse>('GET','/auth/me');
     state.user = data.user;
     syncServiceWorkerSession(data.user);
+    if (data.localBoard && await useLocalBoard()) return;
     await bootApp();
   } catch(_) {
     syncServiceWorkerSession(null);
@@ -982,6 +1005,8 @@ function updateOfflineBanner(): void {
 
 window.addEventListener('offline', updateOfflineBanner);
 window.addEventListener('online', () => {
+  // A local board runs on this computer: the network does not matter, and nothing is waiting to be sent.
+  if (isLocalBoard()) return;
   updateOfflineBanner();
   toast('Back online — syncing…', 'success');
 });

@@ -1,6 +1,7 @@
 import { registerEvidenceInspectionRoutes } from './evidence-inspection.js';
 import { registerPermissionImpactRoutes } from './permission-impact.js';
 import { registerContractExplorerRoutes } from './contract-explorer.js';
+import { localBoard } from "../local-board.js";
 import { registerAgentContextRoutes } from './agent-context.js';
 import { DecisionInboxError, decisionInboxNumber, listDecisionInboxFrom, requestDecision, respondToDecision } from '../services/decision-inbox.js';
 import { readMaintenanceCapabilities } from "../services/maintenance-providers.js";
@@ -33,6 +34,7 @@ import { v4 as uuidv4 } from "uuid";
 import neo4j from "neo4j-driver";
 import { createHash, randomUUID } from "node:crypto";
 import { registerProjectRead } from './project-read-routes.js';
+import { yamlItems } from '../export-yaml.js';
 import { routeParam, requireUuidParams } from "./route-params.js";
 import { pool } from "../db.js";
 // Singleton Neo4j driver — reused across sync calls to avoid per-call connection overhead.
@@ -272,6 +274,9 @@ async function syncProjectGraph(project) {
  * @param reason - Free-text cause included in the broadcast event.
  */
 function scheduleGraphSync(projectId, project, reason) {
+    // A local board has no graph database to keep up to date.
+    if (localBoard())
+        return;
     currentProjectWork()?.debounce(projectId, 750, async () => {
         try {
             const result = await syncProjectGraph(project);
@@ -418,6 +423,17 @@ async function sendCursorList(req, res, kind, action, filters, all = false) {
         const value = req.query[key];
         if (typeof value === "string" && value)
             options[key] = value;
+    }
+    const fields = req.query["fields"];
+    if (fields !== undefined) {
+        if (typeof fields !== "string" || !/^[a-z_]{1,40}(,[a-z_]{1,40}){0,39}$/.test(fields)) {
+            res.status(400).json({ error: "fields must be all or a comma-separated list of item fields", items: [] });
+            return;
+        }
+        if (fields === "all")
+            options.full = true;
+        else
+            options.fields = fields;
     }
     const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
     if (result)
@@ -758,8 +774,10 @@ router.post("/items/:itemId/history-repair", ownProjectMutation(async (req, res)
 }));
 // Keep the public /list-all compatibility route paginated while invoking the
 // canonical CLI/SDK list --all command. Whole-corpus views use readCompletePmItems.
-registerProjectRead(router, "/list", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["status", "type", "limit", "priority", "sprint", "release", "assignee"]));
-registerProjectRead(router, "/list-all", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["type", "limit"], true));
+/** Filters of the item list that pm applies itself, so that totals and pages are right. */
+const LIST_FILTERS = ["type", "limit", "priority", "sprint", "release", "assignee", "tag"];
+registerProjectRead(router, "/list", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", ["status", ...LIST_FILTERS]));
+registerProjectRead(router, "/list-all", 'item-folders', (req, res, kind) => sendCursorList(req, res, kind, "list", LIST_FILTERS, true));
 // GET /api/projects/:projectId/pm/board
 // Kanban board: items grouped into columns by the workspace's runtime statuses
 // (read live from `pm contracts`) so the board matches the installed CLI.
@@ -1177,7 +1195,7 @@ router.delete("/rel", ownProjectMutation((req, res) => runRelationshipMutation(r
 registerProjectRead(router, "/graph", 'graph', async (req, res, kind) => {
     const result = await projectItemRead(req, res, kind, async (reader, access) => {
         const { graph, extensionAvailable } = await reader.graph();
-        return { ok: true, canProvision: access.permission === "edit", graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
+        return { ok: true, canProvision: access.permission === "edit" && !localBoard(), graph: { ...graph, workspace: access.slug, projectKey: access.id }, extensionAvailable };
     });
     if (result)
         res.json(result.value);
@@ -1492,6 +1510,7 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
     const { data, project } = read.value;
     const format = req.query["format"] || "json";
     const exportedAt = new Date().toISOString();
+    res.setHeader("X-Item-Count", String(data?.items?.length ?? 0));
     if (format === "csv") {
         const items = data?.items ?? [];
         const rows = items;
@@ -1523,47 +1542,10 @@ registerProjectRead(router, "/export", 'item-folders', async (req, res, kind) =>
     }
     else if (format === "yaml") {
         const items = (data?.items ?? []);
-        // Simple YAML serializer for this data shape
-        function yamlEscape(v, indent) {
-            const pad = "  ".repeat(indent);
-            if (v === null || v === undefined)
-                return "null";
-            if (typeof v === "boolean")
-                return v ? "true" : "false";
-            if (typeof v === "number")
-                return String(v);
-            if (Array.isArray(v)) {
-                if (v.length === 0)
-                    return "[]";
-                return "\n" + v.map((item) => `${pad}- ${yamlEscape(item, indent + 1)}`).join("\n");
-            }
-            if (typeof v === "object") {
-                const entries = Object.entries(v).filter(([, val]) => val !== null && val !== undefined);
-                if (entries.length === 0)
-                    return "{}";
-                return "\n" + entries.map(([k, val]) => {
-                    const valStr = yamlEscape(val, indent + 1);
-                    return valStr.startsWith("\n") ? `${pad}${k}:${valStr}` : `${pad}${k}: ${valStr}`;
-                }).join("\n");
-            }
-            const str = String(v);
-            if (str.includes("\n") || str.includes(":") || str.includes("#") || str.includes('"') || str.startsWith(" ") || str.endsWith(" ")) {
-                return `"${str.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`;
-            }
-            return str || '""';
-        }
-        const yamlItems = items.map((item) => {
-            const fields = Object.keys(item).filter((k) => item[k] !== null && item[k] !== undefined && item[k] !== "");
-            const lines = fields.map((f) => {
-                const valStr = yamlEscape(item[f], 1);
-                return valStr.startsWith("\n") ? `  ${f}:${valStr}` : `  ${f}: ${valStr}`;
-            });
-            return "- " + lines.join("\n").trimStart();
-        });
-        const header = `# pm-web export\n# project: ${project.slug}\n# exported_at: ${exportedAt}\n# version: "2.0"\nitems:\n`;
+        const header = `# pm-web export\n# project: ${project.slug}\n# exported_at: ${exportedAt}\n# version: "2.0"\n`;
         res.setHeader("Content-Type", "text/yaml");
         res.setHeader("Content-Disposition", `attachment; filename="${project.slug}-export.yaml"`);
-        res.send(header + yamlItems.join("\n"));
+        res.send(header + yamlItems(items));
     }
     else {
         res.setHeader("Content-Type", "application/json");
@@ -1919,10 +1901,10 @@ async function decisionRoute(req, res, input) {
         if (!project)
             return;
         const pmRoot = path.join(getProjectDir(project.ownerUserId, project.slug), '.agents', 'pm');
-        const actor = { author: req.user.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
+        const actor = { author: localBoard()?.displayName ?? req.user.userId, permission: project.permission === 'edit' ? 'edit' : 'view' };
         const result = action === 'request' ? await requestDecision(pmRoot, actor, req.body)
             : await respondToDecision(pmRoot, actor, req.body);
-        broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: actor.author } });
+        broadcastProjectEvent(routeParam(req, 'projectId'), { type: 'workspace-changed', data: { userId: req.user.userId } });
         res.status(action === 'request' ? 201 : 200).json(result);
     }
     catch (error) {

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- pm web local opens a board for the current tracker without a database ([pm-web-local-board](https://github.com/unbraind/pm-web/blob/main/.agents/pm/features/pm-web-local-board.toon))
+
+### Closed
+
+- Closed: Exported items come back from the import unchanged ([pm-web-yaml-round-trip](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-yaml-round-trip.toon))
+- Closed: Export, calendar and live updates get the fields they need ([pm-web-list-fields](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-list-fields.toon))
+- Closed: The filters of the item list work ([pm-web-item-filters](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-item-filters.toon))
+- Closed: A reload keeps the open view ([pm-web-reload-keeps-view](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-reload-keeps-view.toon))
+- Closed: Lists, search and activity show every row ([pm-web-complete-lists](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-complete-lists.toon))
+- Closed: The storage notice can be closed on a phone ([pm-web-phone-notice-button](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-phone-notice-button.toon))
+- Closed: Page addresses work when pm-web is installed as a pm package ([pm-web-page-address-404](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-page-address-404.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Other

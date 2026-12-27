@@ -16,6 +16,8 @@ export { DecisionInboxError, listDecisionInbox, readDecisionInboxSnapshot, reque
 // pm-web — Extension wrapper for the pm-web server
 // This file registers the web server as a pm extension command.
 
+import { prepareLocalBoard } from "./local-board.ts";
+import { openLocalBoard } from "./local-start.ts";
 import { startDetached } from "./detached-start.ts";
 import { checkDatabase } from "./database-check.ts";
 import { integerSetting, startupConfigIssues } from "./startup-config.ts";
@@ -198,15 +200,14 @@ export function emitOwnedOutput<TResult>(
 // ---------------------------------------------------------------------------
 
 function runtimeDependenciesInstalled(): boolean {
-  const expressPackage = path.join(packageRoot, "node_modules", "express", "package.json");
-  return fs.existsSync(expressPackage);
+  // Express stands for the first releases, PGlite for the newest dependency: an older installation has only the former.
+  return ["express", "@electric-sql/pglite"].every((name) => fs.existsSync(path.join(packageRoot, "node_modules", name, "package.json")));
 }
 
 /**
  * Ensure pm-web's runtime dependencies are installed before launch.
  *
- * A no-op when `node_modules/express` is present (the proxy for "deps
- * installed"); otherwise runs `npm install --omit=dev` in the package root
+ * A no-op when the oldest and the newest dependency are present; otherwise runs `npm install --omit=dev` in the package root
  * with `NODE_ENV=production` and throws a {@link CommandError} (or the spawn
  * error) if the install fails. Called at the start of `pm web` so a freshly
  * copied package self-bootstraps.
@@ -226,6 +227,13 @@ function ensureRuntimeDependencies(): void {
       `npm install --omit=dev failed with exit code ${install.status ?? "unknown"}`,
     );
   }
+}
+
+/** Locate the built server and make sure that it can run. Source execution uses the emitted build; installed packages use its sibling. */
+function preparedServerPath(): string {
+  const moduleUrl = new URL(import.meta.url);
+  ensureRuntimeDependencies();
+  return fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
 }
 
 /** HTTP GET /healthz with a short timeout. Never throws; returns a probe result. */
@@ -350,10 +358,7 @@ export default defineExtension({
           timeout = integerSetting(String(configuredTimeout), "--startup-timeout / PM_WEB_STARTUP_TIMEOUT_MS", 1, 300000);
         } catch (error) { throw new CommandError((error as Error).message, 2); }
 
-        // Source execution uses the emitted build; installed packages use its sibling.
-        const moduleUrl = new URL(import.meta.url);
-        const serverPath = fileURLToPath(new URL(moduleUrl.pathname.endsWith(".ts") ? "../dist/server.js" : "./server.js", moduleUrl));
-        ensureRuntimeDependencies();
+        const serverPath = preparedServerPath();
 
         if (detach) {
           if (serverProcess?.pid && processAlive(serverProcess.pid)) {
@@ -393,6 +398,32 @@ export default defineExtension({
         });
 
         return { status: "stopped", port: Number(port) };
+      },
+    });
+
+    // -----------------------------------------------------------------------
+    // Command: pm web local [--port <port>]
+    // -----------------------------------------------------------------------
+    api.registerCommand({
+      name: "web local",
+      description: "Open a board for the tracker of this folder. It needs no database and no account.",
+      intent: "show the current tracker as a board in the browser",
+      examples: ["pm web local", "pm web local --port 8080"],
+      flags: [
+        { long: "--port", value_name: "port", description: "Port to listen on (default: PORT env var or 4000, or a free one if that is busy; 0 picks a free one)" },
+      ],
+      async run(ctx: CommandHandlerContext) {
+        const port = resolvePort(ctx.options);
+        try { integerSetting(port, "--port / PORT", 0, 65535); }
+        catch (error) { throw new CommandError((error as Error).message, 2); }
+        const serverPath = preparedServerPath();
+        let prepared;
+        try { prepared = prepareLocalBoard(ctx.pm_root, process.env.PM_AUTHOR?.trim() || os.userInfo().username); }
+        catch (error) { throw new CommandError((error as Error).message, 3); }
+        const chosen = ctx.options["port"] !== undefined || Boolean(process.env.PORT);
+        try { return await openLocalBoard(serverPath, chosen ? port : undefined, port, prepared); }
+        catch (error) { throw new CommandError((error as Error).message); }
+        finally { prepared.remove(); }
       },
     });
 

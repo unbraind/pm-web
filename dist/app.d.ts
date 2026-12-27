@@ -1,3 +1,4 @@
+import type { LocalBoard } from "./local-board.ts";
 import { type Express } from "express";
 import { type HealthProbeDeps } from "./health.ts";
 import { createExtensionsRouter } from "./routes/extensions.ts";
@@ -63,6 +64,8 @@ export interface CreateAppDeps {
      * are down — the exact failure this handler was written to close.
      */
     readonly health?: HealthProbeDeps;
+    /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
+    readonly localBoard?: LocalBoard | null;
     /** Override the project-work deadline for a controlled embedding. */
     readonly projectWorkTimeoutMs?: number;
 }

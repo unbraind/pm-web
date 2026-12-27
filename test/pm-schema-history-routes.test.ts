@@ -9,6 +9,7 @@ import path from "node:path";
 import http from "node:http";
 import { authedRequest } from "./helpers/ephemeral-server.ts";
 import test from "node:test";
+import { parse } from "yaml";
 
 import { createApp } from "../src/app.ts";
 import { pool } from "../src/db.ts";
@@ -200,6 +201,9 @@ test("whole-project routes consume certified complete reads while list-all remai
     const exportedItems = exported.body.items as Array<{ id?: string; body?: string }>;
     assert.deepEqual(new Set(exportedItems.map((item) => item.id)), new Set([activeId, closedId]));
     assert.equal(exportedItems.find((item) => item.id === activeId)?.body, "body retained by export");
+    const yaml = await request(app, "GET", `/api/projects/${PROJECT_ID}/pm/export?format=yaml`, OWNER_USER_ID);
+    assert.equal(yaml.status, 200);
+    assert.deepEqual((parse(String(yaml.body.raw)) as { items: unknown[] }).items, exported.body.items, "YAML holds the same items as JSON");
 
     const calendar = await request(
       app,

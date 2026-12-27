@@ -51,11 +51,12 @@ async function fetchProjectSchema(projectId: string): Promise<void> {
 /**
  * Handles a selection: clears state and returns to the projects view when
  * deselected, otherwise activates the chosen project, wires the SSE stream,
- * fetches its schema, opens the items view, and refreshes the items badge.
+ * fetches its schema, opens a view, and refreshes the items badge.
  *
  * @param id - identifier of the selected project, or empty string for none.
+ * @param view - view to open, the items by default.
  */
-export async function onProjectSelect(id: string): Promise<void> {
+export async function onProjectSelect(id: string, view = 'items'): Promise<void> {
   if (!id) {
     state.currentProject = null;
     state.schema = null;
@@ -75,7 +76,7 @@ export async function onProjectSelect(id: string): Promise<void> {
   browserWindow().__app?.connectSSE(proj.id);
   // Fetch schema in background — views use fallback until it resolves
   fetchProjectSchema(proj.id);
-  showView('items');
+  showView(view);
   loadItemsBadge();
 }
 
@@ -87,7 +88,7 @@ export async function loadItemsBadge(): Promise<void> {
   if (!state.currentProject) return;
   try {
     const data = await api<ListResponse>('GET',`/projects/${state.currentProject.id}/pm/list?status=open&limit=200`);
-    const count = (data.items||[]).length;
+    const count = data.total ?? (data.items||[]).length;
     const badge = document.getElementById('badge-items');
     if (badge) badge.textContent = count ? String(count) : '';
   } catch(_) { /* ignore */ }
@@ -105,7 +106,7 @@ export function renderProjectsView(): void {
     el.innerHTML = `
       <div class="page-header">
         <div><div class="page-title">Projects</div><div class="page-subtitle">Your project workspaces</div></div>
-        <div class="page-actions"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
+        <div class="page-actions server-only"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
       </div>
       <div class="welcome-state">
         <div class="welcome-icon">⊞</div>
@@ -118,12 +119,12 @@ export function renderProjectsView(): void {
   el.innerHTML = `
     <div class="page-header">
       <div><div class="page-title">Projects</div><div class="page-subtitle">${state.projects.length} project${state.projects.length!==1?'s':''}</div></div>
-      <div class="page-actions"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
+      <div class="page-actions server-only"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
     </div>
     <div class="projects-grid">
       ${state.projects.map(p=>`
         <div class="project-card" onclick="window.__app.selectProject('${p.id}')">
-          <button class="btn btn-ghost btn-sm project-card-del" onclick="event.stopPropagation();window.__app.deleteProject('${p.id}','${escHtml(p.name)}')" title="Delete project">✕</button>
+          <button class="btn btn-ghost btn-sm project-card-del server-only" onclick="event.stopPropagation();window.__app.deleteProject('${p.id}','${escHtml(p.name)}')" title="Delete project">✕</button>
           ${projectCardInfo(p)}
           <div class="project-card-meta">
             <span class="project-card-prefix">${escHtml(p.prefix)}</span>

@@ -1,6 +1,8 @@
 import pg from "pg";
 import { databaseConfigIssues, postgresPort } from "./startup-config.js";
 import { DATABASE_SCHEMA_VERSION } from "./database-check.js";
+import { localBoard } from "./local-board.js";
+import { createLocalPool } from "./local-database.js";
 const { Pool } = pg;
 /**
  * Resolve the PostgreSQL connection config from the environment.
@@ -46,9 +48,10 @@ export function assertDbConfigured() {
  * with a generous default `max`; one client is permanently reserved for the
  * LISTEN/NOTIFY channel, and `PM_WEB_DB_POOL_MAX` tunes capacity for larger
  * multi-user deployments. Query code borrows from this pool rather than
- * opening its own connections.
+ * opening its own connections. A local board uses a database inside this
+ * process instead.
  */
-export const pool = new Pool({
+export const pool = localBoard() ? createLocalPool() : new Pool({
     ...resolvePoolConfig(),
     // One client is permanently reserved for LISTEN/NOTIFY. Keep request/query
     // capacity separate and configurable for larger multi-user deployments.

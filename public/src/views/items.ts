@@ -582,7 +582,7 @@ export async function applyBulkClose(): Promise<void> {
  * list placeholder, then fetches and renders the items. Shows an empty state
  * and returns when no project is selected.
  */
-export async function renderItemsView(): Promise<void> {
+export async function renderItemsView(keepPages = false): Promise<void> {
   const el = document.getElementById('content-items');
   if (!el) return;
   if (!state.currentProject) {
@@ -593,6 +593,7 @@ export async function renderItemsView(): Promise<void> {
   // Apply any filters carried in the URL query string (shared/bookmarked link).
   loadFiltersFromUrl();
 
+  shownPath = '';
   el.innerHTML = `
     <div class="page-header">
       <div>
@@ -605,14 +606,14 @@ export async function renderItemsView(): Promise<void> {
           <button class="btn btn-secondary btn-sm" data-items-layout="board" aria-pressed="${itemsLayout === 'board'}" onclick="window.__app.setItemsLayout('board')">Board</button>
         </div>
         <div class="items-secondary-actions">
-        <button class="btn btn-secondary btn-sm" onclick="window.__app.renderItemsView()" title="Refresh">↺ Refresh</button>
+        <button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()" title="Refresh">↺ Refresh</button>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.showBulkUpdateModal()">⊞ Bulk update</button>
         <button class="btn btn-ghost btn-sm" onclick="window.__app.showBulkCloseModal()" title="Close or cancel many items at once">⊘ Bulk close</button>
         </div>
         <details class="items-more-actions">
           <summary class="btn btn-secondary btn-sm">More actions</summary>
           <div class="items-actions-menu">
-        <button class="btn btn-secondary btn-sm" onclick="this.closest('details').open = false; window.__app.renderItemsView()" title="Refresh">↺ Refresh</button>
+        <button class="btn btn-secondary btn-sm" onclick="this.closest('details').open = false; window.__app.refreshItems()" title="Refresh">↺ Refresh</button>
         <button class="btn btn-ghost btn-sm" onclick="this.closest('details').open = false; window.__app.showBulkUpdateModal()">⊞ Bulk update</button>
         <button class="btn btn-ghost btn-sm" onclick="this.closest('details').open = false; window.__app.showBulkCloseModal()" title="Close or cancel many items at once">⊘ Bulk close</button>
           </div>
@@ -643,56 +644,128 @@ export async function renderItemsView(): Promise<void> {
       <button class="btn btn-ghost btn-sm" onclick="window.__app.clearFilters()">Clear</button>
       <button class="btn btn-ghost btn-sm" onclick="window.__app.copyFilterLink()" title="Copy a shareable link to this filtered view">🔗 Copy link</button>
     </div>
-    <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>`;
+    <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>
+    <div id="items-more" class="items-more"></div>`;
 
-  await fetchAndRenderItems();
+  await (keepPages ? fetchAndRenderItems() : startItems());
 }
 
 let itemsRequestSeq = 0;
+/** Items per request. */
+const ITEMS_PAGE = 200;
+/** Pages that are on display. It changes only when all pages of a request have arrived. */
+let shownPages = 1;
+/** Address of the list on display, with its project and filters; empty when there is none. */
+let shownPath = '';
+/** Pages that the next request loads. A live update during Load more asks for the additional page too. */
+let wantedPages = 1;
+
+/** Loads the first pages of a list, or fails if one of them does: a part cannot be told apart from deleted items. */
+async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean }> {
+  const first = await api<ListResponse>('GET', path);
+  const items = first.items || [];
+  let next = first.next_cursor ?? null;
+  for (let page = 1; page < pages && next !== null; page++) {
+    const data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`);
+    items.push(...(data.items || []));
+    next = data.next_cursor ?? null;
+  }
+  return { items, total: first.total ?? items.length, more: next !== null };
+}
+
+/** Shows one more page of the current list. */
+export function loadMoreItems(): Promise<void> {
+  wantedPages = shownPages + 1;
+  return fetchAndRenderItems(false, true);
+}
+
+/** Goes back to the pages on display after an additional one failed. */
+function forgetMoreItems(): void {
+  wantedPages = shownPages;
+}
+
+/** Builds the view again, with the filters that the project offers now, and loads all pages that were on display. */
+export function refreshItems(): Promise<void> {
+  return renderItemsView(true);
+}
+
+/** Loads the list from its start, for another project or filter. */
+function startItems(): Promise<void> {
+  wantedPages = 1;
+  // The button belongs to the old list until the new one is here.
+  document.getElementById('items-more')?.replaceChildren();
+  return fetchAndRenderItems();
+}
 
 /**
- * Fetches items for the current project using the active filters (capped at
- * 200, with tags filtered client-side because the list endpoint has no tag
- * flag), stores them in state, updates the count subtitle, and renders the
+ * Fetches items for the current project page by page with the active
+ * filters, which pm applies, stores them in state, updates the count subtitle, and renders the
  * list. Live reconciliation preserves existing rows, captions and focus while
  * updating membership and board positions. Shows an error state if the request fails.
+ *
+ * @param preserveRows - Keep the cards that are on the page and patch them, for a live update.
+ * @param additional - The user asked for one more page; if that fails, the cards on display stay.
  */
-export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
+export async function fetchAndRenderItems(preserveRows = false, additional = false): Promise<void> {
   const pid = state.currentProject?.id;
   if (!pid) return;
   const requestSeq = ++itemsRequestSeq;
+  const pages = wantedPages;
   const previousOrder = preserveRows ? new Map(state.items.map((item, index) => [item.id, index])) : null;
   const f = state.itemFilters;
-  let params = 'limit=200';
+  let params = `limit=${ITEMS_PAGE}`;
   if (f.status) params += `&status=${encodeURIComponent(f.status)}`;
   if (f.type) params += `&type=${encodeURIComponent(f.type)}`;
   if (f.priority) params += `&priority=${encodeURIComponent(f.priority)}`;
   if (f.sprint) params += `&sprint=${encodeURIComponent(f.sprint)}`;
   if (f.release) params += `&release=${encodeURIComponent(f.release)}`;
   if (f.assignee) params += `&assignee=${encodeURIComponent(f.assignee)}`;
+  if (f.tag?.trim()) params += `&tag=${encodeURIComponent(f.tag.trim())}`;
 
-  const endpoint = f.status ? `list?${params}` : `list-all?${params}`;
+  const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
 
   try {
-    const data = await api<ListResponse>('GET',`/projects/${pid}/pm/${endpoint}`);
+    const { items: loaded, total, more } = await loadItemPages(path, pages);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    let items: Item[] = data.items || [];
-    // Tag is filtered client-side (pm list has no --tag flag): match items
-    // whose tag list contains the requested tag (case-insensitive).
-    const tag = (f.tag || '').trim().toLowerCase();
-    if (tag) {
-      items = items.filter((i) => (i.tags || []).some((t) => t.toLowerCase() === tag));
-    }
-    if (previousOrder) items.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
-    rememberItems(items);
+    shownPages = pages;
+    shownPath = path;
+    if (previousOrder) loaded.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
+    rememberItems(loaded);
     const sub = document.getElementById('items-subtitle');
-    if (sub) sub.textContent = `${state.items.length} item${state.items.length!==1?'s':''}`;
+    if (sub) sub.textContent = more ? `${state.items.length} of ${total} items` : `${state.items.length} item${state.items.length!==1?'s':''}`;
+    const moreEl = document.getElementById('items-more');
+    if (moreEl) moreEl.innerHTML = more ? `<button class="btn btn-secondary" onclick="window.__app.loadMoreItems()">Load more</button>` : '';
     renderItemsList(preserveRows);
   } catch(err: unknown) {
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
+    if (additional) {
+      forgetMoreItems();
+      toast('More items could not be loaded. Try again.', 'error');
+      return;
+    }
+    if (preserveRows && shownPath === path) {
+      // Nobody asked for this update and the cards belong to the filters in use, so they stay. The next one that succeeds replaces the note.
+      const note = document.getElementById('items-subtitle');
+      if (note) note.textContent = 'Could not be updated. Refresh to try again.';
+      return;
+    }
+    // The number and the button belong to cards that the message replaces.
+    shownPath = '';
+    document.getElementById('items-subtitle')?.replaceChildren();
+    document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');
-    if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div></div>`;
+    if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div><button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()">Try again</button></div>`;
   }
+}
+
+/** Gives the keyboard focus back to a card after the cards were built again or moved. */
+function focusCard(el: HTMLElement, id: string | undefined): void {
+  if (id !== undefined) el.querySelector<HTMLElement>(`.item-row[data-item-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
+
+/** Returns the values that the fields of a card show. */
+function shownValues(row: HTMLElement): string {
+  return JSON.stringify([...row.querySelectorAll<HTMLElement>('[data-live-field]')].map(field => field.dataset.liveValue));
 }
 
 /**
@@ -701,39 +774,44 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
  */
 function renderItemsList(preserveRows = false, el = document.getElementById('items-list')): void {
   if (!el) return;
+  const focusedId = el.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('.item-row')?.dataset.itemId : undefined;
   if (preserveRows) {
     const previous = new Map([...el.querySelectorAll<HTMLElement>('.item-row')].map(row => [row.dataset.itemId, row]));
-    const focused = document.activeElement;
     const staging = document.createElement('div');
     // Render the new membership offscreen, then reuse the patched rows and their captions.
     renderItemsList(false, staging);
-    const unchanged = [...el.querySelectorAll('.item-row')].map(row => `${row.getAttribute('data-item-id')}:${row.closest('section')?.getAttribute('aria-label') || ''}`).join('|') === [...staging.querySelectorAll('.item-row')].map(row => `${row.getAttribute('data-item-id')}:${row.closest('section')?.getAttribute('aria-label') || ''}`).join('|');
-    if (unchanged) return;
+    const placed = (root: HTMLElement): string => [...root.querySelectorAll<HTMLElement>('.item-row')].map(row => `${row.dataset.itemId}:${row.closest('section')?.getAttribute('aria-label') || ''}:${shownValues(row)}`).join('|');
+    if (placed(el) === placed(staging)) return;
     staging.querySelectorAll<HTMLElement>('.item-row').forEach(row => {
       const existing = previous.get(row.dataset.itemId);
-      if (existing) row.replaceWith(existing);
+      // A card that a live update could not patch still shows old values, so the new one takes its place.
+      if (existing && shownValues(existing) === shownValues(row)) row.replaceWith(existing);
     });
     el.replaceChildren(...staging.childNodes);
-    if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    focusCard(el, focusedId);
     return;
   }
+  el.innerHTML = itemsMarkup();
+  focusCard(el, focusedId);
+}
+
+/** Returns the markup of the current items: a notice when there are none, a board or a list otherwise. */
+function itemsMarkup(): string {
   if (state.items.length === 0) {
-    el.innerHTML = `<div class="empty-state">
+    return `<div class="empty-state">
       <div class="empty-state-icon">📋</div>
       <div class="empty-state-text">No items found</div>
       <div class="empty-state-sub">Try adjusting filters or <a href="#" onclick="window.__app.showView('create');return false" style="color:var(--app-accent)">create a new item</a></div>
     </div>`;
-    return;
   }
   if (itemsLayout === 'board') {
     const statuses = [...new Set(['open', 'in_progress', 'blocked', 'closed', 'canceled', ...state.items.map(item => item.status || 'draft')])];
-    el.innerHTML = `<div class="items-board">${statuses.map(status => {
+    return `<div class="items-board">${statuses.map(status => {
       const items = state.items.filter(item => (item.status || 'draft') === status);
-      return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
+      return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item, false)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
     }).join('')}</div>`;
-    return;
   }
-  el.innerHTML = `<div class="item-list">${state.items.map(item => renderItemRow(item)).join('')}</div>`;
+  return `<div class="item-list">${state.items.map(item => renderItemRow(item)).join('')}</div>`;
 }
 
 /**
@@ -778,7 +856,7 @@ export function applyItemFilters(): void {
   state.itemFilters.assignee = fas?.value || '';
   state.itemFilters.tag = ftg?.value || '';
   syncFiltersToUrl();
-  fetchAndRenderItems();
+  void startItems();
 }
 
 /**
@@ -793,7 +871,7 @@ export function clearFilters(): void {
     if (el) el.value = '';
   });
   syncFiltersToUrl();
-  fetchAndRenderItems();
+  void startItems();
 }
 
 /**
@@ -1022,7 +1100,7 @@ export async function openItemDetail(itemId: string): Promise<void> {
         </div>
         <div class="form-group">
           <label class="form-label">Blocked reason</label>
-          <textarea class="form-textarea" id="edit-blocked-reason" rows="2" placeholder="Why is this item blocked?">${escHtml(item.blockedReason||item['blocked-reason']||'')}</textarea>
+          <textarea class="form-textarea" id="edit-blocked-reason" rows="2" placeholder="Why is this item blocked?">${escHtml(liveFieldValue('blockedReason', item))}</textarea>
         </div>
         <button class="btn btn-primary" onclick="window.__app.updateItem('${escHtml(itemId)}')">Save changes</button>
       </div>

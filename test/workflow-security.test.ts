@@ -190,11 +190,13 @@ test("CodeQL sub-actions stay on one release and update as one Dependabot group"
 test("the read-only CI checkout never persists repository credentials", () => {
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const checkoutSteps = workflow.split(/\n(?=\s*- name: Checkout\s*$)/m).slice(1);
-  assert.equal(checkoutSteps.length, 1, "CI must keep its checkout step under this gate");
-  const checkoutBlock = checkoutSteps[0]!.split(/\n(?=\s*- name: )/m, 1)[0]!;
-  assert.match(
-    checkoutBlock,
-    /^\s*persist-credentials:\s*false\s*$/m,
-    "the read-only CI checkout must disable persisted credentials",
-  );
+  assert.equal(checkoutSteps.length, workflow.match(/uses: actions\/checkout@/g)?.length, "CI must keep each checkout step under this gate");
+  for (const step of checkoutSteps) {
+    const checkoutBlock = step.split(/\n(?=\s*- name: )/m, 1)[0]!;
+    assert.match(
+      checkoutBlock,
+      /^\s*persist-credentials:\s*false\s*$/m,
+      "the read-only CI checkout must disable persisted credentials",
+    );
+  }
 });

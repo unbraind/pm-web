@@ -35,6 +35,8 @@ import type {
 /** Response from `GET /api/auth/me` — see src/routes/auth.ts. */
 export interface AuthMeResponse {
   user: User;
+  /** The server shows one local tracker (`pm web local`) and refuses account and project management. */
+  localBoard?: boolean;
 }
 
 /** Response from `PATCH /api/auth/profile` — see src/routes/auth.ts. */
@@ -144,6 +146,10 @@ export type SchemaResponse = ProjectSchema;
 /** Common list envelope for `pm list` / `pm list-all` — see src/routes/pm.ts. */
 export interface ListResponse {
   items: Item[];
+  /** Items that match the filters, on all pages together. */
+  total?: number;
+  /** Continues after the last item of this page; absent or null on the last page. */
+  next_cursor?: string | null;
   error?: string;
   [key: string]: unknown;
 }

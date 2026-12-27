@@ -1,0 +1,19 @@
+id: pm-web-list-fields
+title: "Export, calendar and live updates get the fields they need"
+description: "The default list projection of the SDK has seven fields. The JSON and YAML export, which promises all fields, contained only those; the calendar got no deadlines; a live update of the whole workspace emptied description and other fields of an open item. The reason why an item is blocked was never shown, because the page read another field name."
+type: Issue
+status: closed
+priority: 1
+tags[2]: export,ui
+created_at: "2026-12-27T10:25:11.100Z"
+updated_at: "2026-12-27T10:25:13.942Z"
+closed_at: "2026-12-27T10:25:13.204Z"
+completed_at: "2026-12-27T10:25:13.204Z"
+author: claude-orchestrator
+acceptance_criteria: The export contains every field; the calendar shows deadlines; live updates bring every field they write; the blocked reason is shown
+repro_steps: "Give an item a deadline this month and a blocked reason, open the calendar and the item, and export as JSON"
+resolution: "The list routes accept fields with names or all; cards and calendar have a default set, live updates and export name theirs"
+expected_result: "All fields in the export, the deadline in the calendar, the reason on the item"
+actual_result: "In Chromium with 450 items: the JSON export holds 450 items with descriptions, the calendar shows the deadline, the open item shows Blocked: waits for Ada. The start test covers fields=all, chosen fields and refused names"
+close_reason: Each view asks for the fields it shows
+body: ""

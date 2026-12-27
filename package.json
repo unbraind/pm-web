@@ -69,6 +69,7 @@
     "accept:evidence": "node scripts/with-test-db.ts node scripts/evidence-inspection-browser.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@unbrained/pm-cli": "2026.12.20",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",

@@ -70,7 +70,7 @@ export function renderSettingsView(): void {
           </div>
         </div>
       </div>
-      <div class="card">
+      <div class="card server-only">
         <div class="card-header"><div class="card-title">${escHtml(t('settings.profile'))}</div></div>
         <div class="card-body">
           <div style="display:flex;align-items:center;gap:16px;margin-bottom:20px">
@@ -93,7 +93,7 @@ export function renderSettingsView(): void {
           <button class="btn btn-primary btn-sm" id="settings-profile-btn" onclick="window.__app.saveProfile()" aria-label="${escHtml(t('settings.saveProfile'))}"><span>${escHtml(t('settings.saveProfile'))}</span></button>
         </div>
       </div>
-      <div class="card">
+      <div class="card server-only">
         <div class="card-header"><div class="card-title">${escHtml(t('settings.changePassword'))}</div></div>
         <div class="card-body">
           <div class="form-group">
@@ -112,7 +112,7 @@ export function renderSettingsView(): void {
           <button class="btn btn-secondary btn-sm" id="settings-pw-btn" onclick="window.__app.changePassword()" aria-label="${escHtml(t('settings.changePassword'))}"><span>${escHtml(t('settings.changePassword'))}</span></button>
         </div>
       </div>
-      <div class="card">
+      <div class="card server-only">
         <div class="card-header">
           <div class="card-title">${escHtml(t('settings.githubToken'))}</div>
           ${u.has_github_token ? `<span style="font-size:12px;color:var(--app-status-closed)">${escHtml(t('settings.tokenConfigured'))}</span>` : `<span style="font-size:12px;color:var(--app-text-muted)">${escHtml(t('settings.tokenNotSet'))}</span>`}
