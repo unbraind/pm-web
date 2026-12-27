@@ -7,18 +7,15 @@ import { initInteractions } from './interactions.js';
 // ═══════════════════════════════════════════════════════════════
 // APP — Main entry point
 // ═══════════════════════════════════════════════════════════════
-import { state } from './state.js';
+import { isLocalBoard, state } from './state.js';
 import { api, csrfTokenFromCookie, syncServiceWorkerSession } from './api.js';
 import type { AuthMeResponse, SearchResponse } from './api-types.js';
-import { showView, setOnViewChange, getPathForView, getViewForPath, isLocalBoard, SERVER_VIEWS } from './views/router.js';
+import { showView, setOnViewChange, getPathForView, getViewForPath, SERVER_VIEWS } from './views/router.js';
 import { loadProjects, onProjectSelect, loadItemsBadge, renderProjectsView, selectProject, deleteProject, buildCreateProjectModal, submitCreateProject, submitCreateProject2 } from './views/projects.js';
 import * as itemsView from './views/items.js';
 import { submitCreateItem, submitCreateItemAndOpen } from './views/create.js';
-import { renderActivityView } from './views/activity.js';
 import { renderSearchView, setSearchMode, reindexProject, debouncedSearch, doSearch } from './views/search.js';
-import { renderStatsView } from './views/stats.js';
 import { renderCalendarView, calNav, showDayItems } from './views/calendar.js';
-import { renderContextView } from './views/context.js';
 import { renderGraphView, refreshGraphData as refreshGraphViewData } from './views/graph.js';
 
 /** Switch to the graph view, wait for it to mount, render it, then focus the
@@ -34,15 +31,13 @@ async function openGraphAt(nodeId: string): Promise<void> {
 }
 import { renderSharingView, openShareModal, submitShare, removeShare } from './views/sharing.js';
 import { renderGroupsView, openCreateGroupModal, submitCreateGroup, deleteGroup, openGroupDetail, inviteMember, removeMember } from './views/groups.js';
-import { renderHealthView, repairItemHistory } from './views/health.js';
-import { renderDedupeAuditView } from './views/dedupe.js';
-import { renderValidateView } from './views/validate.js';
+import { repairItemHistory } from './views/health.js';
 import { renderSettingsView, saveProfile, changePassword, saveGitHubToken, clearGitHubToken } from './views/settings.js';
 import { renderGitHubView, linkGitHubRepo, unlinkGitHubRepo, loadGitHubIssues, selectAllIssues, importGitHubIssues, loadItemsForPush, selectAllPushItems, pushItemsToGitHub, updateGitHubIssue } from './views/github.js';
 import { renderExportView, exportData, importData } from './views/export.js';
-import { renderNormalizeView, applyNormalize } from './views/normalize.js';
 import { renderSharedView } from './views/shared.js';
-import { renderTemplatesView, createFromTemplate } from './views/templates.js';
+import { createFromTemplate } from './views/templates.js';
+import { renderActivityView, renderContextView, renderDedupeAuditView, renderHealthView, renderNormalizeView, renderStatsView, renderTemplatesView, renderValidateView } from './views/reports.js';
 import { renderPackagesView, refreshPackagesOnSSE } from './views/packages.js';
 import { renderCommentsAuditView } from './views/comments-audit.js';
 import { renderConfigView, configAddArrayItem, configRemoveArrayItem, configSaveArray, configSaveSimple, configSaveObject, addSchemaType } from './views/config.js';
@@ -326,7 +321,6 @@ const __app = {
   importData,
 
   // Normalize
-  applyNormalize,
 
   // Templates
   createFromTemplate,
@@ -865,6 +859,11 @@ async function useLocalBoard(): Promise<boolean> {
   return true;
 }
 
+/** Registers the worker that keeps the application for offline use. A local board has none, because nothing may keep edits for a later board. */
+function registerServiceWorker(): void {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js?v=8', { updateViaCache: 'none' }).catch(() => {/* silent */});
+}
+
 /** Entry point: initialize i18n, probe the session via `/auth/me`, and either
  * boot the app on success or show the auth screen on failure. */
 async function init(): Promise<void> {
@@ -874,8 +873,10 @@ async function init(): Promise<void> {
     state.user = data.user;
     syncServiceWorkerSession(data.user);
     if (data.localBoard && await useLocalBoard()) return;
+    if (!isLocalBoard()) registerServiceWorker();
     await bootApp();
   } catch(_) {
+    if (!isLocalBoard()) registerServiceWorker();
     syncServiceWorkerSession(null);
     showAuth();
   }
@@ -1043,15 +1044,6 @@ updateOfflineBanner();
     }
   }, {passive: true});
 })();
-
-// ═══════════════════════════════════════════════════════════════
-// SERVICE WORKER
-// ═══════════════════════════════════════════════════════════════
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js?v=8', { updateViaCache: 'none' }).catch(() => {/* silent */});
-  });
-}
 
 // Start the app
 init();

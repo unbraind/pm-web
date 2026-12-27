@@ -4,28 +4,21 @@ import { renderDecisionInbox } from './decision-inbox.js';
 // ═══════════════════════════════════════════════════════════════
 // ROUTER — View switching with URL routing
 // ═══════════════════════════════════════════════════════════════
-import { state } from '../state.js';
+import { isLocalBoard, state } from '../state.js';
 import { VIEW_NAMES } from '../constants.js';
 import { renderProjectsView } from './projects.js';
 import { renderItemsView } from './items.js';
 import { renderCreateView } from './create.js';
-import { renderActivityView } from './activity.js';
 import { renderSearchView } from './search.js';
-import { renderStatsView } from './stats.js';
 import { renderCalendarView } from './calendar.js';
-import { renderContextView } from './context.js';
 import { renderGraphView } from './graph.js';
 import { renderSharingView } from './sharing.js';
 import { renderGroupsView } from './groups.js';
-import { renderHealthView } from './health.js';
-import { renderDedupeAuditView } from './dedupe.js';
-import { renderValidateView } from './validate.js';
 import { renderSettingsView } from './settings.js';
 import { renderGitHubView } from './github.js';
 import { renderExportView } from './export.js';
-import { renderNormalizeView } from './normalize.js';
 import { renderSharedView } from './shared.js';
-import { renderTemplatesView } from './templates.js';
+import { renderActivityView, renderContextView, renderDedupeAuditView, renderHealthView, renderNormalizeView, renderStatsView, renderTemplatesView, renderValidateView } from './reports.js';
 import { renderPackagesView } from './packages.js';
 import { renderCommentsAuditView } from './comments-audit.js';
 import { renderConfigView } from './config.js';
@@ -118,11 +111,6 @@ export function getViewForPath(path: string): string {
 
 /** Views that manage accounts, projects, packages or stored context, which a local board refuses. */
 export const SERVER_VIEWS: ReadonlySet<string> = new Set(['projects', 'sharing', 'groups', 'shared', 'github', 'packages', 'agent-context', 'admin']);
-
-/** Whether this page shows the tracker of one folder (`pm web local`). */
-export function isLocalBoard(): boolean {
-  return document.documentElement.classList.contains('local-board');
-}
 
 /**
  * Activates a named view: updates the URL via history pushState (unless

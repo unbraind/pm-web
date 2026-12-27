@@ -160,7 +160,7 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
           case 'comments': case 'notes': case 'deps': case 'learnings': case 'test': case 'files': case 'docs':
             return client.run(action, { options: { id: options.id, ...WHOLE_ANSWER } });
           case 'context': return client.run(action, { options: { depth: options.depth, ...WHOLE_ANSWER } });
-          case 'activity': return client.run(action, { options: { limit: options.limit, ...WHOLE_ANSWER } });
+          case 'activity': return client.run(action, { options: { limit: options.limit, from: options.from, ...WHOLE_ANSWER } });
           case 'stats': case 'aggregate': case 'health': case 'validate': return client.run(action, { options: WHOLE_ANSWER });
         }
       },

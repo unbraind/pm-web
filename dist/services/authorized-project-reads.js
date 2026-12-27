@@ -132,7 +132,7 @@ function directoryReader(storage, key) {
                     case 'docs':
                         return client.run(action, { options: { id: options.id, ...WHOLE_ANSWER } });
                     case 'context': return client.run(action, { options: { depth: options.depth, ...WHOLE_ANSWER } });
-                    case 'activity': return client.run(action, { options: { limit: options.limit, ...WHOLE_ANSWER } });
+                    case 'activity': return client.run(action, { options: { limit: options.limit, from: options.from, ...WHOLE_ANSWER } });
                     case 'stats':
                     case 'aggregate':
                     case 'health':

@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { escHtml } from '../utils.js';
-import { state } from '../state.js';
+import { isLocalBoard, state } from '../state.js';
 
 /** Provider capability exposed by the project extensions response. */
 export interface MaintenanceCapability {
@@ -22,15 +22,23 @@ export function renderCapabilityWarning(capabilities?: MaintenanceCapabilitiesSt
     ? `<div role="status">Maintenance actions are temporarily unavailable: ${escHtml(capabilities.error.message)}</div>` : '';
 }
 
-/** Render the unavailable state with package management restricted by the server. */
-export function renderMaintenanceRequirement(capability: MaintenanceCapability): string {
+/**
+ * Render the unavailable state with package management restricted by the server.
+ *
+ * @param local - The page is a local board, which has no Packages page, so a terminal installs the package.
+ */
+export function renderMaintenanceRequirement(capability: MaintenanceCapability, local = isLocalBoard()): string {
+  if (local) {
+    return `<div role="status"><p>This page needs the package ${escHtml(capability.provider)}. Install it in the project folder, then load the page again:</p>
+    <pre><code>pm package install ${escHtml(capability.provider.replace(/^pm-/, ''))} --project</code></pre></div>`;
+  }
   return `<div role="status"><button class="btn btn-secondary btn-sm" disabled>Requires ${escHtml(capability.provider)}</button>
     <p>${escHtml(capability.hint)}</p>${capability.installAction
       ? '<button class="btn btn-primary btn-sm" onclick="window.__app.showView(\'packages\')">Install / enable in Packages</button>' : ''}</div>`;
 }
 
 /** Gate a view's action on fresh project capabilities and retain a disabled state on read failure. */
-export async function requireMaintenanceCapability(target: HTMLElement, action: 'normalize' | 'comments-audit' | 'reindex'): Promise<boolean> {
+export async function requireMaintenanceCapability(target: HTMLElement, action: 'normalize' | 'comments-audit' | 'dedupe-audit' | 'reindex'): Promise<boolean> {
   const pid = state.currentProject?.id;
   if (!pid) return false;
   try {
@@ -46,7 +54,7 @@ export async function requireMaintenanceCapability(target: HTMLElement, action: 
       target.innerHTML = renderMaintenanceRequirement(capability);
       return false;
     }
-    if (action !== 'comments-audit' && !data.canManagePackages) {
+    if ((action === 'normalize' || action === 'reindex') && !data.canManagePackages) {
       target.innerHTML = '<div role="status">This action requires project edit permission.</div>';
       return false;
     }

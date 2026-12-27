@@ -5,6 +5,11 @@ declare const PROVIDERS: {
         readonly command: "item audit-comments";
         readonly owner: "builtin-governance-audit";
     };
+    readonly "dedupe-audit": {
+        readonly provider: "pm-governance-audit";
+        readonly command: "item duplicates audit";
+        readonly owner: "builtin-governance-audit";
+    };
     readonly normalize: {
         readonly provider: "pm-governance-audit";
         readonly command: "normalize";

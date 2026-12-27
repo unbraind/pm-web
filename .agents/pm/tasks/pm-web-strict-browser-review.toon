@@ -1,0 +1,12 @@
+id: pm-web-strict-browser-review
+title: Bring the strict mode of the browser review up to date
+description: "BRAND_ACCEPTANCE=1 node scripts/brand-browser.ts stops at scripts/brand-browser-round5.ts:34, because the heading of the item detail is not found. It fails in the same way on main of 27 December. No workflow runs this mode, so nobody noticed."
+type: Task
+status: open
+priority: 2
+tags[2]: tests,ui
+created_at: "2026-12-27T14:48:11.179Z"
+updated_at: "2026-12-27T14:48:11.179Z"
+author: claude-orchestrator
+acceptance_criteria: "The strict mode passes and a workflow runs it, or its checks move into tests with real answers and the mode goes away"
+body: ""

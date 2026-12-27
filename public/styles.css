@@ -2221,7 +2221,8 @@ h1, h2, .page-title, .welcome-title, .auth-form-title, .item-detail-title { font
 .page-subtitle { font-size: var(--pm-step--1); margin-top: .6rem; }
 .form-label, .sidebar-section-label, .card-title, .item-detail-section-title, .status-badge, .cal-header, .presence-label, .board-heading, .brand-product { font-family: var(--pm-font-caption); font-variation-settings: 'wdth' 75; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; }
 .mono, code, pre, .item-id, .item-strip, .item-detail-id, .project-card-prefix, .project-card-date, .history-time { font-family: var(--pm-font-mono); }
-:focus-visible, .form-input:focus-visible, .form-select:focus-visible, .form-textarea:focus-visible, .filter-select:focus-visible, .search-input:focus-visible { outline: var(--pm-focus) !important; outline-offset: 3px; box-shadow: none; }
+/* The page moves the focus to a view for screen readers; only something that a reader can operate shows a ring. */
+:focus-visible:not(.content-area), .form-input:focus-visible, .form-select:focus-visible, .form-textarea:focus-visible, .filter-select:focus-visible, .search-input:focus-visible { outline: var(--pm-focus) !important; outline-offset: 3px; box-shadow: none; }
 /* Other UI changes are immediate. Live arrivals are the only animated surface. */
 *, *::before, *::after { transition: none !important; animation: none; }
 .btn, .btn-sm { min-height: 40px; border-radius: var(--pm-radius-sm); font-size: var(--pm-step--1); font-weight: 600; justify-content: center; }
@@ -2567,3 +2568,21 @@ button.sidebar-item.active { background: var(--pm-stamp-wash); color: var(--pm-s
 
 .items-more { display: flex; justify-content: center; padding: 1rem 0; }
 .items-more:empty { display: none; }
+
+/* ── Reports ── */
+.report-card { margin-bottom: 1rem; }
+.report-card .card-title { margin: 0; }
+.report-note, .report-verdict { margin: 0 0 .75rem; font-size: var(--pm-step--1); color: var(--pm-graphite); }
+.report-verdict { font-weight: 600; color: var(--app-status-closed); }
+.report-verdict[data-ok="false"] { color: var(--pm-danger); }
+.report-columns { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.report-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+.report .health-issue-item { font-size: var(--pm-step--1); overflow-wrap: anywhere; }
+.report .health-issue-item[data-severity="gate_failing"] { border-left-color: var(--pm-danger); }
+.report .activity-desc, .report-card .activity-desc { font-size: var(--pm-step-0); overflow-wrap: anywhere; }
+.report .activity-time, .report-card .activity-time { font-size: var(--pm-step--1); overflow-wrap: anywhere; }
+.report .activity-body, .report-card .activity-body { min-width: 0; }
+
+#cal-month-label { align-self: center; min-width: 8rem; text-align: center; font-size: var(--pm-step--1); font-weight: 600; }
+.cal-day { min-width: 0; }
+[role="status"] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
