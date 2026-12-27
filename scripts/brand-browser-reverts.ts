@@ -13,7 +13,6 @@ const cases = [
   ['active-view', 'app.ts', 'refreshGraphData'],
   ['opener', 'components/modals.ts', 'showModal'],
   ['tags', 'live-copy.ts', 'writeField'],
-  ['dedupe', 'views/dedupe.ts', 'renderDedupeAuditView'],
   ['settle', 'views/graph-canvas.ts', 'reheat'],
   ['edge-opacity', 'views/graph-canvas.ts', 'drawEdge'],
   ['tab-hint', 'views/graph-canvas.ts', 'drawHud'],

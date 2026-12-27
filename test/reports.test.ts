@@ -129,6 +129,7 @@ test("a report fits its reader: no repair for viewers, no commands on a server, 
   assert.doesNotMatch(viewer, /repairItemHistory|<code>|srv/);
   assert.match(healthMarkup(health, { ...OWNER, mayEdit: false }), /<code>pm history-repair --all<\/code>/);
   const item = { id: "pm-1", title: "a", type: "Task", status: "open" };
+  assert.match(dedupeMarkup({ available: false }, OWNER), /not active any more/, "the package can go away after the page asked for it");
   assert.match(dedupeMarkup({ clusters: [{ canonical: item, duplicates: [{ ...item, id: "pm-2" }] }] }, { local: false }), /close as a duplicate of pm-1/);
   assert.doesNotMatch(normalizeMarkup({ item_plans: [{ id: "pm-1", changes: [{ field: "a", before: null, after: "b" }] }] }, { local: false }), /<code>/);
   const stats = { totals: { items: 5, history_entries: 5 }, by_status: { done: 3, dropped: 1, open: 1 }, by_type: [] };

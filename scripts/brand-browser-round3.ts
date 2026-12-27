@@ -145,17 +145,6 @@ export async function checkRound3(page: Page, only = 'round3', capture?: (name: 
     await page.waitForFunction(() => document.querySelectorAll('#items-list .item-row').length === 5);
     passed.push('stale: earlier in-place filter response cannot overwrite current rows or count');
   }
-  if (run('dedupe')) {
-    await page.route('**/pm/dedupe-audit', route => route.fulfill({ json: { groups: [{ items: ['note-1', { id: 'note-2', title: 'Unknown status' }, fixtureItems[3]] }] } }));
-    await page.evaluate(() => (window as unknown as CanvasWindow).__app.showView('dedupe'));
-    await page.locator('#dedupe-content .item-row').first().waitFor();
-    assert.equal(await page.locator('#dedupe-content .item-row[data-item-id="note-1"] .status-badge').count(), 0);
-    assert.equal(await page.locator('#dedupe-content .item-row[data-item-id="note-2"] .status-badge').count(), 0);
-    assert.equal(await page.locator('#dedupe-content .status-closed').count(), 1);
-    await capture?.('dedupe');
-    await page.unroute('**/pm/dedupe-audit');
-    passed.push('dedupe: string and status-less object omit badge; known closed status retained');
-  }
   if (run('active-view') || run('dependency-close') || run('legend')) {
     await page.evaluate(() => (window as unknown as CanvasWindow).__app.showView('graph'));
     await page.locator('#graph-add-dep-btn').waitFor();

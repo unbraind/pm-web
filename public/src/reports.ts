@@ -54,7 +54,7 @@ export interface TemplatesAnswer { templates: string[]; user_templates: string[]
 export interface CalendarAnswer { events: { date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
 
 /** Answer of `pm dedupe-audit`: items with the same title, the one to keep first. */
-export interface DedupeAnswer { clusters: { canonical: ReportItem; duplicates: ReportItem[] }[] }
+export type DedupeAnswer = { clusters: { canonical: ReportItem; duplicates: ReportItem[] }[] } | { available: false }
 
 /** Answer of `pm normalize` without `--apply`. */
 export interface NormalizeAnswer { item_plans: { id: string; changes: { field: string; before: unknown; after: unknown }[] }[] }
@@ -191,6 +191,7 @@ export function healthMarkup(data: HealthAnswer, reader: Pick<Reader, 'projectId
 
 /** Returns groups of items with the same title, and how to close the later ones. */
 export function dedupeMarkup(data: DedupeAnswer, reader: Pick<Reader, 'local'>): string {
+  if ('available' in data) return nothing('The package for this report is not active any more. Refresh the page.');
   if (data.clusters.length === 0) return nothing('No two open items have the same title');
   return data.clusters.map(({ canonical, duplicates }) => {
     const rows = [canonical, ...duplicates].map(item => row(typeIcon(item.type), `${itemLink(item.id, item.title)} ${statusBadge(item.status)}`, `<span class="mono">${escHtml(item.id)}</span>${item === canonical ? ' · keep this one' : reader.local ? ` · in the project folder: <code>pm close ${escHtml(item.id)} "Duplicate of ${escHtml(canonical.id)}"</code>` : ` · close as a duplicate of ${escHtml(canonical.id)}`}`));

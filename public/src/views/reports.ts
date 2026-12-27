@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { activityMarkup, contextMarkup, dedupeMarkup, healthMarkup, normalizeMarkup, statsMarkup, templatesMarkup, validateMarkup, type Reader } from '../reports.js';
 import { isLocalBoard, state } from '../state.js';
 import { escHtml } from '../utils.js';
+import type { ProjectSchema } from '../types.js';
 import { requireMaintenanceCapability } from './maintenance.js';
 
 /** What each report is called, where its answer comes from and how it looks. */
@@ -37,8 +38,14 @@ async function renderReport(view: keyof typeof REPORTS): Promise<void> {
   try {
     if ('needs' in report && !await requireMaintenanceCapability(content, report.needs)) return;
     // The preview of the lifecycle rules runs a command, so it is a POST although it changes nothing.
-    content.innerHTML = markup(await api(view === 'normalize' ? 'POST' : 'GET', `/projects/${project.id}/pm/${path}`), {
-      projectId: project.id, mayEdit: project.permission !== 'view', local: isLocalBoard(), closed: state.schema?.closeStatus ?? 'closed', canceled: state.schema?.canceledStatus ?? 'canceled',
+    const [answer, schema] = await Promise.all([
+      api<{ queued?: boolean }>(view === 'normalize' ? 'POST' : 'GET', `/projects/${project.id}/pm/${path}`),
+      // The names of the statuses belong to this project; the schema in the state can still be that of the one before.
+      view === 'stats' ? api<ProjectSchema>('GET', `/projects/${project.id}/pm/schema`) : null,
+    ]);
+    if (answer.queued) throw new Error('There is no connection.');
+    content.innerHTML = markup(answer, {
+      projectId: project.id, mayEdit: project.permission !== 'view', local: isLocalBoard(), closed: schema?.closeStatus ?? 'closed', canceled: schema?.canceledStatus ?? 'canceled',
     });
   } catch (err: unknown) {
     content.innerHTML = `<div class="empty-state"><div class="empty-state-text">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div></div>`;

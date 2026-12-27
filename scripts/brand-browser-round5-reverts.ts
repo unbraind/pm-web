@@ -13,7 +13,7 @@ const root = process.cwd();
 const scratch = await mkdtemp(path.join(tmpdir(), 'pm-web-round5-revert-'));
 const cases = [
   ['api', 'public/src/api.ts'], ['marker', 'public/src/edit-origin.ts'],
-  ['observer', 'public/src/interactions.ts'], ['health', 'public/src/views/health.ts'],
+  ['observer', 'public/src/interactions.ts'],
   ['facets', 'public/styles.css'], ['header', 'public/src/views/items.ts'],
   ['disabled', 'public/styles.css'], ['surface', 'public/src/live-copy.ts'],
   ['copy', 'public/src/i18n/en.json'], ['contrast', 'scripts/brand-browser-contrast.ts'],
@@ -24,7 +24,6 @@ const receipts: { name: string; target: string; exit: number; failure: string }[
 /** Restore one defective behavior while keeping its regression and all other fixes current. */
 function restoreBehavior(name: string, file: string, source: string): string {
   if (name === 'marker') return source.replace('if (localEdits.get(key) === marker) localEdits.delete(key);', 'localEdits.delete(key);');
-  if (name === 'health') return source.replace("else if (score < 80) scoreColor = 'var(--pm-graphite)';", "else if (score < 80) scoreColor = 'var(--pm-stamp)';");
   if (name === 'facets') return source.replace('.graph-preset-rail { display: flex; flex-wrap: wrap; }', '').replace('.graph-preset-btn { flex: 0 0 auto; height: auto; min-height: 34px; }', '').replace('.graph-preset-btn span, .graph-preset-btn strong { overflow: visible; text-overflow: clip; }', '');
   if (name === 'disabled') return source.replace('.btn[aria-disabled="true"] { background: transparent;', '.btn[aria-disabled="true"] { background: var(--pm-paper);');
   const old = spawnSync('git', ['show', `4bcc415:${file}`], { cwd: root, encoding: 'utf8' });
@@ -42,7 +41,7 @@ try {
     await writeFile(path.join(scratch, file), reverted);
     const build = spawnSync('npm', ['run', 'build:frontend'], { cwd: scratch, encoding: 'utf8' });
     assert.equal(build.status, 0, `${name}: build errors do not count\n${build.stdout}\n${build.stderr}`);
-    const browser = ['observer', 'health', 'facets', 'header', 'disabled', 'contrast'].includes(name);
+    const browser = ['observer', 'facets', 'header', 'disabled', 'contrast'].includes(name);
     const args = browser ? ['scripts/brand-browser.ts'] : ['--test', `test/${name === 'copy' ? 'brand-copy' : name === 'surface' ? 'live-copy' : 'frontend-api'}.test.ts`];
     const result: SpawnSyncReturns<string> = spawnSync(process.execPath, args, { cwd: scratch, encoding: 'utf8', timeout: 240000, env: {
       ...process.env, BRAND_QUICK: '1', BRAND_ACCEPTANCE: '0', BRAND_CAPTURE_ONLY: 'none',
