@@ -2,8 +2,30 @@ import { timingSafeEqual } from "node:crypto";
 import { setSessionCookie } from "./auth.js";
 import { LOCAL_COOKIE } from "./local-board.js";
 import { isUnsafeMethod } from "./rate-limit.js";
-/** Boards that can stay signed in next to a new one; with more cookies than that, most belong to boards that are gone. */
-const OTHER_BOARDS = 10;
+/** Cookies of other boards that never bother anybody. */
+const FEW_COOKIES = 10;
+/** Age in seconds from which a board counts as gone once there are more. */
+const OLD_COOKIE = 24 * 60 * 60;
+/** Read when a session was issued. The signature belongs to another board and does not matter here. */
+function issuedAt(session) {
+    try {
+        return Number(JSON.parse(Buffer.from(session.split(".")[1] ?? "", "base64url").toString("utf8")).iat) || 0;
+    }
+    catch {
+        return 0;
+    }
+}
+/**
+ * Names of the cookies to delete at a sign-in. Each start of a board leaves one until the browser closes, and dozens of
+ * them would make every request too large. Cookies ignore the port, so nobody can tell which boards still run: only old
+ * ones go, and only when there are many.
+ */
+function outdatedCookies(header, own) {
+    const others = header.split(/;\s*/).map((pair) => { const [name, session] = pair.split("="); return { name: name, session: session ?? "" }; })
+        .filter(({ name }) => name.startsWith(LOCAL_COOKIE) && name !== own);
+    const limit = Date.now() / 1000 - OLD_COOKIE;
+    return others.length > FEW_COOKIES ? others.filter(({ session }) => issuedAt(session) < limit).map(({ name }) => name) : [];
+}
 /** Whether a request names this computer, so that a foreign website cannot reach the board through its own domain name. */
 function namesThisComputer(req) {
     return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
@@ -36,11 +58,8 @@ export function localBoardAccess(board) {
                 res.status(403).type("text/plain").send("This address is not valid any more. Use the one that pm web local printed last.\n");
                 return;
             }
-            // Each start leaves a cookie until the browser closes. Many of them would make every request too large.
-            const others = (req.headers.cookie ?? "").split(/;\s*/).map((pair) => pair.split("=")[0]).filter((name) => name.startsWith(LOCAL_COOKIE) && name !== board.cookie);
-            if (others.length > OTHER_BOARDS)
-                for (const name of others)
-                    res.clearCookie(name);
+            for (const name of outdatedCookies(req.headers.cookie ?? "", board.cookie))
+                res.clearCookie(name);
             setSessionCookie(res, { userId: board.userId, email: board.email });
             res.setHeader("Referrer-Policy", "no-referrer");
             res.redirect(303, "/items");

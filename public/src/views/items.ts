@@ -654,8 +654,8 @@ let itemsRequestSeq = 0;
 const ITEMS_PAGE = 200;
 /** Pages to show for one combination of project and filters; another combination starts with one page again. */
 let itemPages = { query: '', count: 1 };
-/** Items of the last answer for these pages, before the tag filter. */
-let lastLoaded: Item[] = [];
+/** Pause before a refresh that lost a page tries again, in milliseconds. */
+const REFRESH_RETRY_MS = 5000;
 
 /**
  * Loads the first pages of a list. A later page can fail, for example because the tracker changed and its cursor is
@@ -703,17 +703,17 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   if (f.assignee) params += `&assignee=${encodeURIComponent(f.assignee)}`;
 
   const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
-  if (itemPages.query !== path) { itemPages = { query: path, count: 1 }; lastLoaded = []; }
+  if (itemPages.query !== path) itemPages = { query: path, count: 1 };
 
   try {
-    const { items: answered, total, more, failed } = await loadItemPages(path, itemPages.count);
+    const { items: loaded, total, more, failed } = await loadItemPages(path, itemPages.count);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    // If a later page fails, keep its cards from the last answer. The pages that did arrive count, so that a deleted
-    // card disappears from them.
-    const arrived = new Set(answered.map(item => item.id));
-    const loaded = failed ? [...answered, ...lastLoaded.slice(answered.length).filter(item => !arrived.has(item.id))] : answered;
-    lastLoaded = loaded;
-    if (failed && !preserveRows) toast('Some items could not be loaded. Try again.', 'error');
+    if (failed && preserveRows) {
+      // A part of the answer cannot be told apart from deleted items, so the page stays as it is until all of it arrives.
+      setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(true); }, REFRESH_RETRY_MS);
+      return;
+    }
+    if (failed) toast('Some items could not be loaded. Try again.', 'error');
     let items = loaded;
     // Tag is filtered client-side (pm list has no --tag flag): match items
     // whose tag list contains the requested tag (case-insensitive).

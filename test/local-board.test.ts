@@ -93,14 +93,15 @@ test("the address signs in, and everything outside the work on items is refused"
   assert.equal(entry.headers.get("location"), "/items");
   assert.equal(entry.headers.get("referrer-policy"), "no-referrer");
   assert.match(entry.headers.get("set-cookie") ?? "", /pm_token=.*HttpOnly/);
-  /** Sign in with the cookies of other boards and return the names that the answer deletes. */
-  const deleted = async (count: number): Promise<number> => {
-    const cookie = Array.from({ length: count }, (_, index) => `pm_local_${index}=x`).join("; ");
+  /** Sign in with cookies of other boards, one per age in hours, and return the names that the answer deletes. */
+  const deleted = async (...ages: (number | string)[]): Promise<string[]> => {
+    const session = (age: number | string): string => typeof age === "string" ? age : `x.${Buffer.from(JSON.stringify({ iat: Date.now() / 1000 - age * 3600 })).toString("base64url")}.x`;
+    const cookie = ages.map((age, index) => `pm_local_${index}=${session(age)}`).join("; ");
     const answer = await send(`/local/${board.token}`, { headers: { cookie: `theme=dark; ${cookie}` } });
-    return answer.headers.getSetCookie().filter((value) => /^pm_local_\d+=;.*1970/.test(value)).length;
+    return answer.headers.getSetCookie().filter((value) => value.includes("1970")).map((value) => value.split("=")[0]!);
   };
-  assert.equal(await deleted(10), 0, "boards that are open at the same time stay signed in");
-  assert.equal(await deleted(11), 11, "the cookies of many old boards do not pile up");
+  assert.deepEqual(await deleted(...Array<number>(10).fill(100)), [], "a few cookies bother nobody");
+  assert.deepEqual(await deleted(...Array<number>(10).fill(1), 100, "broken"), ["pm_local_10", "pm_local_11"], "with many, only the old ones go");
   for (const token of ["b".repeat(32), "short"]) {
     const refused = await send(`/local/${token}`);
     assert.equal(refused.status, 403);
