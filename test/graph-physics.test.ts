@@ -78,9 +78,9 @@ test('coincident, collinear, empty and singleton graphs terminate without self-f
 });
 
 /** Pairs of nodes whose room, with the label, overlaps. */
-function overlaps(nodes: PhysicsNode[]): string[] {
+function overlaps(nodes: PhysicsNode[], length?: number): string[] {
   return nodes.flatMap((a, i) => nodes.slice(i + 1).filter(b => {
-    const [first, second] = [nodeRoom(a), nodeRoom(b)];
+    const [first, second] = [nodeRoom(a, length), nodeRoom(b, length)];
     return Math.abs(b.x - a.x) < first.half + second.half - 0.1 && b.y - second.above < a.y + first.below - 0.1 && a.y - first.above < b.y + second.below - 0.1;
   }).map(b => `${a.id}/${b.id}`));
 }
@@ -120,7 +120,20 @@ test('a node caught between two pinned ones gets out, and wide scripts get their
   separateLabels(nodes);
   assert.deepEqual(overlaps(nodes), []);
   assert.deepEqual([nodes[0].y, nodes[1].y], [0, 70]);
+  const four = graphFixture(4).nodes;
+  for (const [index, [x, y]] of [[-18, 124], [107, 178], [150, 110], [121, 196]].entries()) Object.assign(four[index], { x, y, r: 12, label: 'Title example', ...(index === 1 ? {} : { fx: x, fy: y }) });
+  separateLabels(four);
+  assert.deepEqual(overlaps(four).filter(pair => pair.includes(four[1].id)), []);
   const room = (label: string): number => nodeRoom({ id: 'a', r: 12, label }).half * 2;
   assert.ok(room('\u63d0\u9192\u4eba\u4eec\u6d47\u82b1'.repeat(5)) > 28 * 10, 'a Chinese label of 28 characters is about 290 wide');
   assert.ok(room('a'.repeat(28)) < 200);
+});
+
+test('a project of up to 150 nodes keeps the beginning of every label free', () => {
+  for (const shape of ['chain', 'clusters'] as const) {
+    const fixture = graphFixture(150, shape);
+    for (const [index, node] of fixture.nodes.entries()) node.label = `${index} Remind people to water their plants`;
+    settle(fixture);
+    assert.deepEqual(overlaps(fixture.nodes, 15), [], shape);
+  }
 });

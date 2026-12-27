@@ -485,7 +485,12 @@ export class GraphCanvas {
   }
 
   /** Recompute a settled graph layout immediately, without ambient motion. */
-  togglePhysics(): boolean { this.reheat(); this.initialFitDone = false; return true; }
+  togglePhysics(): boolean {
+    this.reheat();
+    // The hierarchy has no forces, so nothing moves and the view stays.
+    if (this.settleTimer !== null) this.initialFitDone = false;
+    return true;
+  }
 
   /** Cancel superseded control requests and stop their background computation. */
   private cancelSettle(): void {
@@ -857,9 +862,16 @@ export class GraphCanvas {
     for (const node of this.nodes) node.color = this.computeNodeColor(node);
   }
 
+  /** Leaves the view to the reader: whatever the layout still does, it is not fitted any more. */
+  private takeView(): void {
+    this.flyTarget = null;
+    this.initialFitDone = true;
+  }
+
   // ── Fly-to ─────────────────────────────────────────────────
 
   private flyTo(node: SimNode): void {
+    this.takeView();
     const targetScale = Math.min(Math.max(this.scale, 1.2), 2.2);
     this.flyTarget = {
       tx:    this.w / 2 - node.x * targetScale,
@@ -1822,7 +1834,7 @@ export class GraphCanvas {
     this.tx    = px - (px - this.tx) * (newScale / this.scale);
     this.ty    = py - (py - this.ty) * (newScale / this.scale);
     this.scale = newScale;
-    this.flyTarget = null;
+    this.takeView();
   }
 
   private toWorld(px: number, py: number): [number, number] {
@@ -1970,7 +1982,7 @@ export class GraphCanvas {
     if (this.isDraggingCanvas) {
       this.tx += dx;
       this.ty += dy;
-      this.flyTarget = null;
+      this.takeView();
       return true;
     }
     return false;
@@ -2095,7 +2107,7 @@ export class GraphCanvas {
       this.touchDist = dist;
       this.touchMidX = midX;
       this.touchMidY = midY;
-      this.flyTarget = null;
+      this.takeView();
     }
   }
 
