@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { escHtml } from '../utils.js';
 import { toast } from '../components/toast.js';
 import { loadItemsBadge } from './projects.js';
+import { parseYamlItems, yamlItems } from '../yaml.js';
 
 /** Renders the export and import panel for the current project: JSON/CSV/YAML export buttons and a file picker for importing a JSON or YAML file. */
 export async function renderExportView(): Promise<void> {
@@ -94,42 +95,8 @@ export async function exportData(format: string): Promise<void> {
     let content: string, filename: string, mime: string;
 
     if (format === 'yaml') {
-      // YAML serializer — no external dependency needed for this structure
-      const yamlVal = (v: unknown, indent: number): string => {
-        const pad = '  '.repeat(indent);
-        if (v === null || v === undefined) return 'null';
-        if (typeof v === 'boolean') return v ? 'true' : 'false';
-        if (typeof v === 'number') return String(v);
-        if (Array.isArray(v)) {
-          if (v.length === 0) return '[]';
-          return '\n' + v.map((item) => `${pad}- ${yamlVal(item, indent + 1)}`).join('\n');
-        }
-        if (typeof v === 'object') {
-          const entries = Object.entries(v as Record<string, unknown>).filter(([, val]) => val !== null && val !== undefined);
-          if (entries.length === 0) return '{}';
-          return '\n' + entries.map(([k, val]) => {
-            const valStr = yamlVal(val, indent + 1);
-            return valStr.startsWith('\n') ? `${pad}${k}:${valStr}` : `${pad}${k}: ${valStr}`;
-          }).join('\n');
-        }
-        // String: quote if contains special chars
-        const str = String(v);
-        if (str.includes('\n') || str.includes(':') || str.includes('#') || str.includes('"') || str.startsWith(' ') || str.endsWith(' ')) {
-          return `"${str.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n')}"`;
-        }
-        return str || '""';
-      };
-      const yamlItems = items.map((item) => {
-        const itemObj = item as Record<string, unknown>;
-        const fields = Object.keys(itemObj).filter(f => itemObj[f] !== null && itemObj[f] !== undefined && itemObj[f] !== '');
-        const lines: string[] = fields.map(f => {
-          const valStr = yamlVal(itemObj[f], 1);
-          return valStr.startsWith('\n') ? `  ${f}:${valStr}` : `  ${f}: ${valStr}`;
-        });
-        return '- ' + lines.join('\n').trimStart();
-      });
-      const header = `# pm-web export\n# project: ${state.currentProject.name}\n# exported_at: ${exportedAt}\n# version: "2.0"\nitems:\n`;
-      content = header + yamlItems.join('\n');
+      const header = `# pm-web export\n# project: ${state.currentProject.name.replace(/\s+/g, ' ')}\n# exported_at: ${exportedAt}\n# version: "2.0"\n`;
+      content = header + yamlItems(items as Record<string, unknown>[]);
       filename = `${slug}-items.yaml`;
       mime = 'text/yaml';
     } else {
@@ -158,71 +125,6 @@ function downloadFile(content: string, filename: string, mime: string): void {
 
 // Parse a minimal YAML items list into an array of objects
 // Handles the pm-web export YAML format (flat key: value under "- " list items)
-/** Parses the pm-web YAML export format into an array of item records, recognizing only the flat `key: value` entries under an `items:` list. */
-function parseYamlItems(text: string): Record<string, unknown>[] {
-  const items: Record<string, unknown>[] = [];
-  // Strip comment lines and find items block
-  const lines = text.split('\n');
-  let inItems = false;
-  let current: Record<string, unknown> | null = null;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const stripped = line.trimEnd();
-
-    // Skip comments and empty lines before items block
-    if (!inItems) {
-      if (stripped.match(/^items\s*:/)) { inItems = true; }
-      continue;
-    }
-
-    // List item start
-    if (stripped.match(/^- /)) {
-      if (current) items.push(current);
-      current = {};
-      const rest = stripped.slice(2).trim();
-      if (rest) {
-        const colonIdx = rest.indexOf(':');
-        if (colonIdx > 0) {
-          const k = rest.slice(0, colonIdx).trim();
-          const v = rest.slice(colonIdx + 1).trim();
-          current[k] = parseYamlValue(v);
-        }
-      }
-    } else if (current && stripped.match(/^  [a-zA-Z_]/)) {
-      // Continuation key under current item
-      const inner = stripped.slice(2);
-      const colonIdx = inner.indexOf(':');
-      if (colonIdx > 0) {
-        const k = inner.slice(0, colonIdx).trim();
-        const v = inner.slice(colonIdx + 1).trim();
-        if (v) {
-          current[k] = parseYamlValue(v);
-        }
-      }
-    }
-  }
-  if (current) items.push(current);
-  return items;
-}
-
-/** Converts a single YAML scalar string into its JavaScript value, handling null, booleans, numbers, quoted strings, and inline `[a, b]` lists. */
-function parseYamlValue(v: string): unknown {
-  if (!v || v === 'null') return null;
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if (/^\d+(\.\d+)?$/.test(v)) return Number(v);
-  // Quoted string
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    return v.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-  }
-  // Inline list
-  if (v.startsWith('[') && v.endsWith(']')) {
-    return v.slice(1, -1).split(',').map(s => s.trim()).filter(Boolean);
-  }
-  return v;
-}
-
 /** Reads a JSON or YAML file, parses up to 500 item records, maps recognized fields, POSTs them to the project import endpoint, and reports how many were created versus failed. */
 export async function importData(file: File): Promise<void> {
   if (!file || !state.currentProject) return;
@@ -252,7 +154,7 @@ export async function importData(file: File): Promise<void> {
       const mapped: Record<string, string> = {
         title: String(i['title'] || 'Imported item'),
         type: String(i['type'] || 'Task'),
-        priority: String(i['priority'] || 3),
+        priority: String(i['priority'] ?? 3),
       };
       if (i['description']) mapped['description'] = String(i['description']);
       if (i['status']) mapped['status'] = String(i['status']);

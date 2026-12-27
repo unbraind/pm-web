@@ -8,6 +8,7 @@
 
 ### Closed
 
+- Closed: Exported items come back from the import unchanged ([pm-web-yaml-round-trip](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-yaml-round-trip.toon))
 - Closed: Export, calendar and live updates get the fields they need ([pm-web-list-fields](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-list-fields.toon))
 - Closed: The filters of the item list work ([pm-web-item-filters](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-item-filters.toon))
 - Closed: A reload keeps the open view ([pm-web-reload-keeps-view](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-reload-keeps-view.toon))

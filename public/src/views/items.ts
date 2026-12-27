@@ -582,7 +582,7 @@ export async function applyBulkClose(): Promise<void> {
  * list placeholder, then fetches and renders the items. Shows an empty state
  * and returns when no project is selected.
  */
-export async function renderItemsView(): Promise<void> {
+export async function renderItemsView(keepPages = false): Promise<void> {
   const el = document.getElementById('content-items');
   if (!el) return;
   if (!state.currentProject) {
@@ -646,7 +646,7 @@ export async function renderItemsView(): Promise<void> {
     <div id="items-list"><div class="loading-state"><div class="loading-spinner"></div></div></div>
     <div id="items-more" class="items-more"></div>`;
 
-  await startItems();
+  await (keepPages ? fetchAndRenderItems() : startItems());
 }
 
 let itemsRequestSeq = 0;
@@ -683,14 +683,19 @@ export function loadMoreItems(): Promise<void> {
   return fetchAndRenderItems();
 }
 
+/** Loads again after a pause, unless something else was requested or opened in the meantime. */
+function retryItems(requestSeq: number, preserveRows: boolean): void {
+  setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(preserveRows); }, REFRESH_RETRY_MS);
+}
+
 /** Goes back to the pages on display after an additional one failed. */
 function forgetMoreItems(): void {
   wantedPages = shownPages;
 }
 
-/** Loads all pages on display again. */
+/** Builds the view again, with the filters that the project offers now, and loads all pages that were on display. */
 export function refreshItems(): Promise<void> {
-  return fetchAndRenderItems();
+  return renderItemsView(true);
 }
 
 /** Loads the list from its start, for another project or filter. */
@@ -735,7 +740,7 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
       if (pages > shownPages) {
         forgetMoreItems();
         toast('More items could not be loaded. Try again.', 'error');
-      } else setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(preserveRows); }, REFRESH_RETRY_MS);
+      } else retryItems(requestSeq, preserveRows);
       return;
     }
     shownPages = pages;
@@ -748,6 +753,10 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
     renderItemsList(preserveRows);
   } catch(err: unknown) {
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
+    if (preserveRows) { retryItems(requestSeq, true); return; }
+    // The number and the button belong to cards that the message replaces.
+    document.getElementById('items-subtitle')?.replaceChildren();
+    document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');
     if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div></div>`;
   }
