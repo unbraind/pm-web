@@ -1,9 +1,11 @@
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+/**
+ * Prepare a local board. The extension entry imports this file for every pm command, so it must not import the server:
+ * its modules read secrets and settings when they load, and refuse to load without them in production.
+ */
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setSessionCookie } from "./auth.js";
-import { isUnsafeMethod } from "./rate-limit.js";
 /** Environment variable that carries a {@link LocalBoard} from the command to the server process. */
 export const LOCAL_BOARD_VARIABLE = "PM_WEB_LOCAL_BOARD";
 /** Read the local board that this server process was started for, or `null` for a regular server. */
@@ -73,43 +75,5 @@ export async function registerLocalBoard(pool, board) {
     // "!" is no bcrypt hash, so no password matches.
     await pool.query("INSERT INTO pm_users (id, email, password_hash, display_name) VALUES ($1, $2, '!', $3)", [board.userId, board.email, board.displayName]);
     await pool.query("INSERT INTO pm_projects (user_id, name, slug, prefix) VALUES ($1, $2, $3, $4)", [board.userId, board.projectName, board.slug, board.prefix]);
-}
-/** Whether a request names this computer, so that a foreign website cannot reach the board through its own domain name. */
-function namesThisComputer(req) {
-    return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
-}
-/** Writing requests that a local board accepts: work on items and signing out. Express ignores the case of a path, so this does too. */
-const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/provision\b)|auth\/logout$)/i;
-/**
- * Turn the application into a board for one person.
- *
- * `/local/<token>` signs the browser in. Everything that manages accounts, projects, shares, extensions or GitHub links
- * is refused, because the database forgets it at the end and the workspace belongs to the user.
- */
-export function localBoardAccess(board) {
-    const expected = Buffer.from(board.token);
-    return (req, res, next) => {
-        if (!namesThisComputer(req)) {
-            res.status(403).json({ error: "This board answers only on this computer." });
-            return;
-        }
-        const token = /^\/local\/([\w-]+)$/.exec(req.path)?.[1];
-        if (token !== undefined) {
-            const given = Buffer.from(token);
-            if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
-                res.status(403).type("text/plain").send("This address is not valid any more. Use the one that pm web local printed last.\n");
-                return;
-            }
-            setSessionCookie(res, { userId: board.userId, email: board.email });
-            res.setHeader("Referrer-Policy", "no-referrer");
-            res.redirect(303, "/items");
-            return;
-        }
-        if (isUnsafeMethod(req.method) && !LOCAL_WRITES.test(req.path)) {
-            res.status(403).json({ error: "Not available on a local board. It shows one tracker; accounts, projects, shares, extensions and GitHub links need a pm-web server." });
-            return;
-        }
-        next();
-    };
 }
 //# sourceMappingURL=local-board.js.map

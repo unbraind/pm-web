@@ -1,0 +1,43 @@
+import { timingSafeEqual } from "node:crypto";
+import type { Request, RequestHandler } from "express";
+import { setSessionCookie } from "./auth.ts";
+import type { LocalBoard } from "./local-board.ts";
+import { isUnsafeMethod } from "./rate-limit.ts";
+
+/** Whether a request names this computer, so that a foreign website cannot reach the board through its own domain name. */
+function namesThisComputer(req: Request): boolean {
+  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
+}
+
+/** Writing requests that a local board accepts: work on items and signing out. Express ignores the case of a path, so this does too. */
+const LOCAL_WRITES = /^\/api\/(projects\/[^/]+\/pm\/(?!upgrade\b|graph\/provision\b)|auth\/logout$)/i;
+
+/**
+ * Turn the application into a board for one person.
+ *
+ * `/local/<token>` signs the browser in. Everything that manages accounts, projects, shares, extensions or GitHub links
+ * is refused, because the database forgets it at the end and the workspace belongs to the user.
+ */
+export function localBoardAccess(board: LocalBoard): RequestHandler {
+  const expected = Buffer.from(board.token);
+  return (req, res, next) => {
+    if (!namesThisComputer(req)) { res.status(403).json({ error: "This board answers only on this computer." }); return; }
+    const token = /^\/local\/([\w-]+)$/.exec(req.path)?.[1];
+    if (token !== undefined) {
+      const given = Buffer.from(token);
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+        res.status(403).type("text/plain").send("This address is not valid any more. Use the one that pm web local printed last.\n");
+        return;
+      }
+      setSessionCookie(res, { userId: board.userId, email: board.email });
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.redirect(303, "/items");
+      return;
+    }
+    if (isUnsafeMethod(req.method) && !LOCAL_WRITES.test(req.path)) {
+      res.status(403).json({ error: "Not available on a local board. It shows one tracker; accounts, projects, shares, extensions and GitHub links need a pm-web server." });
+      return;
+    }
+    next();
+  };
+}

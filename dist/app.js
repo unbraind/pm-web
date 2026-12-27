@@ -1,4 +1,4 @@
-import { localBoardAccess } from "./local-board.js";
+import { localBoardAccess } from "./local-access.js";
 import { authorizeStoredReplay } from './idempotency-access.js';
 import express from "express";
 import cookieParser from "cookie-parser";

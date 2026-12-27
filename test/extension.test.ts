@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -125,4 +126,13 @@ test("a server answering 503 is reachable but unhealthy, not down", () => {
 
   // A caller that does not pass `healthy` keeps the previous meaning.
   assert.equal(shapeStatusResult({ port: "4000", reachable: true, body: { ok: true } }).status, "up");
+});
+
+test("the extension loads in production without the settings of a server", () => {
+  const env: NodeJS.ProcessEnv = { ...process.env, NODE_ENV: "production" };
+  for (const name of ["JWT_SECRET", "DATABASE_URL"]) delete env[name];
+  // A project that merely has pm-web installed loads this file with every pm command.
+  const entry = new URL("../dist/index.js", import.meta.url).href;
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", `await import(${JSON.stringify(entry)})`], { env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
 });

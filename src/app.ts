@@ -1,4 +1,5 @@
-import { localBoardAccess, type LocalBoard } from "./local-board.ts";
+import { localBoardAccess } from "./local-access.ts";
+import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
 import express, { type Express } from "express";
 import cookieParser from "cookie-parser";

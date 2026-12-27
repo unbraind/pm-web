@@ -1,4 +1,3 @@
-import type { RequestHandler } from "express";
 import type { Pool } from "pg";
 /** Everything the server needs to show one tracker to the person who started it. */
 export interface LocalBoard {
@@ -37,10 +36,3 @@ export interface PreparedBoard {
 export declare function prepareLocalBoard(tracker: string, author: string): PreparedBoard;
 /** Enter the account and the project of a local board into its fresh database. */
 export declare function registerLocalBoard(pool: Pick<Pool, "query">, board: LocalBoard): Promise<void>;
-/**
- * Turn the application into a board for one person.
- *
- * `/local/<token>` signs the browser in. Everything that manages accounts, projects, shares, extensions or GitHub links
- * is refused, because the database forgets it at the end and the workspace belongs to the user.
- */
-export declare function localBoardAccess(board: LocalBoard): RequestHandler;

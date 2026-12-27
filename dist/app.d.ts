@@ -1,4 +1,4 @@
-import { type LocalBoard } from "./local-board.ts";
+import type { LocalBoard } from "./local-board.ts";
 import { type Express } from "express";
 import { type HealthProbeDeps } from "./health.ts";
 import { createExtensionsRouter } from "./routes/extensions.ts";
