@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════
 // SERVICE WORKER — pm-web PWA
-// Cache versioning: auto-bust based on build timestamp
+// One cache per version of the application
 // Offline fallback page, mutation queue via IndexedDB
 //
 // This is the TypeScript source for /sw.js. It is compiled with the
@@ -15,13 +15,9 @@
 // so narrow it once at the top via a `unknown` cast (no `any`).
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
-// `__BUILD_TIME__` is an optional build-time substitution placeholder.
-// No substitution is performed by the default build, so the literal is
-// retained verbatim and the cache name falls back to a runtime stamp.
-// Kept as a widened `string` so the placeholder comparison stays a
-// runtime check and the emitted output is deterministic.
-const BUILD_TIMESTAMP: string = '__BUILD_TIME__';
-const CACHE_NAME = 'pm-web-' + (BUILD_TIMESTAMP !== '__BUILD_TIME__' ? BUILD_TIMESTAMP : Date.now().toString(36));
+/** Version and files of the application. The server fills them in (src/program-files.ts), so the list is always complete. */
+const PROGRAM = JSON.parse('{"version":"none","files":[]}') as { version: string; files: string[] };
+const CACHE_NAME = `pm-web-${PROGRAM.version}`;
 const MUTATION_DB = 'pm-web-offline';
 const MUTATION_STORE = 'mutations';
 // The signed-in account the page broadcasts lives in its own store so the
@@ -30,73 +26,17 @@ const MUTATION_STORE = 'mutations';
 const SESSION_STORE = 'session';
 const SESSION_KEY = 'current';
 
-const STATIC_ASSETS: readonly string[] = [
+/** The page and pictures that it can do without. */
+const OTHER_ASSETS: readonly string[] = [
   '/',
-  '/styles.css?v=26',
-  '/app-tokens.css',
   '/brand/assets.css',
   '/brand/mark.svg',
   '/brand/mark-dark.svg',
   '/brand/favicon.svg',
   '/brand/apple-touch-icon.png',
-  '/src/brand.js',
-  '/src/edit-origin.js',
-  '/src/live-copy.js',
-  '/src/interactions.js',
   '/brand/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/src/api.js',
-  '/src/api-types.js',
-  '/src/app.js',
-  '/src/browser-window.js',
-  '/src/components/modals.js',
-  '/src/components/toast.js',
-  '/src/constants.js',
-  '/src/filters.js',
-  '/src/i18n.js',
-  '/src/i18n/de.json',
-  '/src/i18n/en.json',
-  '/src/offline-recovery.js',
-  '/src/state.js',
-  '/src/theme.js',
-  '/src/reports.js',
-  '/src/types.js',
-  '/src/utils.js',
-  '/src/import-file.js',
-  '/src/views/admin.js',
-  '/src/views/auth.js',
-  '/src/views/calendar.js',
-  '/src/views/comments-audit.js',
-  '/src/views/config.js',
-  '/src/views/create.js',
-  '/src/views/export.js',
-  '/src/views/github.js',
-  '/src/views/graph-canvas.js',
-  '/src/views/graph-physics.js',
-  '/src/views/graph-settle-worker.js',
-  '/src/views/graph-repulsion.js',
-  '/src/views/graph.js',
-  '/src/views/groups.js',
-  '/src/views/guide.js',
-  '/src/views/health.js',
-  '/src/views/items.js',
-  '/src/views/maintenance.js',
-  '/src/views/contract-explorer.js',
-  '/src/views/evidence-inspection.js',
-  '/src/views/packages.js',
-  '/src/views/plan.js',
-  '/src/views/decision-inbox.js',
-  '/src/views/agent-context.js',
-  '/src/views/plan-execution.js',
-  '/src/views/projects.js',
-  '/src/views/router.js',
-  '/src/views/search.js',
-  '/src/views/settings.js',
-  '/src/views/shared.js',
-  '/src/views/sharing.js',
-  '/src/views/reports.js',
-  '/src/views/templates.js',
 ];
 
 // ── Offline fallback page ──
@@ -690,12 +630,15 @@ async function updateRecoveryRecords(ownerId: string, update: (store: IDBObjectS
 // ── Install ──
 sw.addEventListener('install', (event: ExtendableEvent) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(STATIC_ASSETS.map((asset) => cache.add(asset).catch(() => null))).then(async () => {
+    caches.open(CACHE_NAME).then(async (cache) => {
+      // All program files or none: without one of them this worker is not installed, and the browser tries again later.
+      await cache.addAll(PROGRAM.files);
+      await Promise.all(OTHER_ASSETS.map((asset) => cache.add(asset).catch(() => null)));
+      try {
         const manifest = await fetch('/brand/assets.json').then(response => response.json()) as { urls?: string[] };
         await Promise.all((manifest.urls || []).map(asset => cache.add(asset).catch(() => null)));
-      }).catch(() => undefined)
-    )
+      } catch { /* the page works without its pictures */ }
+    })
   );
   sw.skipWaiting();
 });
@@ -788,17 +731,17 @@ sw.addEventListener('fetch', (event: FetchEvent) => {
     return;
   }
 
-  // Navigation (SPA shell): network-first, cache fallback, offline page fallback
+  // A file whose address carries its version never changes, so the kept one is right.
+  if (url.origin === sw.location.origin && url.pathname.startsWith('/v/')) {
+    event.respondWith(caches.match(event.request).then((kept) => kept ?? fetch(event.request)));
+    return;
+  }
+
+  // Navigation (SPA shell): network-first, cache fallback, offline page fallback. The kept page is the one of the
+  // installed version; a newer page from the network would ask for files that this worker does not have.
   if (event.request.mode === 'navigate') {
     event.respondWith(
       fetch(event.request)
-        .then((res) => {
-          if (res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('/', clone));
-          }
-          return res;
-        })
         .catch(async () => {
           // Try cached shell first
           const cached = await caches.match('/');

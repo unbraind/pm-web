@@ -1,3 +1,4 @@
+import { readProgramFiles } from "./program-files.ts";
 import { localBoardAccess } from "./local-access.ts";
 import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
@@ -192,12 +193,28 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 
+  const program = readProgramFiles(PUBLIC_DIR);
   app.get("/sw.js", limiters.staticAssets, (_req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
-    res.sendFile("sw.js", { root: PUBLIC_DIR });
+    res.type("js").send(program.worker);
   });
+
+  /** Sends the page; browsers ask each time, because it decides which version of the application they load. */
+  const sendPage = (_req: express.Request, res: express.Response): void => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.type("html").send(program.page);
+  };
+  app.get(["/", "/index.html"], limiters.staticAssets, sendPage);
+
+  // The files of an older version are gone. A page that is still open and loads a late file, such as the layout worker of
+  // the graph, gets the current one, which nobody keeps under the old address.
+  app.use("/v/:version", (req, res, next) => {
+    const current = req.params.version === program.version && process.env.NODE_ENV === "production";
+    res.setHeader("Cache-Control", current ? "public, max-age=31536000, immutable" : "no-store");
+    next();
+  }, express.static(PUBLIC_DIR, { cacheControl: false, index: false }), (_req, res) => { res.status(404).end(); });
 
   app.use(
     express.static(PUBLIC_DIR, {
@@ -316,7 +333,7 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.get("/{*splat}", limiters.staticAssets, (_req, res) => {
     // With a root, Express checks only the file name for dot folders. pm installs packages below .agents, so an
     // absolute path there would be refused with 404.
-    res.sendFile("index.html", { root: PUBLIC_DIR });
+    sendPage(_req, res);
   });
 
   app.use(unhandledErrorLogging);

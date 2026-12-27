@@ -141,7 +141,7 @@ function markI18nInitialized(): void {
 /** Fetch a locale catalog JSON. Best-effort: returns {} on any failure. */
 async function fetchCatalog(locale: string): Promise<Record<string, string>> {
   try {
-    const res = await fetch(`/src/i18n/${locale}.json`, { credentials: 'same-origin' });
+    const res = await fetch(new URL(`./i18n/${locale}.json`, import.meta.url), { credentials: 'same-origin' });
     if (!res.ok) return {};
     const data = (await res.json()) as Record<string, string>;
     return data && typeof data === 'object' ? data : {};

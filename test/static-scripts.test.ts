@@ -86,7 +86,7 @@ test("generated sw.js is valid JavaScript served at /sw.js with no TypeScript an
   assert.ok(!src.includes("as unknown as"), "sw.js must not leak TS casts");
   assert.ok(!/\binterface \w+\s+extends\b/.test(stripComments(src)), "sw.js must not leak TS interfaces");
   // Deterministic placeholder preserved verbatim (no build-time substitution).
-  assert.ok(src.includes("'__BUILD_TIME__'"), "sw.js preserves the __BUILD_TIME__ placeholder");
+  assert.ok(src.includes('{"version":"none","files":[]}'), "sw.js keeps the place for its version and files");
   assert.ok(src.includes("Date.now().toString(36)"), "sw.js preserves the runtime cache-name fallback");
   // Service worker behavior markers.
   assert.ok(src.includes("pm-web-"), "sw.js builds the pm-web cache name");
@@ -106,26 +106,6 @@ test("generated cookie-consent.js is a valid classic script with no import/expor
   assert.ok(src.includes("data-cookie-settings"), "cookie-consent.js wires the settings links");
   // IIFE keeps the global scope clean (matches the prior hand-written shape).
   assert.ok(/\(\s*\(\s*\)\s*=>/.test(src) || /\(\s*function\s*\(/.test(src), "cookie-consent.js wraps logic in an IIFE");
-});
-
-test("the service worker precache list covers every generated frontend chunk", () => {
-  const tsSource = readFileSync(swSourcePath, "utf8");
-  const arrayMatch = tsSource.match(/STATIC_ASSETS[^=]*=\s*\[([\s\S]*?)\]/);
-  assert.ok(arrayMatch, "sw.ts must declare a STATIC_ASSETS array");
-  const precache = new Set<string>(arrayMatch[1].match(/'([^']+)'/g)?.map((s) => s.slice(1, -1)) ?? []);
-  // Map every tracked frontend .ts chunk (excluding sw.ts / cookie-consent.ts,
-  // which are not app chunks loaded by index.html) to its served URL.
-  const excluded = new Set(["sw.ts", "cookie-consent.ts"]);
-  const chunks = listTs(path.join(publicDir, "src"))
-    .map((f) => path.relative(publicDir, f))
-    .filter((rel) => !excluded.has(path.basename(rel)))
-    .map((rel) => "/" + rel.replace(/\.ts$/, ".js").split(path.sep).join("/"));
-  for (const chunk of chunks) {
-    assert.ok(
-      precache.has(chunk),
-      `STATIC_ASSETS must precache the generated frontend chunk ${chunk} (missing from service worker install list)`,
-    );
-  }
 });
 
 test("sw.ts source is type-safe: no `any`, ts-ignore, or unsafe response casts", () => {
@@ -198,6 +178,6 @@ test("emitted sw.js preserves service-worker behavioral contracts", () => {
   assert.ok(src.includes("You're offline"), "sw.js ships the offline fallback page");
   // Cache-name + build-placeholder determinism.
   assert.ok(src.includes("pm-web-"), "sw.js builds the pm-web cache name");
-  assert.ok(src.includes("'__BUILD_TIME__'"), "sw.js preserves the __BUILD_TIME__ placeholder");
+  assert.ok(src.includes('{"version":"none","files":[]}'), "sw.js keeps the place for its version and files");
   assert.ok(src.includes("Date.now().toString(36)"), "sw.js preserves the runtime cache-name fallback");
 });
