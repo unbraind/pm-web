@@ -9,6 +9,8 @@ export interface Program {
     /** Contents by the address below `/v/`, such as `<version>/src/app.js`. */
     files: ReadonlyMap<string, Buffer | string>;
 }
+/** Ending of a file that only the tools of a developer ask for. */
+export declare const DEVELOPER_FILE: RegExp;
 /**
  * Reads the application and puts one version into every address.
  *

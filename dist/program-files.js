@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 /** Placeholder in public/src/sw.ts for the version and the files. */
 const WORKER_PROGRAM = '{"version":"none","files":[]}';
+/** Ending of a file that only the tools of a developer ask for. */
+export const DEVELOPER_FILE = /\.(?:js\.map|ts)$/;
 /** Files next to the page that belong to the application like the modules below `src`. */
 const PAGE_FILES = ["styles.css", "app-tokens.css", "cookie-consent.css", "cookie-consent.js"];
 /** Lists the files below `src` whose names end in one of the given ways. */
@@ -48,8 +50,8 @@ export function readProgram(publicDir) {
         files: new Map([
             [`${version}/index.html`, ownPage],
             ...[...contents].map(([name, content]) => [`${version}/${name}`, content]),
-            // Only the tools of a developer ask for the maps, so neither the version nor the worker depends on them.
-            ...filesBelow(publicDir, /\.js\.map$/).map((name) => [`${version}/${name}`, fs.readFileSync(path.join(publicDir, name))]),
+            // Only the tools of a developer ask for sources and maps, so neither the version nor the worker depends on them.
+            ...filesBelow(publicDir, DEVELOPER_FILE).map((name) => [`${version}/${name}`, fs.readFileSync(path.join(publicDir, name))]),
         ]),
     };
 }

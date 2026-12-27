@@ -631,9 +631,10 @@ async function updateRecoveryRecords(ownerId: string, update: (store: IDBObjectS
 // ── Install ──
 sw.addEventListener('install', (event: ExtendableEvent) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
+    // A version that comes back after a rollback starts anew, so that the order of the names stays the order of use.
+    caches.delete(CACHE_NAME).then(() => caches.open(CACHE_NAME)).then(async (cache) => {
       // The page and all its files, or none: if one is missing, this worker is not installed and the one before it stays.
-      await cache.addAll(PROGRAM.files);
+      try { await cache.addAll(PROGRAM.files); } catch (error) { await caches.delete(CACHE_NAME); throw error; }
       // These addresses stay the same in every version, so the browser has to ask again instead of using its own copy.
       await Promise.all(OTHER_ASSETS.map((asset) => cache.add(new Request(asset, { cache: 'no-cache' })).catch(() => null)));
       try {

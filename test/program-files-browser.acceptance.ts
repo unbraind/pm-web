@@ -1,7 +1,7 @@
 /** A visitor who comes back after a release, or without a connection, gets one whole version of the application. */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, rmSync, statSync, truncateSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -69,9 +69,17 @@ test('the page starts after a release that adds an export, and later without a s
   assert.deepEqual(await open(), after, 'without a server the kept version starts');
   assert.equal(await page.locator('html').getAttribute('data-added'), 'both files are new');
 
+  const secondSize = statSync(path.join(publicDir, 'src/app.js')).size;
   appendFileSync(path.join(publicDir, 'src/app.js'), '\n// a third version\n');
   await start(port);
   const [third] = await open();
   await kept(after[0], third);
+
+  // A rollback: the second version comes back, and the third is now the one before it.
+  await stop();
+  truncateSync(path.join(publicDir, 'src/app.js'), secondSize);
+  await start(port);
+  assert.deepEqual(await open().then(([version]) => version), after[0]);
+  await kept(third, after[0]);
   assert.deepEqual(errors, []);
 });

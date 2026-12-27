@@ -1,4 +1,4 @@
-import { readProgram } from "./program-files.js";
+import { DEVELOPER_FILE, readProgram } from "./program-files.js";
 import { localBoardAccess } from "./local-access.js";
 import { authorizeStoredReplay } from './idempotency-access.js';
 import express from "express";
@@ -183,8 +183,10 @@ export function createApp(deps) {
             res.status(404).end();
             return;
         }
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-        res.type(path.extname(name)).send(content);
+        // A source or a map can change without the program, so its address does not say which one it is.
+        const developer = DEVELOPER_FILE.test(name);
+        res.setHeader("Cache-Control", developer ? "no-cache" : "public, max-age=31536000, immutable");
+        res.type(developer ? "text/plain" : path.extname(name)).send(content);
     });
     app.use(express.static(publicDir, {
         maxAge: process.env.NODE_ENV === "production" ? "1h" : 0,

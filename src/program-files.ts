@@ -17,6 +17,9 @@ export interface Program {
 /** Placeholder in public/src/sw.ts for the version and the files. */
 const WORKER_PROGRAM = '{"version":"none","files":[]}';
 
+/** Ending of a file that only the tools of a developer ask for. */
+export const DEVELOPER_FILE = /\.(?:js\.map|ts)$/;
+
 /** Files next to the page that belong to the application like the modules below `src`. */
 const PAGE_FILES = ["styles.css", "app-tokens.css", "cookie-consent.css", "cookie-consent.js"];
 
@@ -61,8 +64,8 @@ export function readProgram(publicDir: string): Program {
     files: new Map<string, Buffer | string>([
       [`${version}/index.html`, ownPage],
       ...[...contents].map(([name, content]) => [`${version}/${name}`, content] as const),
-      // Only the tools of a developer ask for the maps, so neither the version nor the worker depends on them.
-      ...filesBelow(publicDir, /\.js\.map$/).map((name) => [`${version}/${name}`, fs.readFileSync(path.join(publicDir, name))] as const),
+      // Only the tools of a developer ask for sources and maps, so neither the version nor the worker depends on them.
+      ...filesBelow(publicDir, DEVELOPER_FILE).map((name) => [`${version}/${name}`, fs.readFileSync(path.join(publicDir, name))] as const),
     ]),
   };
 }

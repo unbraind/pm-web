@@ -63,15 +63,18 @@ test("the worker keeps every module and catalog, and the server delivers each of
     await answer.arrayBuffer();
   }
   const map = await fetch(server.url(`/v/${version}/src/app.js.map`));
-  assert.equal(map.status, 200, "the tools of a developer find the sources");
-  assert.ok(!files.some(file => file.endsWith(".map")), "visitors do not load them");
+  const [source] = (await map.json() as { sources: string[] }).sources;
+  const typescript = await fetch(new URL(source, map.url));
+  for (const answer of [map, typescript]) assert.deepEqual([answer.status, answer.headers.get("cache-control")], [200, "no-cache"], answer.url);
+  assert.match(await typescript.text(), /^import |^\/\//m, "the tools of a developer find the source");
+  assert.ok(!files.some(file => /\.(?:map|ts)$/.test(file)), "visitors do not load them");
   for (const address of ["/", "/index.html", "/items", "/projects/garden"]) {
     const page = await fetch(server.url(address), { headers: { accept: "text/html" } });
     assert.equal(page.headers.get("cache-control"), "no-cache", address);
     assert.ok((await page.text()).includes(`/v/${version}/src/app.js`), address);
   }
   assert.ok(files.includes(`/v/${version}/index.html`), "the page belongs to the version, so the worker cannot keep another one");
-  for (const address of [`/v/0123456789abcdef/src/app.js`, `/v/${version}/src/missing.js`, `/v/${version}/../package.json`, `/v/${version}/src/app.ts`, "/v/"]) {
+  for (const address of [`/v/0123456789abcdef/src/app.js`, `/v/${version}/src/missing.js`, `/v/${version}/../package.json`, "/v/"]) {
     const answer = await fetch(server.url(address));
     const page = (await answer.text()).includes("<title>");
     assert.ok(answer.status === 404 || page, `${address} gives no file of this version`);

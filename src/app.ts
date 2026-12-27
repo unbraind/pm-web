@@ -1,4 +1,4 @@
-import { readProgram, type Program } from "./program-files.ts";
+import { DEVELOPER_FILE, readProgram, type Program } from "./program-files.ts";
 import { localBoardAccess } from "./local-access.ts";
 import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
@@ -221,8 +221,10 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
     const name = req.path.slice("/v/".length);
     const content = program.files.get(name);
     if (content === undefined) { res.setHeader("Cache-Control", "no-store"); res.status(404).end(); return; }
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.type(path.extname(name)).send(content);
+    // A source or a map can change without the program, so its address does not say which one it is.
+    const developer = DEVELOPER_FILE.test(name);
+    res.setHeader("Cache-Control", developer ? "no-cache" : "public, max-age=31536000, immutable");
+    res.type(developer ? "text/plain" : path.extname(name)).send(content);
   });
 
   app.use(
