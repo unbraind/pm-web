@@ -1,3 +1,6 @@
+/** Marks a file whose values are JSON. Files without it come from older exports or were written by hand. */
+const JSON_VALUES = '# values: json';
+
 /**
  * Writes items as YAML with one line per field.
  *
@@ -7,8 +10,8 @@
  * @param items - Items with the fields to write; fields without a value are left out.
  */
 export function yamlItems(items: readonly Record<string, unknown>[]): string {
-  if (items.length === 0) return 'items: []\n';
-  return `items:\n${items.map(item => `- ${Object.entries(item).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n  ')}`).join('\n')}\n`;
+  if (items.length === 0) return `${JSON_VALUES}\nitems: []\n`;
+  return `${JSON_VALUES}\nitems:\n${items.map(item => `- ${Object.entries(item).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join('\n  ')}`).join('\n')}\n`;
 }
 
 /** Parses the pm-web YAML export format into an array of item records, recognizing only the flat `key: value` entries under an `items:` list. */
@@ -16,6 +19,7 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
   const items: Record<string, unknown>[] = [];
   // Strip comment lines and find items block
   const lines = text.split('\n');
+  const json = lines.some(line => line.trimEnd() === JSON_VALUES);
   let inItems = false;
   let current: Record<string, unknown> | null = null;
 
@@ -39,7 +43,7 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
         if (colonIdx > 0) {
           const k = rest.slice(0, colonIdx).trim();
           const v = rest.slice(colonIdx + 1).trim();
-          current[k] = parseYamlValue(v);
+          current[k] = json ? JSON.parse(v) : parseYamlValue(v);
         }
       }
     } else if (current && stripped.match(/^ {2}[a-zA-Z_"]/)) {
@@ -50,7 +54,7 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
         const k = inner.slice(0, colonIdx).trim();
         const v = inner.slice(colonIdx + 1).trim();
         if (v) {
-          current[k] = parseYamlValue(v);
+          current[k] = json ? JSON.parse(v) : parseYamlValue(v);
         }
       }
     }
@@ -62,8 +66,6 @@ export function parseYamlItems(text: string): Record<string, unknown>[] {
 /** Converts a single YAML scalar string into its JavaScript value, handling null, booleans, numbers, quoted strings, and inline `[a, b]` lists. */
 function parseYamlValue(v: string): unknown {
   if (!v || v === 'null') return null;
-  // Exports write JSON, which keeps every value as it was. Older files and files written by hand go on below.
-  if (/^["[{]/.test(v)) { try { return JSON.parse(v); } catch { /* not JSON */ } }
   if (v === 'true') return true;
   if (v === 'false') return false;
   if (/^\d+(\.\d+)?$/.test(v)) return Number(v);

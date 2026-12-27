@@ -656,36 +656,24 @@ const ITEMS_PAGE = 200;
 let shownPages = 1;
 /** Pages that the next request loads. A live update during Load more asks for the additional page too. */
 let wantedPages = 1;
-/** Pause before a refresh that lost a page tries again, in milliseconds. */
-const REFRESH_RETRY_MS = 5000;
 
-/**
- * Loads the first pages of a list. A later page can fail, for example because the tracker changed and its cursor is
- * refused; `failed` then tells that the pages read so far are not all that were asked for.
- */
-async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean; failed: boolean }> {
+/** Loads the first pages of a list, or fails if one of them does: a part cannot be told apart from deleted items. */
+async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean }> {
   const first = await api<ListResponse>('GET', path);
   const items = first.items || [];
   let next = first.next_cursor ?? null;
-  let failed = false;
   for (let page = 1; page < pages && next !== null; page++) {
-    let data: ListResponse;
-    try { data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`); } catch { failed = true; break; }
+    const data = await api<ListResponse>('GET', `${path}&after=${encodeURIComponent(next)}`);
     items.push(...(data.items || []));
     next = data.next_cursor ?? null;
   }
-  return { items, total: first.total ?? items.length, more: next !== null, failed };
+  return { items, total: first.total ?? items.length, more: next !== null };
 }
 
 /** Shows one more page of the current list. */
 export function loadMoreItems(): Promise<void> {
   wantedPages = shownPages + 1;
-  return fetchAndRenderItems();
-}
-
-/** Loads again after a pause, unless something else was requested or opened in the meantime. */
-function retryItems(requestSeq: number, preserveRows: boolean): void {
-  setTimeout(() => { if (requestSeq === itemsRequestSeq && state.currentView === 'items') void fetchAndRenderItems(preserveRows); }, REFRESH_RETRY_MS);
+  return fetchAndRenderItems(false, true);
 }
 
 /** Goes back to the pages on display after an additional one failed. */
@@ -713,8 +701,9 @@ function startItems(): Promise<void> {
  * updating membership and board positions. Shows an error state if the request fails.
  *
  * @param preserveRows - Keep the cards that are on the page and patch them, for a live update.
+ * @param additional - The user asked for one more page; if that fails, the cards on display stay.
  */
-export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
+export async function fetchAndRenderItems(preserveRows = false, additional = false): Promise<void> {
   const pid = state.currentProject?.id;
   if (!pid) return;
   const requestSeq = ++itemsRequestSeq;
@@ -733,16 +722,8 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
 
   try {
-    const { items: loaded, total, more, failed } = await loadItemPages(path, pages);
+    const { items: loaded, total, more } = await loadItemPages(path, pages);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    if (failed) {
-      // A part of the answer cannot be told apart from deleted items, so the page stays as it is.
-      if (pages > shownPages) {
-        forgetMoreItems();
-        toast('More items could not be loaded. Try again.', 'error');
-      } else retryItems(requestSeq, preserveRows);
-      return;
-    }
     shownPages = pages;
     if (previousOrder) loaded.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
     rememberItems(loaded);
@@ -753,13 +734,22 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
     renderItemsList(preserveRows);
   } catch(err: unknown) {
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    if (preserveRows) { retryItems(requestSeq, true); return; }
+    if (additional) {
+      forgetMoreItems();
+      toast('More items could not be loaded. Try again.', 'error');
+      return;
+    }
     // The number and the button belong to cards that the message replaces.
     document.getElementById('items-subtitle')?.replaceChildren();
     document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');
-    if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div></div>`;
+    if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div><button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()">Try again</button></div>`;
   }
+}
+
+/** Returns the values that the fields of a card show. */
+function shownValues(row: HTMLElement): string {
+  return JSON.stringify([...row.querySelectorAll<HTMLElement>('[data-live-field]')].map(field => field.dataset.liveValue));
 }
 
 /**
@@ -774,11 +764,12 @@ function renderItemsList(preserveRows = false, el = document.getElementById('ite
     const staging = document.createElement('div');
     // Render the new membership offscreen, then reuse the patched rows and their captions.
     renderItemsList(false, staging);
-    const unchanged = [...el.querySelectorAll('.item-row')].map(row => `${row.getAttribute('data-item-id')}:${row.closest('section')?.getAttribute('aria-label') || ''}`).join('|') === [...staging.querySelectorAll('.item-row')].map(row => `${row.getAttribute('data-item-id')}:${row.closest('section')?.getAttribute('aria-label') || ''}`).join('|');
-    if (unchanged) return;
+    const placed = (root: HTMLElement): string => [...root.querySelectorAll<HTMLElement>('.item-row')].map(row => `${row.dataset.itemId}:${row.closest('section')?.getAttribute('aria-label') || ''}:${shownValues(row)}`).join('|');
+    if (placed(el) === placed(staging)) return;
     staging.querySelectorAll<HTMLElement>('.item-row').forEach(row => {
       const existing = previous.get(row.dataset.itemId);
-      if (existing) row.replaceWith(existing);
+      // A card that a live update could not patch still shows old values, so the new one takes its place.
+      if (existing && shownValues(existing) === shownValues(row)) row.replaceWith(existing);
     });
     el.replaceChildren(...staging.childNodes);
     if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });

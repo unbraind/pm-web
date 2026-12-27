@@ -30,9 +30,10 @@ items:
   note: 'single'
   empty: null
 - id: pm-2
-  title: Another
+  title: {}
+  body: "{}"
 `), [
     { id: "pm-1", title: "A plain title", priority: 2, done: false, tags: ["web", "urgent"], description: 'first\nsecond "quoted"', note: "single", empty: null },
-    { id: "pm-2", title: "Another" },
+    { id: "pm-2", title: "{}", body: "{}" },
   ]);
 });
