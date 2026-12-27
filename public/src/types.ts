@@ -175,26 +175,6 @@ export interface GroupMember {
   email?: string;
 }
 
-export interface Stats {
-  total?: number;
-  byStatus?: Record<string, number>;
-  byType?: Record<string, number>;
-}
-
-/** A single project-health issue from `pm health`. */
-export interface HealthIssue {
-  message?: string;
-  description?: string;
-  /** Issue kind reported by `pm health` (e.g. `history_drift`). */
-  type?: string;
-}
-
-export interface HealthData {
-  score?: number;
-  issues?: HealthIssue[];
-  summary?: string;
-}
-
 export interface ItemFilters {
   status: string;
   type: string;

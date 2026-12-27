@@ -2578,3 +2578,16 @@ button.sidebar-item.active { background: var(--pm-stamp-wash); color: var(--pm-s
 
 .items-more { display: flex; justify-content: center; padding: 1rem 0; }
 .items-more:empty { display: none; }
+
+/* ── Reports ── */
+.report-card { margin-bottom: 1rem; }
+.report-card .card-title { margin: 0; }
+.report-note, .report-verdict { margin: 0 0 .75rem; font-size: var(--pm-step--1); color: var(--pm-graphite); }
+.report-verdict { font-weight: 600; color: var(--app-status-closed); }
+.report-verdict[data-ok="false"] { color: var(--pm-danger); }
+.report-columns { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.report-cards { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); }
+.report .health-issue-item { font-size: var(--pm-step--1); overflow-wrap: anywhere; }
+.report .health-issue-item[data-severity="gate_failing"] { border-left-color: var(--pm-danger); }
+.report .activity-desc { font-size: var(--pm-step-0); overflow-wrap: anywhere; }
+.report .activity-time { font-size: var(--pm-step--1); overflow-wrap: anywhere; }

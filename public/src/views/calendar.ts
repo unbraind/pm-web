@@ -3,10 +3,11 @@
 // ═══════════════════════════════════════════════════════════════
 import { state } from '../state.js';
 import { api } from '../api.js';
-import { escHtml, typeIcon, statusBadge, skeletonRows } from '../utils.js';
+import { escHtml, skeletonRows } from '../utils.js';
 import { showModal, createModal } from '../components/modals.js';
 import { renderItemRow } from './items.js';
-import type { CalendarListItem, CalendarResponse, ListResponse } from '../api-types.js';
+import { eventsMarkup, type CalendarAnswer } from '../reports.js';
+import type { ListResponse } from '../api-types.js';
 import type { Item } from '../types.js';
 
 /** Renders the calendar view for the current project: a month grid (offset by state.calOffset) of items with deadlines, prev/next/today navigation, an iCalendar export link, and an upcoming-events list. */
@@ -30,10 +31,9 @@ export async function renderCalendarView(): Promise<void> {
   try {
     const [itemsData, calData] = await Promise.all([
       api<ListResponse>('GET',`/projects/${state.currentProject.id}/pm/list-all?limit=9999`),
-      api<CalendarResponse>('GET',`/projects/${state.currentProject.id}/pm/calendar`).catch(()=>({events:[]} as CalendarResponse)),
+      api<CalendarAnswer>('GET',`/projects/${state.currentProject.id}/pm/calendar`).catch((): CalendarAnswer => ({ events: [] })),
     ]);
     const allItems = (itemsData.items || []).filter((i) => i.deadline || i.type === 'Event' || i.type === 'Meeting' || i.type === 'Reminder');
-    const calEvents: CalendarListItem[] = calData.events || calData.items || [];
 
     state.calOffset = state.calOffset || 0;
     const now = new Date();
@@ -86,21 +86,8 @@ export async function renderCalendarView(): Promise<void> {
     }
     gridHtml += '</div>';
 
-    let upcomingHtml = '';
-    if (calEvents.length > 0) {
-      upcomingHtml = '<div class="card" style="margin-top:16px"><div class="card-header"><div class="card-title">Upcoming Events</div></div><div class="card-body">';
-      calEvents.slice(0, 10).forEach((ev) => {
-        upcomingHtml += `<div class="calendar-event" onclick="window.__app.openItemDetail('${escHtml(ev.id||ev.itemId||'')}')">
-          <div class="calendar-event-id">${typeIcon(ev.type||'')} ${escHtml(ev.id||'')}</div>
-          <div class="calendar-event-title">${escHtml(ev.title||ev.name||'')}</div>
-          <div class="calendar-event-date">${escHtml(ev.date||ev.dueDate||ev.timestamp||'')}</div>
-        </div>`;
-      });
-      upcomingHtml += '</div></div>';
-    }
-
     const contentEl = document.getElementById('calendar-content');
-    if (contentEl) contentEl.innerHTML = gridHtml + upcomingHtml;
+    if (contentEl) contentEl.innerHTML = gridHtml + eventsMarkup(calData);
   } catch(err: unknown) {
     const contentEl = document.getElementById('calendar-content');
     if (contentEl) contentEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Could not load this view. ${escHtml(err instanceof Error ? err.message : String(err))} Try again.</div></div>`;

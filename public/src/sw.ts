@@ -32,7 +32,7 @@ const SESSION_KEY = 'current';
 
 const STATIC_ASSETS: readonly string[] = [
   '/',
-  '/styles.css?v=23',
+  '/styles.css?v=24',
   '/app-tokens.css',
   '/brand/assets.css',
   '/brand/mark.svg',
@@ -60,16 +60,15 @@ const STATIC_ASSETS: readonly string[] = [
   '/src/offline-recovery.js',
   '/src/state.js',
   '/src/theme.js',
+  '/src/reports.js',
   '/src/types.js',
   '/src/utils.js',
   '/src/import-file.js',
-  '/src/views/activity.js',
   '/src/views/admin.js',
   '/src/views/auth.js',
   '/src/views/calendar.js',
   '/src/views/comments-audit.js',
   '/src/views/config.js',
-  '/src/views/context.js',
   '/src/views/create.js',
   '/src/views/dedupe.js',
   '/src/views/export.js',
@@ -98,9 +97,8 @@ const STATIC_ASSETS: readonly string[] = [
   '/src/views/settings.js',
   '/src/views/shared.js',
   '/src/views/sharing.js',
-  '/src/views/stats.js',
+  '/src/views/reports.js',
   '/src/views/templates.js',
-  '/src/views/validate.js',
 ];
 
 // ── Offline fallback page ──

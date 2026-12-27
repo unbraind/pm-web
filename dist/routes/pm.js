@@ -1012,8 +1012,8 @@ registerProjectRead(router, "/context", 'item-folders', (req, res, kind) => {
 });
 // GET /api/projects/:projectId/pm/activity
 registerProjectRead(router, "/activity", 'activity', (req, res, kind) => {
-    const limit = req.query["limit"];
-    return sendProjectRead(req, res, kind, "activity", typeof limit === "string" ? { limit } : {});
+    const { limit, from } = req.query;
+    return sendProjectRead(req, res, kind, "activity", { ...(typeof limit === "string" ? { limit } : {}), ...(typeof from === "string" ? { from } : {}) });
 });
 // GET /api/projects/:projectId/pm/stats
 registerProjectRead(router, "/stats", 'item-folders', (req, res, kind) => sendProjectRead(req, res, kind, "stats"));

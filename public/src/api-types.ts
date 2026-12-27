@@ -6,7 +6,7 @@
 // server routes in `src/routes/` actually return from their `res.json(...)`
 // calls. Domain entities are reused from `types.ts` (`Item`, `Project`,
 // `User`, `Comment`, `HistoryEntry`, `Note`, `TestEntry`, `FileEntry`,
-// `Learning`, `Stats`, `HealthData`, `Group`, `Share`, …) rather than
+// `Learning`, `Group`, `Share`, …) rather than
 // redeclared here.
 //
 // Several pm-CLI-backed routes answer with `res.json(result.parsed || { … })`,
@@ -18,8 +18,6 @@ import type {
   Comment,
   FileEntry,
   Group,
-  HealthData,
-  HealthIssue,
   HistoryEntry,
   Item,
   Learning,
@@ -27,7 +25,6 @@ import type {
   Project,
   ProjectSchema,
   Share,
-  Stats,
   TestEntry,
   User,
 } from './types.js';
@@ -316,92 +313,11 @@ export interface CloseManyResponse {
   error?: string;
 }
 
-/** Response from `GET /api/projects/:id/pm/stats` — see src/routes/pm.ts. */
-export type StatsResponse = { stats?: Stats } & Partial<Stats> & { error?: string };
-
-/** Response from `GET /api/projects/:id/pm/health` — see src/routes/pm.ts. */
-export type HealthResponse = { health?: HealthData } & Partial<HealthData> & { error?: string };
-
-/** Response from `GET /api/projects/:id/pm/activity` — see src/routes/pm.ts. */
-export interface ActivityEntry extends HistoryEntry {
-  type?: string;
-  title?: string;
-  id?: string;
-}
-
-/** Response from `GET /api/projects/:id/pm/activity` — see src/routes/pm.ts. */
-export interface ActivityResponse {
-  activity?: ActivityEntry[];
-  items?: ActivityEntry[];
-  error?: string;
-}
-
 /** Response from `POST /api/projects/:id/pm/search` — see src/routes/pm.ts. */
 export interface SearchResponse {
   results?: Item[];
   items?: Item[];
   count?: number;
-  error?: string;
-}
-
-/** A validation issue from `pm validate`. */
-export interface ValidateIssue {
-  message?: string;
-  description?: string;
-  id?: string;
-  level?: string;
-}
-
-/** Response from `GET /api/projects/:id/pm/validate` — see src/routes/pm.ts. */
-export interface ValidateResponse {
-  issues?: ValidateIssue[];
-  errors?: ValidateIssue[];
-  violations?: ValidateIssue[];
-  warnings?: ValidateIssue[];
-  summary?: string;
-  ok?: boolean;
-  error?: string;
-}
-
-/** A calendar event from `pm calendar --view month`. */
-export interface CalendarEvent {
-  id?: string;
-  itemId?: string;
-  type?: string;
-  title?: string;
-  name?: string;
-  date?: string;
-  dueDate?: string;
-  timestamp?: string;
-}
-
-/**
- * A calendar row as rendered in the calendar view. Combines the field spellings
- * from `pm calendar` events (`itemId`/`name`/`date`/`dueDate`/`timestamp`) with
- * the plain `Item` shape used by the `items` fallback so both code paths share
- * one optional-everything type.
- */
-export type CalendarListItem = CalendarEvent;
-
-/** Response from `GET /api/projects/:id/pm/calendar` — see src/routes/pm.ts. */
-export interface CalendarResponse {
-  events?: CalendarEvent[];
-  items?: Item[];
-  error?: string;
-}
-
-/** Response from `GET /api/projects/:id/pm/context` — see src/routes/pm.ts. */
-export interface ContextResponse {
-  context?: ContextResponse;
-  summary?: string;
-  description?: string;
-  activeItems?: Item[];
-  inProgress?: Item[];
-  open?: Item[];
-  blockedItems?: Item[];
-  blocked?: Item[];
-  recentActivity?: ActivityEntry[];
-  activity?: ActivityEntry[];
   error?: string;
 }
 
@@ -467,41 +383,6 @@ export interface CommentsAuditSummary {
 export interface CommentsAuditResponse {
   items?: CommentsAuditItem[];
   summary?: CommentsAuditSummary;
-  error?: string;
-}
-
-/** Default values a template may pre-fill. */
-export interface TemplateDefaults {
-  type?: string;
-  priority?: number;
-  tags?: string[];
-  description?: string;
-  sprint?: string;
-  release?: string;
-  assignee?: string;
-  acceptance_criteria?: string;
-  acceptanceCriteria?: string;
-}
-
-/** A template from `pm templates list`. */
-export interface TemplateEntry {
-  name?: string;
-  id?: string;
-  type?: string;
-  priority?: number;
-  tags?: string[];
-  description?: string;
-  sprint?: string;
-  release?: string;
-  assignee?: string;
-  acceptance_criteria?: string;
-  acceptanceCriteria?: string;
-  defaults?: TemplateDefaults;
-}
-
-/** Response from `GET /api/projects/:id/pm/templates` — see src/routes/pm.ts. */
-export interface TemplatesResponse {
-  templates?: TemplateEntry[];
   error?: string;
 }
 

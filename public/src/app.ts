@@ -14,11 +14,8 @@ import { showView, setOnViewChange, getPathForView, getViewForPath, isLocalBoard
 import { loadProjects, onProjectSelect, loadItemsBadge, renderProjectsView, selectProject, deleteProject, buildCreateProjectModal, submitCreateProject, submitCreateProject2 } from './views/projects.js';
 import * as itemsView from './views/items.js';
 import { submitCreateItem, submitCreateItemAndOpen } from './views/create.js';
-import { renderActivityView } from './views/activity.js';
 import { renderSearchView, setSearchMode, reindexProject, debouncedSearch, doSearch } from './views/search.js';
-import { renderStatsView } from './views/stats.js';
 import { renderCalendarView, calNav, showDayItems } from './views/calendar.js';
-import { renderContextView } from './views/context.js';
 import { renderGraphView, refreshGraphData as refreshGraphViewData } from './views/graph.js';
 
 /** Switch to the graph view, wait for it to mount, render it, then focus the
@@ -34,15 +31,15 @@ async function openGraphAt(nodeId: string): Promise<void> {
 }
 import { renderSharingView, openShareModal, submitShare, removeShare } from './views/sharing.js';
 import { renderGroupsView, openCreateGroupModal, submitCreateGroup, deleteGroup, openGroupDetail, inviteMember, removeMember } from './views/groups.js';
-import { renderHealthView, repairItemHistory } from './views/health.js';
+import { repairItemHistory } from './views/health.js';
 import { renderDedupeAuditView } from './views/dedupe.js';
-import { renderValidateView } from './views/validate.js';
 import { renderSettingsView, saveProfile, changePassword, saveGitHubToken, clearGitHubToken } from './views/settings.js';
 import { renderGitHubView, linkGitHubRepo, unlinkGitHubRepo, loadGitHubIssues, selectAllIssues, importGitHubIssues, loadItemsForPush, selectAllPushItems, pushItemsToGitHub, updateGitHubIssue } from './views/github.js';
 import { renderExportView, exportData, importData } from './views/export.js';
 import { renderNormalizeView, applyNormalize } from './views/normalize.js';
 import { renderSharedView } from './views/shared.js';
-import { renderTemplatesView, createFromTemplate } from './views/templates.js';
+import { createFromTemplate } from './views/templates.js';
+import { renderActivityView, renderContextView, renderHealthView, renderStatsView, renderTemplatesView, renderValidateView } from './views/reports.js';
 import { renderPackagesView, refreshPackagesOnSSE } from './views/packages.js';
 import { renderCommentsAuditView } from './views/comments-audit.js';
 import { renderConfigView, configAddArrayItem, configRemoveArrayItem, configSaveArray, configSaveSimple, configSaveObject, addSchemaType } from './views/config.js';
