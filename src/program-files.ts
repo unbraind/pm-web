@@ -20,12 +20,12 @@ const WORKER_PROGRAM = '{"version":"none","files":[]}';
 /** Files next to the page that belong to the application like the modules below `src`. */
 const PAGE_FILES = ["styles.css", "app-tokens.css", "cookie-consent.css", "cookie-consent.js"];
 
-/** Lists the modules and catalogs below `src`, without their sources and maps. */
-function modules(publicDir: string, folder = "src"): string[] {
+/** Lists the files below `src` whose names end in one of the given ways. */
+function filesBelow(publicDir: string, ending: RegExp, folder = "src"): string[] {
   return fs.readdirSync(path.join(publicDir, folder), { withFileTypes: true }).flatMap((entry) => {
     const name = `${folder}/${entry.name}`;
-    if (entry.isDirectory()) return modules(publicDir, name);
-    return /\.(?:js|json)$/.test(name) ? [name] : [];
+    if (entry.isDirectory()) return filesBelow(publicDir, ending, name);
+    return ending.test(name) ? [name] : [];
   });
 }
 
@@ -40,7 +40,7 @@ function modules(publicDir: string, folder = "src"): string[] {
  * The contents stay in memory, so a build next to a running server cannot change what an address means.
  */
 export function readProgram(publicDir: string): Program {
-  const contents = new Map([...PAGE_FILES, ...modules(publicDir)].sort()
+  const contents = new Map([...PAGE_FILES, ...filesBelow(publicDir, /\.(?:js|json)$/)].sort()
     // The generated files are missing in a fresh checkout until the first build.
     .filter((name) => fs.existsSync(path.join(publicDir, name)))
     .map((name) => [name, fs.readFileSync(path.join(publicDir, name))]));
@@ -58,6 +58,11 @@ export function readProgram(publicDir: string): Program {
     version,
     page: ownPage,
     worker: worker?.replace(WORKER_PROGRAM, JSON.stringify({ version, files: ["index.html", ...contents.keys()].map(address) })) ?? null,
-    files: new Map<string, Buffer | string>([[`${version}/index.html`, ownPage], ...[...contents].map(([name, content]) => [`${version}/${name}`, content] as const)]),
+    files: new Map<string, Buffer | string>([
+      [`${version}/index.html`, ownPage],
+      ...[...contents].map(([name, content]) => [`${version}/${name}`, content] as const),
+      // Only the tools of a developer ask for the maps, so neither the version nor the worker depends on them.
+      ...filesBelow(publicDir, /\.js\.map$/).map((name) => [`${version}/${name}`, fs.readFileSync(path.join(publicDir, name))] as const),
+    ]),
   };
 }

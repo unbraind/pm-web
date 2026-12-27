@@ -62,6 +62,9 @@ test("the worker keeps every module and catalog, and the server delivers each of
     assert.equal(answer.headers.get("cache-control"), "public, max-age=31536000, immutable", file);
     await answer.arrayBuffer();
   }
+  const map = await fetch(server.url(`/v/${version}/src/app.js.map`));
+  assert.equal(map.status, 200, "the tools of a developer find the sources");
+  assert.ok(!files.some(file => file.endsWith(".map")), "visitors do not load them");
   for (const address of ["/", "/index.html", "/items", "/projects/garden"]) {
     const page = await fetch(server.url(address), { headers: { accept: "text/html" } });
     assert.equal(page.headers.get("cache-control"), "no-cache", address);
@@ -88,6 +91,7 @@ test("a build next to a running server changes no address, and in development th
     if (production) process.env.NODE_ENV = "production"; else delete process.env.NODE_ENV;
     const publicDir = copy(t);
     const server = await startEphemeralServer(createApp({ publicDir }));
+    t.after(() => server.close());
     const entry = async () => /src="(\/v\/[^"]+\/src\/app\.js)"/.exec(await (await fetch(server.url("/"))).text())![1];
     const text = async (address: string) => (await fetch(server.url(address))).text();
     const first = await entry();
@@ -97,6 +101,5 @@ test("a build next to a running server changes no address, and in development th
     const second = await entry();
     assert.equal(second === first, production);
     assert.equal((await text(second)).endsWith("// rebuilt\n"), !production);
-    await server.close();
   }
 });

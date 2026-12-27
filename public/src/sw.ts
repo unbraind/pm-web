@@ -648,8 +648,10 @@ sw.addEventListener('install', (event: ExtendableEvent) => {
 // ── Activate ──
 sw.addEventListener('activate', (event: ExtendableEvent) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    // The version before this one stays, because an open tab can still load a late file of it, such as the layout of the
+    // graph. The names come in the order in which the caches were made.
+    caches.keys().then((names) =>
+      Promise.all(names.filter((name) => name !== CACHE_NAME).slice(0, -1).map((name) => caches.delete(name)))
     )
   );
   sw.clients.claim();

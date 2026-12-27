@@ -35,10 +35,10 @@ test('the page starts after a release that adds an export, and later without a s
     await page.locator('#auth-screen form, #auth-screen input').first().waitFor();
     return page.evaluate(() => [...new Set(performance.getEntriesByType('resource').map(entry => /\/v\/([^/]+)\/src\//.exec(entry.name)?.[1]).filter(version => version !== undefined))]);
   };
-  /** Waits until the worker with this version is the only one with files. */
-  const kept = async (version: string): Promise<void> => {
+  /** Waits until the worker of the last of these versions is active and exactly these versions are kept. */
+  const kept = async (...versions: string[]): Promise<void> => {
     let names = '';
-    for (let round = 0; names !== `pm-web-${version}`; round++) {
+    for (let round = 0; names !== versions.map(version => `pm-web-${version}`).join(); round++) {
       assert.ok(round < 150, `the caches are still ${names}`);
       await page.waitForTimeout(100);
       names = await page.evaluate(async () => {
@@ -62,9 +62,16 @@ test('the page starts after a release that adds an export, and later without a s
   assert.notEqual(after[0], first);
   assert.equal(await page.locator('html').getAttribute('data-added'), 'both files are new');
 
-  await kept(after[0]);
+  await kept(first, after[0]);
+  const late = await page.evaluate(async address => (await fetch(address)).status, `/v/${first}/src/views/graph-settle-worker.js`);
+  assert.equal(late, 200, 'a tab that is still open gets a late file of its own version');
   await stop();
   assert.deepEqual(await open(), after, 'without a server the kept version starts');
   assert.equal(await page.locator('html').getAttribute('data-added'), 'both files are new');
+
+  appendFileSync(path.join(publicDir, 'src/app.js'), '\n// a third version\n');
+  await start(port);
+  const [third] = await open();
+  await kept(after[0], third);
   assert.deepEqual(errors, []);
 });
