@@ -292,3 +292,41 @@ test("both routes answer 404 for a user with no access to the project", async ()
     await harness.restore();
   }
 });
+
+test("a plan can be created, changed, linked to an item, unlinked and deleted", async () => {
+  const { harness, app, cleanup } = await setupSchemaAddTypeTest();
+  const call = (method: string, address: string, body?: unknown) => request(app, method, `/api/projects/${PROJECT_ID}/pm/plan${address}`, OWNER_USER_ID, body);
+  /** What the plan holds now, read back through the API. */
+  const read = async (id: string) => JSON.stringify((await call("GET", `/${id}`)).body);
+  /** The title and the description of the plan as an item. */
+  const itself = async (id: string) => {
+    const { item } = (await request(app, "GET", `/api/projects/${PROJECT_ID}/pm/get/${id}`, OWNER_USER_ID)).body as { item: { title: string; description: string } };
+    return { title: item.title, description: item.description };
+  };
+  try {
+    const created = await call("POST", "", { title: "Move the garden", description: "first" });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = String(created.body.id ?? (created.body.plan as { id?: string }).id);
+    assert.equal((await call("POST", `/${id}/steps`, { title: "Dig", description: "deep" })).status, 201);
+
+    assert.equal((await call("PATCH", `/${id}`, { title: " Move the whole garden ", description: "second" })).status, 200);
+    assert.deepEqual(await itself(id), { title: "Move the whole garden", description: "second" });
+    assert.equal((await call("PATCH", `/${id}`, { title: "  ", description: "third" })).status, 200, "a blank title changes nothing");
+    assert.deepEqual(await itself(id), { title: "Move the whole garden", description: "third" });
+
+    const item = createItem(harness.pmRoot, "Buy a spade");
+    for (const body of [{ step: "1" }, { link: item }]) for (const method of ["POST", "DELETE"]) assert.equal((await call(method, `/${id}/link`, body)).status, 400);
+    assert.doesNotMatch(await read(id), new RegExp(item), "a refused request links nothing");
+    const linked = await call("POST", `/${id}/link`, { link: item, step: "1", linkNote: "needed first" });
+    assert.equal(linked.status, 201, JSON.stringify(linked.body));
+    assert.match(await read(id), new RegExp(`${item}.*needed first|needed first.*${item}`, "s"));
+    const unlinked = await call("DELETE", `/${id}/link`, { link: item, step: "1" });
+    assert.equal(unlinked.status, 200, JSON.stringify(unlinked.body));
+    assert.doesNotMatch(await read(id), new RegExp(item));
+
+    assert.equal((await call("DELETE", `/${id}`)).status, 200);
+    assert.equal((await call("GET", `/${id}`)).status, 404);
+  } finally {
+    await cleanup();
+  }
+});

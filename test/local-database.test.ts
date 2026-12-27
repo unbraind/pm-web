@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import test from "node:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import bcrypt from "bcryptjs";
+import { registerLocalBoard, type LocalBoard } from "../src/local-board.ts";
 import { createLocalPool } from "../src/local-database.ts";
 
 test("the in-process database answers like the pg pool", async (t) => {
@@ -54,4 +58,17 @@ test("a listening client gets notifications until it is given back", async (t) =
   client.on("notification", () => { late++; });
   await pool.query("SELECT pg_notify('news', 'again')");
   assert.equal(late, 0);
+});
+
+test("the board enters one account that no password opens, and its project", async (t) => {
+  const pool = createLocalPool();
+  t.after(() => pool.end());
+  for (const file of readdirSync("sql").filter(name => name.endsWith(".sql")).sort()) await pool.query(readFileSync(join("sql", file), "utf8"));
+  const board: LocalBoard = { token: "t", cookie: "c", userId: "00000000-0000-4000-8000-000000000001", projectId: "00000000-0000-4000-8000-000000000002", email: "ada@localhost", displayName: "ada", projectName: "Garden", slug: "garden", prefix: "garden-" };
+  await registerLocalBoard(pool, board);
+  const { rows: [user] } = await pool.query("SELECT * FROM pm_users");
+  assert.equal(user.display_name, "ada");
+  for (const password of ["", "!", "ada"]) assert.equal(await bcrypt.compare(password, user.password_hash), false);
+  const { rows: projects } = await pool.query("SELECT user_id, name, slug, prefix FROM pm_projects");
+  assert.deepEqual(projects, [{ user_id: board.userId, name: "Garden", slug: "garden", prefix: "garden-" }]);
 });
