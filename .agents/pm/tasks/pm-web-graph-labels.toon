@@ -2,11 +2,17 @@ id: pm-web-graph-labels
 title: Keep the labels of the graph apart in small projects
 description: "In a project with eight items the graph opens at 250 percent, and the labels of neighbouring items cover each other."
 type: Task
-status: open
+status: closed
 priority: 2
 tags[2]: graph,ui
 created_at: "2026-12-27T14:33:22.054Z"
-updated_at: "2026-12-27T14:33:22.054Z"
+updated_at: "2026-12-27T15:10:30.414Z"
+closed_at: "2026-12-27T15:10:29.205Z"
+completed_at: "2026-12-27T15:10:29.205Z"
 author: claude-orchestrator
 acceptance_criteria: "In a project with ten items no label covers another at the first view, at 1280 and 390 pixels"
+resolution: "After the forces have settled, nodes move apart until no label covers another; the first view keeps clear of the controls; on a phone the controls take one row each and the legend and the small map are hidden"
+expected_result: No label covers another in a project with ten items
+actual_result: "Checked in a browser with eight items at 1280 and 390 pixels: every label is free and every item is in view. Tests settle graphs of 8, 25, 60 and 150 nodes without an overlap"
+close_reason: Labels have their own room
 body: ""

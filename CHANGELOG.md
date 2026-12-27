@@ -10,6 +10,10 @@
 
 - Nine pages show empty or wrong data, and a damaged tracker looks healthy ([pm-web-report-answers](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-report-answers.toon))
 
+### Other
+
+- Keep the labels of the graph apart in small projects ([pm-web-graph-labels](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-graph-labels.toon))
+
 ### Closed
 
 - Closed: The release gate misses its coverage limit on Node 22 ([pm-web-plan-route-tests](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-plan-route-tests.toon))
