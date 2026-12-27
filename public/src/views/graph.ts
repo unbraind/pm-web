@@ -1139,6 +1139,12 @@ function initCanvas(): void {
       browserWindow().__app?.openItemDetail(id);
     },
     onContextMenu(id, x, y) { showCtxMenu(id, x, y); },
+    covered() {
+      const area = host.getBoundingClientRect();
+      const top = document.querySelector('.graph-hud-top')?.getBoundingClientRect().bottom ?? area.top;
+      const bottom = document.getElementById('graph-legend-hud')?.getBoundingClientRect().top || area.bottom;
+      return { top: Math.max(0, top - area.top), bottom: Math.max(0, area.bottom - bottom) };
+    },
   });
 
   canvasRef.current.setData(toCanvasNodes(nodes, rels), toCanvasEdges(rels));

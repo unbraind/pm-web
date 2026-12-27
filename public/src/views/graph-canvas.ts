@@ -1,4 +1,4 @@
-import { tickPhysics } from './graph-physics.js';
+import { LABEL_LENGTH, labelSize, nodeRoom, tickPhysics } from './graph-physics.js';
 import { brandValue, brandPalette, brandRevision } from '../brand.js';
 // ═══════════════════════════════════════════════════════════════
 // GRAPH CANVAS — Triplicate knowledge graph
@@ -38,6 +38,8 @@ export interface GraphCanvasOptions {
   layout?: LayoutMode;
   edgeBundling?: boolean;
   onExportPng?(canvas: HTMLCanvasElement): void;
+  /** Heights at the top and the bottom of the canvas that controls cover, so that a fitted graph stays between them. */
+  covered?(): { top: number; bottom: number };
 }
 
 export interface CanvasFilter {
@@ -307,6 +309,7 @@ export class GraphCanvas {
   private onContextMenu:  (id: string, x: number, y: number) => void;
   private onContextMenuEdge?: (fromId: string, toId: string, type: string, x: number, y: number) => void;
   private onExportPng:    ((canvas: HTMLCanvasElement) => void) | undefined;
+  private covered:        () => { top: number; bottom: number };
 
   constructor(container: HTMLElement, options: GraphCanvasOptions) {
     this.onSelectNode  = options.onSelectNode;
@@ -314,6 +317,7 @@ export class GraphCanvas {
     this.onContextMenu = options.onContextMenu;
     this.onContextMenuEdge = options.onContextMenuEdge;
     this.onExportPng   = options.onExportPng;
+    this.covered       = options.covered ?? (() => ({ top: 0, bottom: 0 }));
     this.layout        = options.layout ?? 'force';
     this.edgeBundling  = options.edgeBundling ?? false;
 
@@ -454,30 +458,39 @@ export class GraphCanvas {
   /** Animates the camera to frame all visible nodes with padding by setting a fly-to target computed from their bounding box. */
   fitView(): void {
     if (!this.nodes.length) return;
+    // The nodes are about to move, so the view is fitted once more when they have.
+    if (this.settleTimer !== null || this.settleWorker) this.initialFitDone = false;
     const vis = this.filter.visibleNodeIds;
     const ns  = vis ? this.nodes.filter((n) => vis.has(n.id)) : this.nodes;
     if (!ns.length) return;
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const n of ns) {
-      minX = Math.min(minX, n.x - n.r);
-      minY = Math.min(minY, n.y - n.r);
-      maxX = Math.max(maxX, n.x + n.r);
-      maxY = Math.max(maxY, n.y + n.r);
+      const { half, above, below } = nodeRoom(n);
+      minX = Math.min(minX, n.x - half);
+      minY = Math.min(minY, n.y - above);
+      maxX = Math.max(maxX, n.x + half);
+      maxY = Math.max(maxY, n.y + below);
     }
-    const pad = 72;
-    const gw  = maxX - minX + pad * 2;
-    const gh  = maxY - minY + pad * 2;
-    const s   = Math.min(this.w / gw, this.h / gh, 2.5);
+    const pad = 24;
+    const { top, bottom } = this.covered();
+    // Controls can cover nearly all of a phone; then the graph takes a third of the canvas and reaches below them.
+    const free = Math.max(this.h - top - bottom, this.h / 3);
+    const s   = Math.min((this.w - pad * 2) / (maxX - minX), (free - pad * 2) / (maxY - minY), 1.6);
     this.flyTarget = {
       tx:    this.w / 2 - ((minX + maxX) / 2) * s,
-      ty:    this.h / 2 - ((minY + maxY) / 2) * s,
+      ty:    Math.min(top, this.h - free) + free / 2 - ((minY + maxY) / 2) * s,
       scale: s,
     };
   }
 
   /** Recompute a settled graph layout immediately, without ambient motion. */
-  togglePhysics(): boolean { this.reheat(); return true; }
+  togglePhysics(): boolean {
+    this.reheat();
+    // The hierarchy has no forces, so nothing moves and the view stays.
+    if (this.settleTimer !== null) this.initialFitDone = false;
+    return true;
+  }
 
   /** Cancel superseded control requests and stop their background computation. */
   private cancelSettle(): void {
@@ -849,9 +862,16 @@ export class GraphCanvas {
     for (const node of this.nodes) node.color = this.computeNodeColor(node);
   }
 
+  /** Leaves the view to the reader: whatever the layout still does, it is not fitted any more. */
+  private takeView(): void {
+    this.flyTarget = null;
+    this.initialFitDone = true;
+  }
+
   // ── Fly-to ─────────────────────────────────────────────────
 
   private flyTo(node: SimNode): void {
+    this.takeView();
     const targetScale = Math.min(Math.max(this.scale, 1.2), 2.2);
     this.flyTarget = {
       tx:    this.w / 2 - node.x * targetScale,
@@ -1179,6 +1199,8 @@ export class GraphCanvas {
   // ── Minimap ────────────────────────────────────────────────
 
   private drawMinimap(): void {
+    // On a phone the picture would cover the graph that it explains.
+    if (matchMedia('(max-width: 768px)').matches) return;
     if (this.nodes.length < 3) return;
     const { ctx, w, h } = this;
 
@@ -1557,9 +1579,9 @@ export class GraphCanvas {
     // Label — always show at scale > 0.14 (was 0.32), with background pill for readability
     const showLabel = this.scale > 0.14 || prominent;
     if (showLabel) {
-      const maxLen = this.scale > 0.72 ? 28 : this.scale > 0.45 ? 20 : this.scale > 0.25 ? 15 : 10;
+      const maxLen = this.scale > 0.72 ? LABEL_LENGTH : this.scale > 0.45 ? 20 : this.scale > 0.25 ? 15 : 10;
       const label  = truncate(node.label || node.id, maxLen);
-      const fSize  = prominent ? Math.max(10, Math.min(13, r * 0.95)) : Math.max(9, Math.min(12, r * 0.85));
+      const fSize  = prominent ? Math.max(10, Math.min(13, r * 0.95)) : labelSize(r);
       const labelAlpha = 1;
 
       ctx.font        = `${selected ? 600 : 400} ${fSize}px ${brandValue('--pm-font-body')}`;
@@ -1812,7 +1834,7 @@ export class GraphCanvas {
     this.tx    = px - (px - this.tx) * (newScale / this.scale);
     this.ty    = py - (py - this.ty) * (newScale / this.scale);
     this.scale = newScale;
-    this.flyTarget = null;
+    this.takeView();
   }
 
   private toWorld(px: number, py: number): [number, number] {
@@ -1960,7 +1982,7 @@ export class GraphCanvas {
     if (this.isDraggingCanvas) {
       this.tx += dx;
       this.ty += dy;
-      this.flyTarget = null;
+      this.takeView();
       return true;
     }
     return false;
@@ -2085,7 +2107,7 @@ export class GraphCanvas {
       this.touchDist = dist;
       this.touchMidX = midX;
       this.touchMidY = midY;
-      this.flyTarget = null;
+      this.takeView();
     }
   }
 

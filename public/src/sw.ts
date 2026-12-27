@@ -32,7 +32,7 @@ const SESSION_KEY = 'current';
 
 const STATIC_ASSETS: readonly string[] = [
   '/',
-  '/styles.css?v=25',
+  '/styles.css?v=26',
   '/app-tokens.css',
   '/brand/assets.css',
   '/brand/mark.svg',

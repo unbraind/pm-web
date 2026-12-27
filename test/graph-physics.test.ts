@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { tickPhysics } from '../public/src/views/graph-physics.js';
+import { nodeRoom, separateLabels, settle, tickPhysics } from '../public/src/views/graph-physics.js';
 import type { PhysicsNode } from '../public/src/views/graph-physics.ts';
 import { graphFixture } from '../scripts/graph-scale-fixture.ts';
 
@@ -74,5 +74,66 @@ test('coincident, collinear, empty and singleton graphs terminate without self-f
     for (const [i, node] of fixture.nodes.entries()) node.x = i;
     tickPhysics(fixture.nodes, [], fixture.params, new Set(), .3);
     assert.ok(fixture.nodes.every(node => [node.x, node.y].every(Number.isFinite)));
+  }
+});
+
+/** Pairs of nodes whose room, with the label, overlaps. */
+function overlaps(nodes: PhysicsNode[], length?: number): string[] {
+  return nodes.flatMap((a, i) => nodes.slice(i + 1).filter(b => {
+    const [first, second] = [nodeRoom(a, length), nodeRoom(b, length)];
+    return Math.abs(b.x - a.x) < first.half + second.half - 0.1 && b.y - second.above < a.y + first.below - 0.1 && a.y - first.above < b.y + second.below - 0.1;
+  }).map(b => `${a.id}/${b.id}`));
+}
+
+test('the settled layout of a small project keeps every label free', () => {
+  for (const [count, shape] of [[8, 'chain'], [25, 'clusters'], [60, 'clusters'], [60, 'chain']] as const) {
+    const fixture = graphFixture(count, shape);
+    for (const [index, node] of fixture.nodes.entries()) { node.label = `${index} Remind people to water their plants`; node.r = 10 + index % 12; }
+    const before = structuredClone(fixture);
+    let alpha = .3;
+    for (let step = 0; step < 180; step++) alpha = tickPhysics(before.nodes, before.edges, before.params, new Set(), alpha);
+    assert.notDeepEqual(overlaps(before.nodes), [], `${count}: the forces alone let labels overlap`);
+    const placed = settle(fixture);
+    assert.deepEqual(placed.map(({ x, y }) => [x, y]), fixture.nodes.map(({ x, y }) => [x, y]));
+    assert.deepEqual(overlaps(fixture.nodes), [], String(count));
+    assert.ok(placed.every(position => Object.values(position).every(Number.isFinite)));
+  }
+});
+
+test('making room moves no pinned node, ends for nodes in one place and leaves large graphs alone', () => {
+  const { nodes } = graphFixture(6);
+  for (const node of nodes) { node.x = 0; node.y = 0; node.r = 12; node.label = 'A label'; }
+  nodes[0].fx = nodes[0].fy = nodes[1].fx = nodes[1].fy = 0;
+  separateLabels(nodes);
+  assert.deepEqual([nodes[0].x, nodes[0].y, nodes[1].x, nodes[1].y], [0, 0, 0, 0]);
+  assert.deepEqual(overlaps(nodes), [`${nodes[0].id}/${nodes[1].id}`], 'only the two pinned nodes still overlap');
+  const large = graphFixture(2000).nodes;
+  const before = structuredClone(large);
+  separateLabels(large);
+  assert.deepEqual(large, before);
+});
+
+test('a node caught between two pinned ones gets out, and wide scripts get their room', () => {
+  const { nodes } = graphFixture(3);
+  for (const [index, y] of [0, 70, 35].entries()) Object.assign(nodes[index], { x: 0, y, r: 12, label: 'Caught in the middle' });
+  for (const node of nodes.slice(0, 2)) { node.fx = node.x; node.fy = node.y; }
+  separateLabels(nodes);
+  assert.deepEqual(overlaps(nodes), []);
+  assert.deepEqual([nodes[0].y, nodes[1].y], [0, 70]);
+  const four = graphFixture(4).nodes;
+  for (const [index, [x, y]] of [[-18, 124], [107, 178], [150, 110], [121, 196]].entries()) Object.assign(four[index], { x, y, r: 12, label: 'Title example', ...(index === 1 ? {} : { fx: x, fy: y }) });
+  separateLabels(four);
+  assert.deepEqual(overlaps(four).filter(pair => pair.includes(four[1].id)), []);
+  const room = (label: string): number => nodeRoom({ id: 'a', r: 12, label }).half * 2;
+  assert.ok(room('\u63d0\u9192\u4eba\u4eec\u6d47\u82b1'.repeat(5)) > 28 * 10, 'a Chinese label of 28 characters is about 290 wide');
+  assert.ok(room('a'.repeat(28)) < 200);
+});
+
+test('a project of up to 150 nodes keeps the beginning of every label free', () => {
+  for (const shape of ['chain', 'clusters'] as const) {
+    const fixture = graphFixture(150, shape);
+    for (const [index, node] of fixture.nodes.entries()) node.label = `${index} Remind people to water their plants`;
+    settle(fixture);
+    assert.deepEqual(overlaps(fixture.nodes, 15), [], shape);
   }
 });
