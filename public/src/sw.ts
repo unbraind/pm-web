@@ -62,7 +62,7 @@ const STATIC_ASSETS: readonly string[] = [
   '/src/theme.js',
   '/src/types.js',
   '/src/utils.js',
-  '/src/yaml.js',
+  '/src/import-file.js',
   '/src/views/activity.js',
   '/src/views/admin.js',
   '/src/views/auth.js',

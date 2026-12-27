@@ -65,14 +65,34 @@ function jsonValue(text: string): unknown {
 function parseYamlValue(text: string, json: boolean): unknown {
   const known = json || text.startsWith('"') ? jsonValue(text) : undefined;
   if (known !== undefined) return known;
-  const v = text.replace(/\s#.*$/, '').trim();
+  // Quotes with something JSON does not allow, such as a tab or a Windows line ending. A comment can follow them.
+  const double = /^"((?:[^"\\]|\\.)*)"\s*(?:\s#.*)?$/s.exec(text)?.[1];
+  if (double !== undefined) return double.replace(/\\(.)/gs, (_, char: string) => char === 'n' ? '\n' : char);
+  const single = /^'((?:[^']|'')*)'\s*(?:\s#.*)?$/s.exec(text)?.[1];
+  if (single !== undefined) return single.replace(/''/g, "'");
+  const v = text.replace(/\s#.*$/s, '').trim();
   if (!v || v === 'null') return null;
   if (v === 'true') return true;
   if (v === 'false') return false;
   if (/^\d+(\.\d+)?$/.test(v)) return Number(v);
-  // Quotes with something JSON does not allow, such as a tab
-  if (/^".*"$/.test(v)) return v.slice(1, -1).replace(/\\(.)/g, (_, char: string) => char === 'n' ? '\n' : char);
-  if (/^'.*'$/.test(v)) return v.slice(1, -1).replace(/''/g, "'");
-  if (/^\[.*\]$/.test(v)) return v.slice(1, -1).split(',').map(entry => entry.trim()).filter(Boolean);
+  if (/^\[.*\]$/s.test(v)) return v.slice(1, -1).split(',').map(entry => entry.trim()).filter(Boolean);
   return v;
+}
+
+/**
+ * Splits items into parts that each fit into one request.
+ *
+ * @param items - Items to send.
+ * @param limit - Most bytes of JSON in one part. The server accepts 1 MB; an item larger than the limit gets its own part.
+ */
+export function requestParts<Entry>(items: readonly Entry[], limit = 500_000): Entry[][] {
+  const parts: Entry[][] = [];
+  let size = Infinity;
+  for (const item of items) {
+    const bytes = new TextEncoder().encode(JSON.stringify(item)).length + 1;
+    if (size + bytes > limit) { parts.push([]); size = 0; }
+    parts.at(-1)!.push(item);
+    size += bytes;
+  }
+  return parts;
 }

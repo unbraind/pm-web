@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "yaml";
-import { parseYamlItems } from "../public/src/yaml.ts";
+import { parseYamlItems, requestParts } from "../public/src/import-file.ts";
 import { yamlItems } from "../src/export-yaml.ts";
 
 const texts = ["[draft]", "{a: b}", "true", "no", "null", "~", "123", "0x1F", "1e3", "2026-12-27", "- item", "? key", "*alias", "&anchor", "!tag", "| block", "> fold", "%YAML", "@at", "`tick`",
@@ -55,4 +55,25 @@ items:
   body: "tab\there C:\\\\new"
   note: 'it''s C:\\new'
 `), [{ id: "pm-1", description: 'C:\\new "x"', body: "tab\there C:\\new", note: "it's C:\\new" }]);
+});
+
+test("quotes keep a # and a Windows line ending", () => {
+  assert.deepEqual(parseYamlItems(`items:
+- id: pm-1
+  title: 'R&D # roadmap' # quarter
+  description: "tab\there # still text" # a note
+  body: "first\r\\nsecond\r\\nC:\\\\new \u2028 end"
+  note: "says \\"hi\\" # inside"
+`), [{ id: "pm-1", title: "R&D # roadmap", description: "tab\there # still text", body: "first\r\nsecond\r\nC:\\new \u2028 end", note: 'says "hi" # inside' }]);
+});
+
+test("a large import is sent in parts that the server accepts", () => {
+  const items = Array.from({ length: 300 }, (_, index) => ({ title: `Item ${index}`, body: "ü".repeat(4096) }));
+  const parts = requestParts(items);
+  assert.ok(parts.length > 1);
+  assert.deepEqual(parts.flat(), items);
+  for (const part of parts) assert.ok(Buffer.byteLength(JSON.stringify({ items: part })) < 1_000_000);
+  assert.deepEqual(requestParts([1, 2]), [[1, 2]]);
+  assert.deepEqual(requestParts(["x".repeat(20), "y"], 10), [["x".repeat(20)], ["y"]], "an item over the limit goes alone");
+  assert.deepEqual(requestParts([]), []);
 });

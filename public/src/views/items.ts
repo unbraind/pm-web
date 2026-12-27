@@ -654,6 +654,8 @@ let itemsRequestSeq = 0;
 const ITEMS_PAGE = 200;
 /** Pages that are on display. It changes only when all pages of a request have arrived. */
 let shownPages = 1;
+/** Address of the list on display, with its project and filters; empty when there is none. */
+let shownPath = '';
 /** Pages that the next request loads. A live update during Load more asks for the additional page too. */
 let wantedPages = 1;
 
@@ -725,6 +727,7 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
     const { items: loaded, total, more } = await loadItemPages(path, pages);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
     shownPages = pages;
+    shownPath = path;
     if (previousOrder) loaded.sort((a, b) => (previousOrder.get(a.id) ?? previousOrder.size) - (previousOrder.get(b.id) ?? previousOrder.size));
     rememberItems(loaded);
     const sub = document.getElementById('items-subtitle');
@@ -739,13 +742,14 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
       toast('More items could not be loaded. Try again.', 'error');
       return;
     }
-    if (preserveRows && document.querySelector('#items-list .item-row')) {
-      // Nobody asked for this update, so the cards stay. The next one that succeeds replaces the note.
+    if (preserveRows && shownPath === path) {
+      // Nobody asked for this update and the cards belong to the filters in use, so they stay. The next one that succeeds replaces the note.
       const note = document.getElementById('items-subtitle');
       if (note) note.textContent = 'Could not be updated. Refresh to try again.';
       return;
     }
     // The number and the button belong to cards that the message replaces.
+    shownPath = '';
     document.getElementById('items-subtitle')?.replaceChildren();
     document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');

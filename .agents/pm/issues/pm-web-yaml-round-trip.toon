@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[1]: export
 created_at: "2026-12-27T10:40:44.150Z"
-updated_at: "2026-12-27T11:15:23.041Z"
+updated_at: "2026-12-27T11:30:59.699Z"
 closed_at: "2026-12-27T10:40:46.138Z"
 completed_at: "2026-12-27T10:40:46.138Z"
 author: claude-orchestrator
@@ -15,7 +15,8 @@ repro_steps: "Export an item with the description [draft], the tags web and urge
 resolution: "Each field is one line with a JSON value, which YAML understands; the import reads JSON values first and the older forms after that"
 expected_result: The same item
 actual_result: "A test sends 33 difficult texts, nested lists and objects through export and import and through the yaml package: equal in both cases"
-comments[1]{created_at,author,text}:
+comments[2]{created_at,author,text}:
   "2026-12-27T11:15:23.040Z",claude-orchestrator,"The server is the only place that writes exports now (src/export-yaml.ts); the page downloads all three formats from it. The import reads JSON values, comments and escapes in files edited by hand, and files of older exports."
+  "2026-12-27T11:30:59.698Z",claude-orchestrator,"The page sends an import in parts of at most 500 kB, because exports now contain the long texts of the items too; 300 items with 1.6 MB came back complete in 4 requests. If a part fails, the page says how many items exist already."
 close_reason: Export and import use the same form
 body: ""
