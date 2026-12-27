@@ -1,11 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2026.12.27 - 2026-12-27
 
 ### Other
 
 - Name the HTML pages that the lint policy may keep ([pm-web-lint-html-pages](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-lint-html-pages.toon))
 - Raise the coverage floor to what the tests reach ([pm-web-raise-coverage-floor](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-raise-coverage-floor.toon))
+
+### Dependencies
+
+- Bump the pm-github-workflows group with 2 updates ([#478](https://github.com/unbraind/pm-web/pull/478))
 
 ## 2026.12.26 - 2026-12-26
 
