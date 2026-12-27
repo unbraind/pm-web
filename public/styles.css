@@ -2420,8 +2420,10 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .live-field { position: relative; border-left: 3px solid transparent; padding-left: .5rem; }
 .item-strip.live-field { height: 1.5rem; overflow: hidden; white-space: pre; }
 .item-strip.live-field:not(.live-copy-cover), .item-strip > .live-field-source, .item-strip > .live-copy-sheet { display: flex; flex-flow: row nowrap; gap: 0; }
-.strip-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.strip-kind { flex: none; }
+.strip-id, .strip-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.item-strip .strip-kind { display: flex; flex: none; min-width: 0; max-width: 60%; }
+.strip-priority { flex: none; }
+.item-detail-id { overflow-wrap: anywhere; }
 .item-title.live-field { height: 3rem; line-height: 1.5rem; overflow: hidden; }
 .item-detail-title.live-field { height: 4rem; overflow: auto; }
 .item-detail-desc.live-field { height: 7rem; overflow: auto; }
@@ -2475,10 +2477,10 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .board-items .item-strip.live-field { height: 2.5rem; line-height: 1.25rem; }
 .board-items .item-strip.live-field:not(.live-copy-cover), .board-items .item-strip > .live-field-source, .board-items .item-strip > .live-copy-sheet { flex-direction: column; }
 .board-items .strip-separator { display: none; }
-.board-items .strip-kind { overflow: hidden; text-overflow: ellipsis; }
+.board-items .strip-kind { max-width: 100%; }
 .board-items .item-title.live-field { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-/* The note about a live change lies over the tags for its five seconds, so that no card keeps empty room for it. */
-.board-items .item-strip-line .live-copy-caption { position: absolute; inset: auto 0 0; z-index: 1; height: 2.75rem; line-height: 2.75rem; padding: 0 1rem 0 1.5rem; background: var(--pm-sheet); border-radius: 0 0 var(--pm-radius) var(--pm-radius); text-align: left; }
+/* The note about a live change lies over the card for its five seconds, so that no card keeps empty room for it. A long one, such as what to do after a failure, grows upwards. */
+.board-items .item-strip-line .live-copy-caption { position: absolute; inset: auto 0 0; z-index: 1; height: auto; min-height: 2.75rem; max-height: 100%; line-height: 1.25rem; padding: .75rem 1rem .75rem 1.5rem; white-space: normal; background: var(--pm-sheet); border-radius: 0 0 var(--pm-radius) var(--pm-radius); text-align: left; }
 .item-title.live-field { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .board-items .item-title.live-field { -webkit-line-clamp: 3; }
 .btn, .btn-sm, .tab, .sidebar-item, .nav-search-hint, .project-selector { min-height: 44px; }

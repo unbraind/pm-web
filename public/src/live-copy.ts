@@ -172,10 +172,9 @@ export function liveFieldValue(field: string, item: LiveRecord): string {
   return Array.isArray(value) ? value.join(', ') : String(value ?? '');
 }
 
-/** Returns the line above a title in parts, so that a long id gives way and the type and the priority stay readable. */
+/** Returns the line above a title in parts: a long id or type can give way, the priority always stays readable. */
 export function stripMarkup(item: LiveRecord): string {
-  const [id = '', ...kind] = liveFieldValue('strip', item).split(' · ');
-  return `<span class="strip-id">${escHtml(id)}</span><span class="strip-separator"> · </span><span class="strip-kind">${escHtml(kind.join(' · '))}</span>`;
+  return `<span class="strip-id">${escHtml(item.id)}</span><span class="strip-separator"> · </span><span class="strip-kind"><span class="strip-type">${escHtml(item.type || 'Item')}</span><span class="strip-priority"> · P${escHtml(String(item.priority ?? 4))}</span></span>`;
 }
 
 /** Update one readonly value, keeping its node, reserved geometry and neighboring controls. */
