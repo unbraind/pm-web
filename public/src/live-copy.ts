@@ -172,10 +172,16 @@ export function liveFieldValue(field: string, item: LiveRecord): string {
   return Array.isArray(value) ? value.join(', ') : String(value ?? '');
 }
 
+/** Returns the line above a title in parts: a long id or type can give way, the priority always stays readable. */
+export function stripMarkup(item: LiveRecord): string {
+  return `<span class="strip-id">${escHtml(item.id)}</span><span class="strip-separator"> · </span><span class="strip-kind"><span class="strip-type">${escHtml(item.type || 'Item')}</span><span class="strip-priority"> · P${escHtml(String(item.priority ?? 4))}</span></span>`;
+}
+
 /** Update one readonly value, keeping its node, reserved geometry and neighboring controls. */
 function writeField(field: HTMLElement, item: LiveRecord, value: string): void {
   const name = field.dataset.liveField;
   if (name === 'comments' || name === 'history') reconcileCollection(field, item[name] || []);
+  else if (name === 'strip') field.innerHTML = stripMarkup(item);
   else if (name === 'detailStatus') field.innerHTML = value === 'closed' ? '<span class="closed-stamp">Closed</span>' : statusBadge(value);
   else if (name === 'tags' && field.classList.contains('item-tags')) {
     field.innerHTML = (item.tags || []).map(tag => `<span class="tag">${escHtml(tag)}</span>`).join('');
@@ -249,6 +255,7 @@ function caption(roots: HTMLElement[], message: string, error = false, blocked =
     target.textContent = stamp || message;
     target.title = message;
     target.dataset.error = String(error);
+    target.dataset.instruction = String(stamp === undefined);
     target.style.setProperty('--live-copy-ink', `var(--pm-${blocked ? 'rose' : 'canary'})`);
     const timer = captionTimers.get(target);
     if (timer) clearTimeout(timer);

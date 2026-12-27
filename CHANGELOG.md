@@ -8,6 +8,7 @@
 
 ### Closed
 
+- Closed: Cards on the board cut off the type and the priority ([pm-web-board-cards](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-board-cards.toon))
 - Closed: Exported items come back from the import unchanged ([pm-web-yaml-round-trip](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-yaml-round-trip.toon))
 - Closed: Export, calendar and live updates get the fields they need ([pm-web-list-fields](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-list-fields.toon))
 - Closed: The filters of the item list work ([pm-web-item-filters](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-item-filters.toon))

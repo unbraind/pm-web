@@ -1,5 +1,5 @@
 import { invalidateEvidenceInspection, mountEvidenceInspection } from './evidence-inspection.js';
-import { liveFieldValue, changedDraftFields, liveCollectionMarkup, refreshActionState, setHistoryPage, historyFailure } from '../live-copy.js';
+import { liveFieldValue, changedDraftFields, liveCollectionMarkup, refreshActionState, setHistoryPage, historyFailure, stripMarkup } from '../live-copy.js';
 // ═══════════════════════════════════════════════════════════════
 // ITEMS VIEW
 // ═══════════════════════════════════════════════════════════════
@@ -805,7 +805,7 @@ function itemsMarkup(): string {
     </div>`;
   }
   if (itemsLayout === 'board') {
-    const statuses = [...new Set(['open', 'in_progress', 'blocked', 'closed', 'canceled', ...state.items.map(item => item.status || 'draft')])];
+    const statuses = [...new Set(['open', 'in_progress', 'blocked', 'closed', ...state.items.map(item => item.status || 'draft')])];
     return `<div class="items-board">${statuses.map(status => {
       const items = state.items.filter(item => (item.status || 'draft') === status);
       return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item, false)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
@@ -822,7 +822,7 @@ function itemsMarkup(): string {
 export function renderItemRow(item: Item, showStatus = true): string {
   const tags = (item.tags || []).map(tag => `<span class="tag">${escHtml(tag)}</span>`).join('');
   return `<div class="item-row" data-item-id="${escHtml(item.id)}" role="button" tabindex="0" onclick="window.__app.openItemDetail('${escHtml(item.id)}')">
-    <div class="item-strip-line"><div class="item-strip live-field" ${liveAttrs('strip', liveFieldValue('strip', item))}>${escHtml(liveFieldValue('strip', item))}</div><div class="live-copy-caption" data-live-caption></div></div>
+    <div class="item-strip-line"><div class="item-strip live-field" ${liveAttrs('strip', liveFieldValue('strip', item))}>${stripMarkup(item)}</div><div class="live-copy-caption" data-live-caption></div></div>
     <span class="item-title live-field" ${liveAttrs('title', item.title)}>${escHtml(item.title)}</span>
     <div class="item-meta"><div class="item-tags live-field" ${liveAttrs('tags', (item.tags || []).join(', '))}>${tags}</div>${showStatus ? statusBadge(item.status || 'draft') : ''}</div>
   </div>`;
@@ -944,7 +944,7 @@ export async function openItemDetail(itemId: string): Promise<void> {
       const titleEl = modal.querySelector('.modal-title');
       if (titleEl) {
         titleEl.setAttribute('data-item-id', item.id);
-        titleEl.innerHTML = `<div class="item-detail-id live-field" ${liveAttrs('strip', liveFieldValue('strip', item))}>${escHtml(liveFieldValue('strip', item))}</div><h2 class="item-sheet-heading item-detail-title live-field" ${liveAttrs('title', item.title)}>${escHtml(item.title || 'Untitled item')}</h2><div class="live-copy-caption" data-live-caption></div>`;
+        titleEl.innerHTML = `<div class="item-detail-id live-field" ${liveAttrs('strip', liveFieldValue('strip', item))}>${stripMarkup(item)}</div><h2 class="item-sheet-heading item-detail-title live-field" ${liveAttrs('title', item.title)}>${escHtml(item.title || 'Untitled item')}</h2><div class="live-copy-caption" data-live-caption></div>`;
       }
     }
 

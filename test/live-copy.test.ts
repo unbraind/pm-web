@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseLiveUpdate, isOtherAuthor, liveFieldValue, liveCollectionMarkup, changedDraftFields } from '../public/src/live-copy.ts';
+import { parseLiveUpdate, isOtherAuthor, liveFieldValue, stripMarkup, liveCollectionMarkup, changedDraftFields } from '../public/src/live-copy.ts';
 import { noteOwnItemEdit, isRecentOwnItemEdit } from '../public/src/edit-origin.ts';
 
 const viewer = { id: 'viewer-id', email: 'viewer@example.test', display_name: 'Morgan' };
@@ -33,6 +33,7 @@ test('local echo windows are item and project scoped and expire', () => {
 test('live readonly fields normalize aliases and escape user-supplied collection text', () => {
   const item = { id: 'note-3', title: 'A record', type: 'Bug', priority: 0, status: 'closed', acceptance_criteria: 'Prove the fix', 'blocked-reason': 'Needs a review' };
   assert.equal(liveFieldValue('strip', item), 'note-3 · Bug · P0');
+  assert.equal(stripMarkup({ ...item, id: '<b>&' }), '<span class="strip-id">&lt;b&gt;&amp;</span><span class="strip-separator"> · </span><span class="strip-kind"><span class="strip-type">Bug</span><span class="strip-priority"> · P0</span></span>');
   assert.equal(liveFieldValue('detailStatus', item), 'closed');
   assert.equal(liveFieldValue('acceptanceCriteria', item), 'Prove the fix');
   assert.equal(liveFieldValue('blockedReason', item), 'Needs a review');

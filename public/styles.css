@@ -2312,7 +2312,7 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .filter-bar { gap: .8rem; }
 .filter-select { min-width: 95px; font-size: var(--pm-step--1); background: transparent; }
 .items-layout-switch { display: flex; gap: .5rem; }
-.items-board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 1rem; overflow-x: auto; padding: 4px 4px 1rem; }
+.items-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 1rem; overflow-x: auto; padding: 4px 4px 1rem; }
 .board-column { min-width: 0; }
 .board-heading { display: flex; align-items: center; justify-content: space-between; font-size: .68rem; color: var(--pm-graphite); margin: 0 0 1rem; }
 .board-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
@@ -2357,7 +2357,7 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .loading-state::after { content: 'Loading…'; color: var(--pm-graphite); font-family: var(--pm-font-caption); font-size: var(--pm-step--1); }
 .toast { color: var(--pm-carbon); background: var(--pm-sheet); border-color: var(--pm-rule); box-shadow: none; }
 .toast-error { color: var(--pm-danger); border-color: var(--pm-danger); }
-@media (max-width: 1100px) { .items-board { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; } #top-nav { gap: .6rem; padding: 1rem; } .user-name { display: none; } }
+@media (max-width: 1100px) { .items-board { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; } #top-nav { gap: .6rem; padding: 1rem; } .user-name { display: none; } }
 @media (max-width: 768px) {
   #auth-screen { margin: 1.25rem auto; padding: 2rem; }
   #top-nav { flex-wrap: wrap; min-height: 76px; }
@@ -2418,7 +2418,14 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .item-strip-line .live-copy-caption { flex: 1 1 0; min-width: 0; margin-left: auto; height: auto; line-height: 1.5rem; text-align: right; text-transform: uppercase; letter-spacing: .09em; }
 .item-strip-line .live-copy-caption:empty { display: none; }
 .live-field { position: relative; border-left: 3px solid transparent; padding-left: .5rem; }
-.item-strip.live-field { height: 1.5rem; display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item-strip.live-field { height: 1.5rem; overflow: hidden; white-space: pre; }
+.item-strip.live-field:not(.live-copy-cover), .item-strip > .live-field-source, .item-strip > .live-copy-sheet { display: flex; flex-flow: row nowrap; gap: 0; }
+.strip-id, .strip-type { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The id gives way first, down to its first characters; then the type follows. */
+.strip-id { flex: 0 1000 auto; min-width: 6ch; }
+.item-strip .strip-kind { display: flex; flex: 0 1 auto; min-width: 0; }
+.strip-priority { flex: none; }
+.item-detail-id { overflow-wrap: anywhere; }
 .item-title.live-field { height: 3rem; line-height: 1.5rem; overflow: hidden; }
 .item-detail-title.live-field { height: 4rem; overflow: auto; }
 .item-detail-desc.live-field { height: 7rem; overflow: auto; }
@@ -2433,13 +2440,12 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .live-collection-entry time { display: block; font-family: var(--pm-font-mono); font-size: .68rem; color: var(--pm-graphite); margin-bottom: .35rem; }
 .live-collection-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .live-empty { color: var(--pm-graphite); }
-.item-row { grid-template-columns: minmax(0, 1fr) 230px; }
+.item-row { grid-template-columns: minmax(0, 1fr) minmax(230px, 32%); }
 .item-row .item-meta { height: 3rem; overflow: hidden; }
-.board-items .item-row { height: 216px; }
 .board-items .item-title.live-field { height: 4.5rem; flex: none; }
 /* The column names the status, so a card on the board leaves it out. */
-.board-items .item-meta { height: 1.5rem; justify-content: flex-start; align-content: flex-start; align-items: flex-start; flex-direction: column; gap: .25rem; }
-.board-items .item-meta .item-tags { flex: none; height: 1.5rem; max-width: 100%; }
+.board-items .item-meta { height: 1.625rem; justify-content: flex-start; align-content: flex-start; align-items: flex-start; flex-direction: column; gap: .25rem; }
+.board-items .item-meta .item-tags { flex: none; height: 1.625rem; max-width: 100%; }
 .live-changed { border-left-color: var(--live-copy-ink, var(--pm-canary)) !important; }
 .live-copy-sheet { position: absolute; inset: 0; padding: inherit; padding-left: .5rem; display: block; overflow: hidden; color: var(--pm-carbon); background: var(--live-copy-wash, var(--pm-canary-wash)); border: 1px solid var(--live-copy-ink, var(--pm-canary)); border-radius: var(--pm-radius-sm); pointer-events: none; white-space: inherit; animation: live-copy-arrival var(--pm-dur) var(--pm-ease) both; }
 .live-field-source { display: block; }
@@ -2450,7 +2456,9 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 
 .tabs .tab { min-width: 7.5rem; text-align: center; }
 
-.item-meta .item-tags { min-width: 0; flex: 1; max-height: 2rem; overflow: hidden; }
+/* One whole line of tags; a tag that does not fit is left out, and a very long one ends in an ellipsis. */
+.item-meta .item-tags { min-width: 0; flex: 1; height: 1.625rem; overflow: hidden; }
+.item-tags .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
 
 .live-collection, .live-field { scrollbar-gutter: stable; }
 .live-collection-entry { height: 5.5rem; overflow: auto; scrollbar-gutter: stable; }
@@ -2465,11 +2473,16 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 
 .live-copy-caption { font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
 .item-strip, .item-detail-id, .status-badge, .tag { font-size: var(--pm-step--1); }
-.board-items .item-strip.live-field { height: 3rem; flex: none; white-space: normal; }
-.board-items .item-row { min-width: 0; height: 250px; }
-.board-items .item-strip-line .live-copy-caption { height: auto; line-height: 1.25rem; white-space: normal; flex: none; }
-.board-items .item-strip-line { height: 5.5rem; flex: none; align-items: stretch; flex-direction: column; }
-.board-items .item-strip-line .live-copy-caption:empty { display: block; }
+/* A card shows the id above the type and the priority, then up to three lines of title and one line of tags. */
+.board-items .item-row { min-width: 0; height: 11.75rem; gap: .5rem; }
+.board-items .item-strip-line { flex: none; display: block; }
+.board-items .item-strip.live-field { height: 2.5rem; line-height: 1.25rem; }
+.board-items .item-strip.live-field:not(.live-copy-cover), .board-items .item-strip > .live-field-source, .board-items .item-strip > .live-copy-sheet { flex-direction: column; }
+.board-items .strip-separator { display: none; }
+.board-items .item-title.live-field { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+/* The note about a live change lies over the card for its five seconds, so that no card keeps empty room for it. It is one line, except when it says what to do next. */
+.board-items .item-strip-line .live-copy-caption { position: absolute; inset: auto 0 0; z-index: 1; height: auto; min-height: 2.75rem; max-height: 100%; line-height: 1.25rem; padding: .75rem 1rem .75rem 1.5rem; background: var(--pm-sheet); border-radius: 0 0 var(--pm-radius) var(--pm-radius); text-align: left; }
+.board-items .live-copy-caption[data-instruction="true"] { white-space: normal; }
 .item-title.live-field { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .board-items .item-title.live-field { -webkit-line-clamp: 3; }
 .btn, .btn-sm, .tab, .sidebar-item, .nav-search-hint, .project-selector { min-height: 44px; }
