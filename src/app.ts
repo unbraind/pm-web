@@ -1,3 +1,4 @@
+import { DEVELOPER_FILE, readProgram, type Program } from "./program-files.ts";
 import { localBoardAccess } from "./local-access.ts";
 import type { LocalBoard } from "./local-board.ts";
 import { authorizeStoredReplay } from './idempotency-access.ts';
@@ -143,6 +144,8 @@ export interface CreateAppDeps {
   readonly health?: HealthProbeDeps;
   /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
   readonly localBoard?: LocalBoard | null;
+  /** Folder with the web page, for a test that serves two versions one after the other. */
+  readonly publicDir?: string;
   /** Override the project-work deadline for a controlled embedding. */
   readonly projectWorkTimeoutMs?: number;
 }
@@ -192,15 +195,40 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 
+  const publicDir = deps?.publicDir ?? PUBLIC_DIR;
+  const production = process.env.NODE_ENV === "production";
+  let program = readProgram(publicDir);
+  /** Returns the version to load now; during development that is the one of the last build. */
+  const currentProgram = (): Program => production ? program : program = readProgram(publicDir);
   app.get("/sw.js", limiters.staticAssets, (_req, res) => {
+    const { worker } = currentProgram();
+    if (worker === null) { res.status(404).end(); return; }
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     res.setHeader("Pragma", "no-cache");
     res.setHeader("Expires", "0");
-    res.sendFile("sw.js", { root: PUBLIC_DIR });
+    res.type("js").send(worker);
+  });
+
+  /** Sends the page; browsers ask each time, because it decides which version of the application they load. */
+  const sendPage = (_req: express.Request, res: express.Response): void => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.type("html").send(currentProgram().page);
+  };
+  app.get(["/", "/index.html"], limiters.staticAssets, sendPage);
+
+  // Only the files of this version exist. A file of another one would not fit the page that asks for it.
+  app.get("/v/{*file}", (req, res) => {
+    const name = req.path.slice("/v/".length);
+    const content = program.files.get(name);
+    if (content === undefined) { res.setHeader("Cache-Control", "no-store"); res.status(404).end(); return; }
+    // A source or a map can change without the program, so its address does not say which one it is.
+    const developer = DEVELOPER_FILE.test(name);
+    res.setHeader("Cache-Control", developer ? "no-cache" : "public, max-age=31536000, immutable");
+    res.type(developer ? "text/plain" : path.extname(name)).send(content);
   });
 
   app.use(
-    express.static(PUBLIC_DIR, {
+    express.static(publicDir, {
       maxAge: process.env.NODE_ENV === "production" ? "1h" : 0,
       /** Cache exact-commit assets immutably while revalidating the version pointer. */
       setHeaders(res, file) {
@@ -316,7 +344,7 @@ export function createApp(deps?: CreateAppDeps): PmWebApp {
   app.get("/{*splat}", limiters.staticAssets, (_req, res) => {
     // With a root, Express checks only the file name for dot folders. pm installs packages below .agents, so an
     // absolute path there would be refused with 404.
-    res.sendFile("index.html", { root: PUBLIC_DIR });
+    sendPage(_req, res);
   });
 
   app.use(unhandledErrorLogging);

@@ -1,4 +1,4 @@
-/** Check the shipped maker footer with the browser's HTML parser, layout engine and cache keys. */
+/** Check the shipped maker footer with the browser's HTML parser and layout engine. */
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -14,11 +14,6 @@ let origin = '';
 
 before(async () => {
   const app = express();
-  // Model a browser retaining the previous URL's stylesheet after deployment.
-  app.get('/styles.css', (request, response, next) => {
-    if (request.query.v !== '21') return next();
-    response.set('Cache-Control', 'public, max-age=3600').type('css').send('/* Previous stylesheet without maker footer rules. */');
-  });
   app.use(express.static('public'));
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -130,28 +125,5 @@ test('first-time authentication grows past a short landscape viewport without ov
         }), true, `${tab}: maker link remains reachable by scrolling`);
       }
     }
-  } finally { await page.close(); }
-});
-
-test('updated HTML and worker precache share a fresh stylesheet key despite a cached previous version', async () => {
-  assert.ok(browser);
-  const page = await browser.newPage({ viewport: { width: 375, height: 812 }, javaScriptEnabled: false, serviceWorkers: 'block' });
-  try {
-    await page.goto(`${origin}/styles.css?v=21`);
-    await page.goto(origin);
-    const stylesheet = await page.locator('link[rel="stylesheet"][href^="/styles.css"]').getAttribute('href');
-    assert.equal(stylesheet, '/styles.css?v=26');
-    const workerResponse = await page.request.get(`${origin}/sw.js`);
-    assert.equal(workerResponse.status(), 200);
-    const worker = await workerResponse.text();
-    const assets = /STATIC_ASSETS[^=]*=\s*\[([\s\S]*?)\]/.exec(worker)?.[1];
-    assert.ok(assets?.includes(`'${stylesheet}'`), 'offline precache uses the same versioned request key');
-    const cacheBehavior = await page.locator('.app-footer').evaluate(async (footer, stylesheet) => {
-      const cache = await caches.open('maker-footer-previous-styles');
-      await cache.put(new URL('/styles.css?v=21', location.href), new Response('previous styles'));
-      const previous = await cache.match(new URL(stylesheet, location.href));
-      return { previousKeyMatches: previous !== undefined, footerSpacing: parseFloat(getComputedStyle(footer).paddingBottom) > 0 };
-    }, stylesheet);
-    assert.deepEqual(cacheBehavior, { previousKeyMatches: false, footerSpacing: true });
   } finally { await page.close(); }
 });

@@ -1,5 +1,5 @@
 @import url("/brand/assets.css");
-@import url("/app-tokens.css");
+@import url("app-tokens.css");
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 

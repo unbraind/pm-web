@@ -66,6 +66,8 @@ export interface CreateAppDeps {
     readonly health?: HealthProbeDeps;
     /** Serve one local tracker to the person who started the server, see {@link localBoardAccess}. */
     readonly localBoard?: LocalBoard | null;
+    /** Folder with the web page, for a test that serves two versions one after the other. */
+    readonly publicDir?: string;
     /** Override the project-work deadline for a controlled embedding. */
     readonly projectWorkTimeoutMs?: number;
 }

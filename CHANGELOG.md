@@ -16,6 +16,7 @@
 
 ### Closed
 
+- Closed: After a release the worker can serve program files of two versions together ([pm-web-worker-mixed-versions](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-worker-mixed-versions.toon))
 - Closed: The release gate misses its coverage limit on Node 22 ([pm-web-plan-route-tests](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-plan-route-tests.toon))
 - Closed: Cards on the board cut off the type and the priority ([pm-web-board-cards](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-board-cards.toon))
 - Closed: Exported items come back from the import unchanged ([pm-web-yaml-round-trip](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-yaml-round-trip.toon))
