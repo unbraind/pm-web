@@ -3,7 +3,7 @@ import type { Pool } from "pg";
 export interface LocalBoard {
     /** Secret part of the address that signs the browser in. */
     token: string;
-    /** Name of the session cookie. Cookies ignore the port, so the boards of two trackers need two names. */
+    /** Name of the session cookie. Cookies ignore the port, so two boards in one browser need two names. */
     cookie: string;
     userId: string;
     projectId: string;
@@ -13,6 +13,8 @@ export interface LocalBoard {
     slug: string;
     prefix: string;
 }
+/** Start of the cookie names of all local boards. */
+export declare const LOCAL_COOKIE = "pm_local_";
 /** Environment variable that carries a {@link LocalBoard} from the command to the server process. */
 export declare const LOCAL_BOARD_VARIABLE = "PM_WEB_LOCAL_BOARD";
 /** Read the local board that this server process was started for, or `null` for a regular server. */

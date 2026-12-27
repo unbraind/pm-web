@@ -1,5 +1,5 @@
 import type { RequestHandler } from "express";
-import type { LocalBoard } from "./local-board.ts";
+import { type LocalBoard } from "./local-board.ts";
 /**
  * Turn the application into a board for one person.
  *

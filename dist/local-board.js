@@ -2,10 +2,12 @@
  * Prepare a local board. The extension entry imports this file for every pm command, so it must not import the server:
  * its modules read secrets and settings when they load, and refuse to load without them in production.
  */
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+/** Start of the cookie names of all local boards. */
+export const LOCAL_COOKIE = "pm_local_";
 /** Environment variable that carries a {@link LocalBoard} from the command to the server process. */
 export const LOCAL_BOARD_VARIABLE = "PM_WEB_LOCAL_BOARD";
 /** Read the local board that this server process was started for, or `null` for a regular server. */
@@ -47,9 +49,8 @@ export function prepareLocalBoard(tracker, author) {
         throw new Error(`No pm tracker at ${absolute}. Run "pm init" in the project folder first.`);
     }
     const projectName = path.basename(workspace) || "project";
-    const place = createHash("sha256").update(fs.realpathSync(workspace)).digest("hex").slice(0, 8);
     const board = {
-        token: randomBytes(24).toString("base64url"), cookie: `pm_local_${place}`,
+        token: randomBytes(24).toString("base64url"), cookie: `${LOCAL_COOKIE}${randomBytes(4).toString("hex")}`,
         userId: randomUUID(), projectId: randomUUID(),
         email: `${localSlug(author)}@localhost`, displayName: author,
         projectName, slug: localSlug(projectName), prefix: trackerPrefix(absolute),

@@ -2,7 +2,7 @@
  * Prepare a local board. The extension entry imports this file for every pm command, so it must not import the server:
  * its modules read secrets and settings when they load, and refuse to load without them in production.
  */
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,7 +12,7 @@ import type { Pool } from "pg";
 export interface LocalBoard {
   /** Secret part of the address that signs the browser in. */
   token: string;
-  /** Name of the session cookie. Cookies ignore the port, so the boards of two trackers need two names. */
+  /** Name of the session cookie. Cookies ignore the port, so two boards in one browser need two names. */
   cookie: string;
   userId: string;
   projectId: string;
@@ -22,6 +22,9 @@ export interface LocalBoard {
   slug: string;
   prefix: string;
 }
+
+/** Start of the cookie names of all local boards. */
+export const LOCAL_COOKIE = "pm_local_";
 
 /** Environment variable that carries a {@link LocalBoard} from the command to the server process. */
 export const LOCAL_BOARD_VARIABLE = "PM_WEB_LOCAL_BOARD";
@@ -73,9 +76,8 @@ export function prepareLocalBoard(tracker: string, author: string): PreparedBoar
     throw new Error(`No pm tracker at ${absolute}. Run "pm init" in the project folder first.`);
   }
   const projectName = path.basename(workspace) || "project";
-  const place = createHash("sha256").update(fs.realpathSync(workspace)).digest("hex").slice(0, 8);
   const board: LocalBoard = {
-    token: randomBytes(24).toString("base64url"), cookie: `pm_local_${place}`,
+    token: randomBytes(24).toString("base64url"), cookie: `${LOCAL_COOKIE}${randomBytes(4).toString("hex")}`,
     userId: randomUUID(), projectId: randomUUID(),
     email: `${localSlug(author)}@localhost`, displayName: author,
     projectName, slug: localSlug(projectName), prefix: trackerPrefix(absolute),

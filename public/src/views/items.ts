@@ -654,6 +654,8 @@ let itemsRequestSeq = 0;
 const ITEMS_PAGE = 200;
 /** Pages to show for one combination of project and filters; another combination starts with one page again. */
 let itemPages = { query: '', count: 1 };
+/** Items of the last answer for these pages, before the tag filter. */
+let lastLoaded: Item[] = [];
 
 /**
  * Loads the first pages of a list. A later page can fail, for example because the tracker changed and its cursor is
@@ -701,14 +703,17 @@ export async function fetchAndRenderItems(preserveRows = false): Promise<void> {
   if (f.assignee) params += `&assignee=${encodeURIComponent(f.assignee)}`;
 
   const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
-  if (itemPages.query !== path) itemPages = { query: path, count: 1 };
+  if (itemPages.query !== path) { itemPages = { query: path, count: 1 }; lastLoaded = []; }
 
   try {
-    const { items: loaded, total, more, failed } = await loadItemPages(path, itemPages.count);
+    const { items: answered, total, more, failed } = await loadItemPages(path, itemPages.count);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
-    // A refresh in the background must not take away cards that are already on the page.
-    if (failed && preserveRows) return;
-    if (failed) toast('Some items could not be loaded. Try again.', 'error');
+    // If a later page fails, keep its cards from the last answer. The pages that did arrive count, so that a deleted
+    // card disappears from them.
+    const arrived = new Set(answered.map(item => item.id));
+    const loaded = failed ? [...answered, ...lastLoaded.slice(answered.length).filter(item => !arrived.has(item.id))] : answered;
+    lastLoaded = loaded;
+    if (failed && !preserveRows) toast('Some items could not be loaded. Try again.', 'error');
     let items = loaded;
     // Tag is filtered client-side (pm list has no --tag flag): match items
     // whose tag list contains the requested tag (case-insensitive).
@@ -754,23 +759,29 @@ function renderItemsList(preserveRows = false, el = document.getElementById('ite
     if (focused instanceof HTMLElement && focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     return;
   }
+  // The cards are built again; the one with the keyboard focus gets it back.
+  const focusedId = el.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('.item-row')?.dataset.itemId : undefined;
+  el.innerHTML = itemsMarkup();
+  if (focusedId !== undefined) el.querySelector<HTMLElement>(`.item-row[data-item-id="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
+}
+
+/** Returns the markup of the current items: a notice when there are none, a board or a list otherwise. */
+function itemsMarkup(): string {
   if (state.items.length === 0) {
-    el.innerHTML = `<div class="empty-state">
+    return `<div class="empty-state">
       <div class="empty-state-icon">📋</div>
       <div class="empty-state-text">No items found</div>
       <div class="empty-state-sub">Try adjusting filters or <a href="#" onclick="window.__app.showView('create');return false" style="color:var(--app-accent)">create a new item</a></div>
     </div>`;
-    return;
   }
   if (itemsLayout === 'board') {
     const statuses = [...new Set(['open', 'in_progress', 'blocked', 'closed', 'canceled', ...state.items.map(item => item.status || 'draft')])];
-    el.innerHTML = `<div class="items-board">${statuses.map(status => {
+    return `<div class="items-board">${statuses.map(status => {
       const items = state.items.filter(item => (item.status || 'draft') === status);
       return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item, false)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
     }).join('')}</div>`;
-    return;
   }
-  el.innerHTML = `<div class="item-list">${state.items.map(item => renderItemRow(item)).join('')}</div>`;
+  return `<div class="item-list">${state.items.map(item => renderItemRow(item)).join('')}</div>`;
 }
 
 /**

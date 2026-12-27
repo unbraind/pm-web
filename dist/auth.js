@@ -18,7 +18,8 @@ export function setSessionCookie(res, payload) {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
+        // The session of a local board ends with the board, so its cookie need not outlive the browser.
+        ...(localBoard() ? {} : { maxAge: 30 * 24 * 60 * 60 * 1000 }),
     });
     return token;
 }

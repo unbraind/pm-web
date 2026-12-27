@@ -27,7 +27,7 @@ You need no database server, no account and no settings:
 - Your project folder stays yours: the server works through a link to it and never deletes or replaces it. Accounts,
   projects, sharing, groups, extensions, stored agent context, graph services and GitHub links are hidden and refused,
   because they need a pm-web server.
-- Boards of different projects can be open at the same time.
+- Several boards can be open at the same time. The page works only while the command runs; it keeps no edits for later.
 - Without `--port` it takes port 4000, or a free one if that is busy. Press Ctrl+C to stop; nothing is left behind.
 
 The database needs about 27 MB on disk and 550 MB of memory while the board runs. For a team, or for access from other

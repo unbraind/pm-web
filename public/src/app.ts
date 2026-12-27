@@ -848,10 +848,21 @@ window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => 
 // Apply the persisted locale + catalog BEFORE the auth screen or main app
 // is shown so package-owned strings render in the right language on first
 // paint (after the inline <html lang> hint in index.html).
-/** Show one local tracker: hide what needs a server and start with the items as a board. */
-function useLocalBoard(): void {
+/**
+ * Show one local tracker: hide what needs a server and start with the items as a board.
+ *
+ * A regular pm-web at the same address may have left its service worker, which would queue edits that no later board
+ * accepts. It is removed, and the page loads once more to get out of its control.
+ *
+ * @returns Whether the page is loading again.
+ */
+async function useLocalBoard(): Promise<boolean> {
   document.documentElement.classList.add('local-board');
   itemsView.setItemsLayout('board');
+  if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) return false;
+  await Promise.all((await navigator.serviceWorker.getRegistrations()).map(registration => registration.unregister()));
+  window.location.reload();
+  return true;
 }
 
 /** Entry point: initialize i18n, probe the session via `/auth/me`, and either
@@ -862,7 +873,7 @@ async function init(): Promise<void> {
     const data = await api<AuthMeResponse>('GET','/auth/me');
     state.user = data.user;
     syncServiceWorkerSession(data.user);
-    if (data.localBoard) useLocalBoard();
+    if (data.localBoard && await useLocalBoard()) return;
     await bootApp();
   } catch(_) {
     syncServiceWorkerSession(null);
@@ -994,6 +1005,8 @@ function updateOfflineBanner(): void {
 
 window.addEventListener('offline', updateOfflineBanner);
 window.addEventListener('online', () => {
+  // A local board runs on this computer: the network does not matter, and nothing is waiting to be sent.
+  if (isLocalBoard()) return;
   updateOfflineBanner();
   toast('Back online — syncing…', 'success');
 });

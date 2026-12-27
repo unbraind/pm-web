@@ -57,15 +57,11 @@ test("a prepared board links to the workspace and takes nothing but the link awa
   assert.equal(fs.readFileSync(path.join(workspace, "precious.txt"), "utf8"), "keep me");
 });
 
-test("the cookie name belongs to the tracker, everything else to one start", (t) => {
-  const one = project(t), other = project(t);
-  /** Prepare a board, take it down again and return what identifies it. */
-  const prepare = (tracker: string): LocalBoard => { const prepared = prepareLocalBoard(tracker, "Ada"); prepared.remove(); return prepared.board; };
-  const [first, again, second] = [prepare(one.tracker), prepare(one.tracker), prepare(other.tracker)];
+test("two starts share nothing, not even on the same tracker", (t) => {
+  const { tracker } = project(t);
+  const [first, second] = [0, 1].map(() => { const prepared = prepareLocalBoard(tracker, "Ada"); prepared.remove(); return prepared.board; }) as [LocalBoard, LocalBoard];
   assert.match(first.cookie, /^pm_local_[0-9a-f]{8}$/);
-  assert.equal(again.cookie, first.cookie, "starting a board often leaves one cookie, not many");
-  assert.notEqual(second.cookie, first.cookie, "cookies ignore the port, so two boards need two names");
-  for (const key of ["token", "userId", "projectId"] as const) assert.notEqual(again[key], first[key], key);
+  for (const key of ["token", "cookie", "userId", "projectId"] as const) assert.notEqual(second[key], first[key], key);
 });
 
 test("only an initialized tracker at .agents/pm can be shown", (t) => {
@@ -97,6 +93,14 @@ test("the address signs in, and everything outside the work on items is refused"
   assert.equal(entry.headers.get("location"), "/items");
   assert.equal(entry.headers.get("referrer-policy"), "no-referrer");
   assert.match(entry.headers.get("set-cookie") ?? "", /pm_token=.*HttpOnly/);
+  /** Sign in with the cookies of other boards and return the names that the answer deletes. */
+  const deleted = async (count: number): Promise<number> => {
+    const cookie = Array.from({ length: count }, (_, index) => `pm_local_${index}=x`).join("; ");
+    const answer = await send(`/local/${board.token}`, { headers: { cookie: `theme=dark; ${cookie}` } });
+    return answer.headers.getSetCookie().filter((value) => /^pm_local_\d+=;.*1970/.test(value)).length;
+  };
+  assert.equal(await deleted(10), 0, "boards that are open at the same time stay signed in");
+  assert.equal(await deleted(11), 11, "the cookies of many old boards do not pile up");
   for (const token of ["b".repeat(32), "short"]) {
     const refused = await send(`/local/${token}`);
     assert.equal(refused.status, 403);

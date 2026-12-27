@@ -1,6 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { setSessionCookie } from "./auth.js";
+import { LOCAL_COOKIE } from "./local-board.js";
 import { isUnsafeMethod } from "./rate-limit.js";
+/** Boards that can stay signed in next to a new one; with more cookies than that, most belong to boards that are gone. */
+const OTHER_BOARDS = 10;
 /** Whether a request names this computer, so that a foreign website cannot reach the board through its own domain name. */
 function namesThisComputer(req) {
     return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "");
@@ -33,6 +36,11 @@ export function localBoardAccess(board) {
                 res.status(403).type("text/plain").send("This address is not valid any more. Use the one that pm web local printed last.\n");
                 return;
             }
+            // Each start leaves a cookie until the browser closes. Many of them would make every request too large.
+            const others = (req.headers.cookie ?? "").split(/;\s*/).map((pair) => pair.split("=")[0]).filter((name) => name.startsWith(LOCAL_COOKIE) && name !== board.cookie);
+            if (others.length > OTHER_BOARDS)
+                for (const name of others)
+                    res.clearCookie(name);
             setSessionCookie(res, { userId: board.userId, email: board.email });
             res.setHeader("Referrer-Policy", "no-referrer");
             res.redirect(303, "/items");
