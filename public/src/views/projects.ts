@@ -105,7 +105,7 @@ export function renderProjectsView(): void {
     el.innerHTML = `
       <div class="page-header">
         <div><div class="page-title">Projects</div><div class="page-subtitle">Your project workspaces</div></div>
-        <div class="page-actions"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
+        <div class="page-actions server-only"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
       </div>
       <div class="welcome-state">
         <div class="welcome-icon">⊞</div>
@@ -118,12 +118,12 @@ export function renderProjectsView(): void {
   el.innerHTML = `
     <div class="page-header">
       <div><div class="page-title">Projects</div><div class="page-subtitle">${state.projects.length} project${state.projects.length!==1?'s':''}</div></div>
-      <div class="page-actions"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
+      <div class="page-actions server-only"><button class="btn btn-primary" onclick="window.__app.showModal('create-project-modal')">+ New project</button></div>
     </div>
     <div class="projects-grid">
       ${state.projects.map(p=>`
         <div class="project-card" onclick="window.__app.selectProject('${p.id}')">
-          <button class="btn btn-ghost btn-sm project-card-del" onclick="event.stopPropagation();window.__app.deleteProject('${p.id}','${escHtml(p.name)}')" title="Delete project">✕</button>
+          <button class="btn btn-ghost btn-sm project-card-del server-only" onclick="event.stopPropagation();window.__app.deleteProject('${p.id}','${escHtml(p.name)}')" title="Delete project">✕</button>
           ${projectCardInfo(p)}
           <div class="project-card-meta">
             <span class="project-card-prefix">${escHtml(p.prefix)}</span>

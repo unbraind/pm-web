@@ -155,7 +155,7 @@ export function createApp(deps) {
         res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
         res.setHeader("Pragma", "no-cache");
         res.setHeader("Expires", "0");
-        res.sendFile(path.join(PUBLIC_DIR, "sw.js"));
+        res.sendFile("sw.js", { root: PUBLIC_DIR });
     });
     app.use(express.static(PUBLIC_DIR, {
         maxAge: process.env.NODE_ENV === "production" ? "1h" : 0,
@@ -211,7 +211,7 @@ export function createApp(deps) {
             return;
         }
         res.setHeader("Cache-Control", "no-store");
-        res.sendFile(path.join(legalPagesDir, `${page}.html`));
+        res.sendFile(`${page}.html`, { root: legalPagesDir });
     });
     // CSRF guard: issued after cookie-parser (it reads/sets the csrf cookie) and
     // before the API routers so every cookie-authenticated state-changing route
@@ -261,7 +261,9 @@ export function createApp(deps) {
     });
     // SPA fallback — serve index.html for all non-API routes
     app.get("/{*splat}", limiters.staticAssets, (_req, res) => {
-        res.sendFile(path.join(PUBLIC_DIR, "index.html"));
+        // With a root, Express checks only the file name for dot folders. pm installs packages below .agents, so an
+        // absolute path there would be refused with 404.
+        res.sendFile("index.html", { root: PUBLIC_DIR });
     });
     app.use(unhandledErrorLogging);
     return app;

@@ -1,3 +1,4 @@
+import { localBoard } from "../local-board.ts";
 import { logError } from "../observability.ts";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
@@ -141,7 +142,7 @@ router.get("/me", requireAuth, async (req: AuthRequest, res) => {
       res.status(404).json({ error: "User not found" });
       return;
     }
-    res.json({ user: result.rows[0] });
+    res.json({ user: result.rows[0], ...(localBoard() ? { localBoard: true } : {}) });
   } catch (err) {
     logError("me_error", err);
     res.status(500).json({ error: "Failed to fetch user" });

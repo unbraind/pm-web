@@ -2437,7 +2437,8 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .item-row .item-meta { height: 3rem; overflow: hidden; }
 .board-items .item-row { height: 216px; }
 .board-items .item-title.live-field { height: 4.5rem; flex: none; }
-.board-items .item-meta { height: 4rem; justify-content: flex-start; align-content: flex-start; align-items: flex-start; flex-direction: column; gap: .25rem; }
+/* The column names the status, so a card on the board leaves it out. */
+.board-items .item-meta { height: 1.5rem; justify-content: flex-start; align-content: flex-start; align-items: flex-start; flex-direction: column; gap: .25rem; }
 .board-items .item-meta .item-tags { flex: none; height: 1.5rem; max-width: 100%; }
 .live-changed { border-left-color: var(--live-copy-ink, var(--pm-canary)) !important; }
 .live-copy-sheet { position: absolute; inset: 0; padding: inherit; padding-left: .5rem; display: block; overflow: hidden; color: var(--pm-carbon); background: var(--live-copy-wash, var(--pm-canary-wash)); border: 1px solid var(--live-copy-ink, var(--pm-canary)); border-radius: var(--pm-radius-sm); pointer-events: none; white-space: inherit; animation: live-copy-arrival var(--pm-dur) var(--pm-ease) both; }
@@ -2465,7 +2466,7 @@ input::placeholder, textarea::placeholder { color: var(--pm-graphite); opacity: 
 .live-copy-caption { font-weight: 600; letter-spacing: .09em; text-transform: uppercase; }
 .item-strip, .item-detail-id, .status-badge, .tag { font-size: var(--pm-step--1); }
 .board-items .item-strip.live-field { height: 3rem; flex: none; white-space: normal; }
-.board-items .item-row { min-width: 0; height: 294px; }
+.board-items .item-row { min-width: 0; height: 250px; }
 .board-items .item-strip-line .live-copy-caption { height: auto; line-height: 1.25rem; white-space: normal; flex: none; }
 .board-items .item-strip-line { height: 5.5rem; flex: none; align-items: stretch; flex-direction: column; }
 .board-items .item-strip-line .live-copy-caption:empty { display: block; }
@@ -2558,3 +2559,6 @@ button.sidebar-item.active { background: var(--pm-stamp-wash); color: var(--pm-s
 .evidence-fragments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .evidence-fragments pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-left: 3px solid var(--app-accent); background: var(--app-bg-card2); font-family: var(--app-font-mono); font-size: 13px; }
 @media (max-width: 600px) { .evidence-fragments { grid-template-columns: minmax(0, 1fr); } }
+
+/* A local board (pm web local) shows one tracker: what manages accounts, projects or packages needs a server. */
+.local-board .server-only { display: none !important; }

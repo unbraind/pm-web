@@ -729,7 +729,7 @@ function renderItemsList(preserveRows = false, el = document.getElementById('ite
     const statuses = [...new Set(['open', 'in_progress', 'blocked', 'closed', 'canceled', ...state.items.map(item => item.status || 'draft')])];
     el.innerHTML = `<div class="items-board">${statuses.map(status => {
       const items = state.items.filter(item => (item.status || 'draft') === status);
-      return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
+      return `<section class="board-column" aria-label="${escHtml(status.replace('_', ' '))}"><h2 class="board-heading">${escHtml(status.replace('_', ' '))}<span>${items.length}</span></h2><div class="board-items">${items.map(item => renderItemRow(item, false)).join('') || '<p class="board-empty">No items in this state</p>'}</div></section>`;
     }).join('')}</div>`;
     return;
   }

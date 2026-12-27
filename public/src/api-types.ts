@@ -35,6 +35,8 @@ import type {
 /** Response from `GET /api/auth/me` — see src/routes/auth.ts. */
 export interface AuthMeResponse {
   user: User;
+  /** The server shows one local tracker (`pm web local`) and refuses account and project management. */
+  localBoard?: boolean;
 }
 
 /** Response from `PATCH /api/auth/profile` — see src/routes/auth.ts. */

@@ -22,6 +22,10 @@ export async function runLocalBoard(serverPath: string, port: string, prepared: 
     ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !SERVER_SETTINGS.test(name))),
     [LOCAL_BOARD_VARIABLE]: JSON.stringify(prepared.board),
     JWT_SECRET: randomBytes(32).toString("base64url"), PORT: port, PROJECTS_ROOT: prepared.root,
+    // The person at the browser makes the changes, not the agent or shell that started the board.
+    PM_AUTHOR: prepared.board.displayName,
+    // The notice explains the cookies of a website. This page never leaves the computer.
+    PM_WEB_STORAGE_NOTICE: "off",
   };
   const child = spawn(process.execPath, [serverPath], { env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   // The server writes a structured log. Keep its end for a failure and show nothing of it otherwise.

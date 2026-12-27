@@ -157,7 +157,7 @@ function buildMobileCommandSheet(): void {
       <div class="mobile-command-group">
         <div class="mobile-command-group-title">${escHtml(group.title)}</div>
         <div class="mobile-command-grid">
-          ${group.commands.filter(command => command.view !== 'admin' || state.user?.is_admin).map(command => {
+          ${group.commands.filter(command => (command.view !== 'admin' || state.user?.is_admin) && !(isLocalBoard() && SERVER_VIEWS.has(command.view))).map(command => {
             const disabled = command.requiresProject && !hasProject;
             return `
               <button class="mobile-command" ${disabled ? 'disabled' : ''} onclick="window.__app.runMobileCommand('${command.view}')">
@@ -171,7 +171,7 @@ function buildMobileCommandSheet(): void {
         </div>
       </div>`).join('')}`;
 
-  createModal('mobile-command-sheet', 'More', body, `<button class="btn btn-secondary" onclick="window.__app.hideModal('mobile-command-sheet');window.__app.logout()">Sign out</button>`, true);
+  createModal('mobile-command-sheet', 'More', body, `<button class="btn btn-secondary server-only" onclick="window.__app.hideModal('mobile-command-sheet');window.__app.logout()">Sign out</button>`, true);
 }
 
 function openMobileCommandSheet(): void {
@@ -843,6 +843,18 @@ window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => 
 // Apply the persisted locale + catalog BEFORE the auth screen or main app
 // is shown so package-owned strings render in the right language on first
 // paint (after the inline <html lang> hint in index.html).
+/** Views that manage accounts, projects or packages, which a local board refuses. */
+const SERVER_VIEWS = new Set(['projects', 'sharing', 'groups', 'shared', 'github', 'packages', 'admin']);
+
+/** Whether this page shows a local board. */
+const isLocalBoard = (): boolean => document.documentElement.classList.contains('local-board');
+
+/** Show one local tracker: hide what needs a server and start with the items as a board. */
+function useLocalBoard(): void {
+  document.documentElement.classList.add('local-board');
+  itemsView.setItemsLayout('board');
+}
+
 /** Entry point: initialize i18n, probe the session via `/auth/me`, and either
  * boot the app on success or show the auth screen on failure. */
 async function init(): Promise<void> {
@@ -851,6 +863,7 @@ async function init(): Promise<void> {
     const data = await api<AuthMeResponse>('GET','/auth/me');
     state.user = data.user;
     syncServiceWorkerSession(data.user);
+    if (data.localBoard) useLocalBoard();
     await bootApp();
   } catch(_) {
     syncServiceWorkerSession(null);

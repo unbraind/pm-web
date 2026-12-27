@@ -124,7 +124,7 @@ export function localBoardAccess(board: LocalBoard): RequestHandler {
       }
       setSessionCookie(res, { userId: board.userId, email: board.email });
       res.setHeader("Referrer-Policy", "no-referrer");
-      res.redirect(303, "/");
+      res.redirect(303, "/items");
       return;
     }
     if (isUnsafeMethod(req.method) && !LOCAL_WRITES.test(req.path)) {

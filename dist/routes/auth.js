@@ -1,3 +1,4 @@
+import { localBoard } from "../local-board.js";
 import { logError } from "../observability.js";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
@@ -119,7 +120,7 @@ router.get("/me", requireAuth, async (req, res) => {
             res.status(404).json({ error: "User not found" });
             return;
         }
-        res.json({ user: result.rows[0] });
+        res.json({ user: result.rows[0], ...(localBoard() ? { localBoard: true } : {}) });
     }
     catch (err) {
         logError("me_error", err);
