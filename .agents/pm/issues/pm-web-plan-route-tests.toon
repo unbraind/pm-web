@@ -1,0 +1,19 @@
+id: pm-web-plan-route-tests
+title: The release gate misses its coverage limit on Node 22
+description: "CI Deep of 27 December measured 97.67 percent of functions on Node 22; the limit is 97.8. The function that enters the account of the local board ran only in a child process, and no test changed or linked a plan over HTTP."
+type: Issue
+status: closed
+priority: 1
+tags[2]: ci,tests
+created_at: "2026-12-27T13:51:55.911Z"
+updated_at: "2026-12-27T13:51:58.897Z"
+closed_at: "2026-12-27T13:51:57.944Z"
+completed_at: "2026-12-27T13:51:57.944Z"
+author: claude-orchestrator
+acceptance_criteria: CI Deep passes on Node 22 and 26 with npm and Bun; plans are tested over HTTP with a real tracker
+repro_steps: Run npm run coverage with Node 22
+resolution: "One test enters the account and the project into a real database in memory; one creates, changes, links, unlinks and deletes a plan over HTTP"
+expected_result: At least 97.8 percent of functions
+actual_result: Both tests pass; CI Deep runs on the branch before the merge
+close_reason: Two tests cover the functions
+body: ""
