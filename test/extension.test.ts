@@ -72,14 +72,15 @@ test("shapeStatusResult tolerates a body without a version field", () => {
   assert.strictEqual(r.version, null);
 });
 
-test("extension registers web, status, stop and doctor commands", async () => {
+test("extension registers web, local, status, stop and doctor commands", async () => {
   const extension = extensionDefault;
   const activation = await activateExtensionForTest(extension, {
     name: "pm-web",
     capabilities: ["commands", "schema"],
   });
   assert.deepEqual(activation.failed, []);
-  assert.equal(activation.command_handler_count, 15);
+  assert.equal(activation.command_handler_count, 16);
+  assertRegisteredCommandContract(activation.registrations, { command: "web local", flags: ["--port"] });
   assertRegisteredCommandContract(activation.registrations, { command: 'web evidence', flags: ['--url', '--project', '--item', '--offset', '--limit', '--budget'] });
   assertRegisteredCommandContract(activation.registrations, { command: 'web permission-impact', flags: ['--url', '--project', '--share', '--permission', '--offset', '--limit'] });
   assertRegisteredCommandContract(activation.registrations, { command: "web contracts", flags: ["--action", "--offset", "--limit", "--input"] });

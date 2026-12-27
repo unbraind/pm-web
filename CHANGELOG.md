@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Closed
+
+- Closed: The storage notice can be closed on a phone ([pm-web-phone-notice-button](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-phone-notice-button.toon))
+- Closed: Page addresses work when pm-web is installed as a pm package ([pm-web-page-address-404](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-page-address-404.toon))
+
 ## 2026.12.27 - 2026-12-27
 
 ### Other
