@@ -6,14 +6,14 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-11-17T18:26:53.825Z"
-updated_at: "2026-12-28T16:07:58.998Z"
+updated_at: "2026-12-28T16:34:56.792Z"
 closed_at: "2026-12-28T16:07:58.939Z"
 completed_at: "2026-12-08T14:24:05.000Z"
 author: codex-sol
 release: v2026.12.09
 repro_steps: Build the package and launch pm web through the source extension.
 resolution: "The source extension launched the built server from its module URL, with proxy and actual child-exit coverage."
-expected_result: The acceptance criteria of this item are met on main.
+expected_result: "The source extension starts the emitted server and can probe and stop it, like the built extension."
 actual_result: "Checked on main on 2026-12-23: src/index.ts:355; test/extension-bootstrap-cleanup.test.ts:15; .agents/pm/issues/pm-web-deps-runtime-1117.toon"
 comments[12]{created_at,author,text}:
   "2026-11-17T18:31:44.721Z",codex-sol,"Job 134073515707 ran 1013 tests with no failures; the fatal step is changelog:check tracker_changed drift. The source-server.js error is an expected failure-path test and proxy ValidationErrors are nonfatal direct-mode diagnostics. Preserve default no proxy trust, prove explicit loopback trust resists earlier forged hops, fix the stale default comment, and launch the emitted server when the extension runs from source."

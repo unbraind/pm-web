@@ -6,12 +6,12 @@ status: closed
 priority: 2
 tags[2]: ci,performance
 created_at: "2026-10-11T07:18:59.939Z"
-updated_at: "2026-12-28T16:08:27.935Z"
-closed_at: "2026-12-28T16:08:27.834Z"
+updated_at: "2026-12-28T16:35:33.851Z"
+closed_at: "2026-12-28T16:35:33.752Z"
 completed_at: "2026-11-16T00:44:33.000Z"
 author: codex-sol
 release: v2026.11.15
-resolution: "Duplicate of pm-web-ireq, which the changelog already lists. Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
+resolution: "Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
 expected_result: The acceptance criteria of this item are met on main.
 actual_result: "Checked on main on 2026-12-23: https://github.com/unbraind/pm-web/actions/runs/51825711271 (checked 2026-12-25)"
 comments[65]{created_at,author,text}:
@@ -113,6 +113,5 @@ docs[5]{path,scope}:
   docs/ci-tiers.md,project
   docs/SDK_2026_10_14.md,project
   README.md,project
-close_reason: "Duplicate of pm-web-ireq, which the changelog already lists. Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
-duplicate_of: pm-web-ireq
+close_reason: "Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
 body: ""
