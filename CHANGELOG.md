@@ -12,6 +12,7 @@
 
 ### Other
 
+- Describe the declarations that the docstring check did not see ([pm-web-docstrings-after-interfaces](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-docstrings-after-interfaces.toon))
 - Keep the labels of the graph apart in small projects ([pm-web-graph-labels](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-graph-labels.toon))
 
 ### Closed
