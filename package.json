@@ -70,7 +70,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.4",
-    "@unbrained/pm-cli": "2026.12.20",
+    "@unbrained/pm-cli": "2026.12.24",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "express": "^5.2.1",
@@ -80,7 +80,7 @@
     "openid-client": "^6.8.7",
     "pg": "^8.23.1",
     "pm-evidence": "https://codeload.github.com/unbraind/pm-evidence/tar.gz/dddf9e0a1557850710bc4f0bbbb2258d9491b841",
-    "pm-graph": "2026.12.21",
+    "pm-graph": "2026.12.24",
     "uuid": "^14.0.2",
     "zod": "4.6.7"
   },
@@ -105,8 +105,8 @@
     "micromark-util-decode-string": "2.0.1",
     "playwright-core": "1.66.1",
     "pm-brand": "github:unbraind/pm-brand#505f386aaa68c0947b9380eae9cfe74dc48e47c7",
-    "pm-changelog": "2026.12.21",
-    "pm-ops": "2026.12.23",
+    "pm-changelog": "2026.12.24",
+    "pm-ops": "2026.12.24",
     "pngjs": "7.0.0",
     "tsx": "4.23.16",
     "typescript": "7.1.2",
