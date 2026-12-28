@@ -115,6 +115,7 @@ export interface PackageCatalogRow extends PackageCatalogEntry {
   sourceKind: string | null;
 }
 
+/** Joins a catalog entry with what this project has done with it; no state means not installed and every flag false. */
 function toRow(
   entry: PackageCatalogEntry,
   state: ExtensionState | undefined,

@@ -59,6 +59,7 @@ export interface ProjectItemReader {
 
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
+  /** Category kept for the server log, since the provider's own message is dropped. */
   readonly reason: string;
   /** Retain an allowlisted category without retaining provider messages, paths or recovery arguments. */
   constructor(error: unknown) {

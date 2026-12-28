@@ -15,6 +15,7 @@ export interface SSEClient extends FanoutSink {
     res: Response;
     connectedAt: Date;
 }
+/** One entry per user in a project's presence roster. A user with several tabs appears once, with the view of the newest connection. */
 export interface PresenceUser {
     userId: string;
     displayName: string;

@@ -1,8 +1,11 @@
 import { requestProjectJson } from './project-http.js';
 /** Stable transport-neutral refusal with an actionable recovery instruction. */
 export class AgentContextError extends Error {
+    /** Machine-readable reason the client branches on; it also serves as the message once its underscores become spaces. */
     code;
+    /** The one step the caller can take, worded for a user; storage paths and credential details never appear in it. */
     remedy;
+    /** HTTP status the route answers with, together with the code and the remedy. */
     status;
     /** Build a public-safe refusal; storage and credential details never enter the response. */
     constructor(code, remedy, status) {

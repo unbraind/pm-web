@@ -1,7 +1,10 @@
 /** Stable refusals carry recovery guidance without disclosing storage or hidden scopes. */
 export class PermissionImpactError extends Error {
+    /** Stable reason the client branches on; it also serves as the message once its underscores become spaces. */
     code;
+    /** HTTP status the route answers with, together with the code and the remedy. */
     status;
+    /** What the caller should do next; safe to show because it names neither storage nor a hidden scope. */
     remedy;
     /** Preserve one public-safe error contract for SDK, CLI and HTTP. */
     constructor(code, remedy, status) {

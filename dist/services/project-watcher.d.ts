@@ -28,12 +28,21 @@ export interface WorkspaceSweepState {
     xor: number;
     sum: number;
 }
+/** A sweep that has looked at no file yet; the cycle starts every new sweep from one of these. */
 export declare function newSweepState(): WorkspaceSweepState;
+/**
+ * Fingers at most `maxFilesPerTick` more files of the tracker and folds each path and mtime into the running totals.
+ * A file that vanished between listing and stat is skipped; the signature exists only once the cursor reaches the end.
+ */
 export declare function stepWorkspaceSweep(dir: string, state: WorkspaceSweepState, maxFilesPerTick: number): Promise<{
     completed: boolean;
     signature?: string;
     filesScanned: number;
 }>;
+/**
+ * The knobs and seams of one watch cycle. Every function may be replaced, so a test drives the cycle without timers; the
+ * first observation of a project only records its signature and never emits.
+ */
 export interface ProjectWatcherDeps {
     intervalMs?: number;
     suppressWindowMs?: number;
@@ -51,8 +60,16 @@ export interface ProjectWatcherDeps {
     emit?: (projectId: string, event: SSEEvent) => void;
     onError?: (err: unknown) => void;
 }
+/**
+ * Pure, testable cycle. Holds each project's last signature and sweep position across ticks; a tick that is already
+ * running is not started again. A change seen while a write signal is fresh is counted as that write and emits nothing.
+ */
 export declare function createProjectWatchCycle(deps?: ProjectWatcherDeps): {
     tick: () => Promise<void>;
     suppressWindowMs: number;
 };
+/**
+ * Runs the cycle on an interval until the returned function is called. `PM_WATCH_PROJECTS=false` disables the sweep
+ * entirely, in which case the function does nothing and returns an empty stop.
+ */
 export declare function startProjectWatcher(deps?: ProjectWatcherDeps): () => void;

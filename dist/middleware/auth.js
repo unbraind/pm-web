@@ -1,4 +1,5 @@
 import { verifyToken, extractToken } from "../auth.js";
+/** Answers 401 itself, without calling next, when the token is missing, invalid or expired; a valid one fills `req.user`. */
 export function requireAuth(req, res, next) {
     const token = extractToken(req);
     if (!token) {

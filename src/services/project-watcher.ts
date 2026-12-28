@@ -164,10 +164,15 @@ export interface WorkspaceSweepState {
   sum: number;
 }
 
+/** A sweep that has looked at no file yet; the cycle starts every new sweep from one of these. */
 export function newSweepState(): WorkspaceSweepState {
   return { cursor: 0, count: 0, xor: 0, sum: 0 };
 }
 
+/**
+ * Fingers at most `maxFilesPerTick` more files of the tracker and folds each path and mtime into the running totals.
+ * A file that vanished between listing and stat is skipped; the signature exists only once the cursor reaches the end.
+ */
 export async function stepWorkspaceSweep(
   dir: string,
   state: WorkspaceSweepState,
@@ -200,6 +205,10 @@ export async function stepWorkspaceSweep(
   return { filesScanned: Math.max(0, end - initialCursor), completed: false };
 }
 
+/**
+ * The knobs and seams of one watch cycle. Every function may be replaced, so a test drives the cycle without timers; the
+ * first observation of a project only records its signature and never emits.
+ */
 export interface ProjectWatcherDeps {
   intervalMs?: number;
   suppressWindowMs?: number;
@@ -234,7 +243,10 @@ function bindLegacySignature(
   };
 }
 
-// Pure, testable cycle. Holds per-project baseline state across ticks.
+/**
+ * Pure, testable cycle. Holds each project's last signature and sweep position across ticks; a tick that is already
+ * running is not started again. A change seen while a write signal is fresh is counted as that write and emits nothing.
+ */
 export function createProjectWatchCycle(deps: ProjectWatcherDeps = {}): {
   tick: () => Promise<void>;
   suppressWindowMs: number;
@@ -323,6 +335,10 @@ export function createProjectWatchCycle(deps: ProjectWatcherDeps = {}): {
   return { tick, suppressWindowMs };
 }
 
+/**
+ * Runs the cycle on an interval until the returned function is called. `PM_WATCH_PROJECTS=false` disables the sweep
+ * entirely, in which case the function does nothing and returns an empty stop.
+ */
 export function startProjectWatcher(deps: ProjectWatcherDeps = {}): () => void {
   const enabled = process.env.PM_WATCH_PROJECTS !== "false";
   const intervalMs = Math.max(MIN_INTERVAL_MS, deps.intervalMs ?? positiveIntEnv("PM_WATCH_INTERVAL_MS", DEFAULT_INTERVAL_MS));

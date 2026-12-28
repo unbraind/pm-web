@@ -10,8 +10,11 @@ export interface ContractAdapter {
 }
 /** Public-safe failures shared by SDK, HTTP and CLI. */
 export class ContractExplorerError extends Error {
+  /** Machine-readable reason the client branches on; it also serves as the message once its underscores become spaces. */
   readonly code: 'invalid_input' | 'unsupported' | 'unavailable' | 'view_only' | 'not_found' | 'conflict';
+  /** The one step the caller can take; the text of a provider exception never enters it. */
   readonly remedy: string;
+  /** HTTP status the route answers with; the CLI takes the code as its exit code instead. */
   readonly status: number;
   /** Construct a stable refusal without including provider exception text. */
   constructor(code: ContractExplorerError['code'], remedy: string, status: number) {

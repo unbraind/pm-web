@@ -24,10 +24,12 @@ export interface JwtPayload {
   email: string;
 }
 
+/** Signs a session that lasts 30 days. Outside production the secret is random per start, so tokens die with the process. */
 export function signToken(payload: JwtPayload): string {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES });
 }
 
+/** Signs the session and sets it as an httpOnly, lax cookie. A local board's cookie has no max-age, so it ends with the browser. */
 export function setSessionCookie(res: Response, payload: JwtPayload): string {
   const token = signToken(payload);
   res.cookie(SESSION_COOKIE, token, {
@@ -40,10 +42,12 @@ export function setSessionCookie(res: Response, payload: JwtPayload): string {
   return token;
 }
 
+/** Checks signature and expiry and hands back the claims; it throws rather than answer null, so callers catch. */
 export function verifyToken(token: string): JwtPayload {
   return jwt.verify(token, JWT_SECRET) as JwtPayload;
 }
 
+/** Says where a request carries its session: the Bearer header first, then the cookie, then the query string. */
 export function extractToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith("Bearer ")) {

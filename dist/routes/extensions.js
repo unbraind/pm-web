@@ -74,6 +74,7 @@ async function requireEditableProject(req, res) {
     }
     return project;
 }
+/** Joins a catalog entry with what this project has done with it; no state means not installed and every flag false. */
 function toRow(entry, state) {
     return {
         ...entry,

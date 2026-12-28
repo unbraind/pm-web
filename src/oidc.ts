@@ -33,11 +33,13 @@ export interface OidcSettings {
   requireVerifiedEmail: boolean;
 }
 
+/** The answer when login by provider is off. `reason` is set only outside production, where a faulty configuration is reported here instead of stopping startup. */
 export interface OidcDisabledSettings {
   enabled: false;
   reason?: string;
 }
 
+/** Either a complete, enabled configuration or the disabled answer; a partly configured provider never resolves to one. */
 export type ResolvedOidcSettings = OidcSettings | OidcDisabledSettings;
 
 /**
@@ -52,6 +54,7 @@ export interface OidcStatePayload {
   createdAt: number;
 }
 
+/** The payload of the ID token exactly as it arrived. Every field is unknown until validateOidcClaims has checked it. */
 export interface OidcClaims {
   iss?: unknown;
   sub?: unknown;
@@ -67,6 +70,7 @@ export interface OidcClaims {
   preferred_username?: unknown;
 }
 
+/** What survives the check of the claims: issuer and subject are strings now, and a missing email or name is null rather than absent. */
 export interface ValidatedOidcIdentity {
   issuer: string;
   subject: string;
@@ -75,6 +79,7 @@ export interface ValidatedOidcIdentity {
   displayName: string | null;
 }
 
+/** A user row as the OIDC login looks it up or creates it inside its transaction; admin status comes from the table, never from the provider. */
 export interface PmUserRow {
   id: string;
   email: string;

@@ -438,7 +438,10 @@ export interface PlanResponsePayload {
   created_at?: string;
 }
 
-/** A step within a plan payload. */
+/**
+ * A step within a plan payload. Other steps name it by `ref` or `id` in their dependencies, which arrive as `dependsOn`
+ * or `depends_on` because the pm CLI writes snake_case; a step without either is numbered in its position's order.
+ */
 export interface PlanStepPayload {
   id?: string;
   ref?: string;

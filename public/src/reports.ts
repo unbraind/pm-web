@@ -18,14 +18,17 @@ export interface ActivityAnswer {
   has_more: boolean;
 }
 
-/** Answer of `pm stats`. */
+/** Answer of `pm stats`. `by_status` is keyed by status name, and a status it does not list counts as zero. */
 export interface StatsAnswer {
   totals: { items: number; history_entries: number };
   by_status: Record<string, number>;
   by_type: { type: string; total: number }[];
 }
 
-/** Answer of `pm context`. */
+/**
+ * Answer of `pm context`. The items come in two groups, `high_level` and `low_level`; `agenda` and `activity`
+ * are present only while the project has dated events and recent changes.
+ */
 export interface ContextAnswer {
   summary: { total_items: number; active_items: number; in_progress: number; blocked: number; closed: number };
   high_level: ReportItem[];
@@ -37,20 +40,26 @@ export interface ContextAnswer {
 /** One check of `pm validate` or `pm health`. */
 interface Check { name: string; status: string; details?: { drifted_items?: string[] } }
 
-/** Answer of `pm validate`. */
+/**
+ * Answer of `pm validate`. Each warning is a code of the form `check:item-id` that the page turns into a sentence and
+ * an item link; a check may also name the `drifted_items` whose history no longer matches them.
+ */
 export interface ValidateAnswer { ok: boolean; checks: Check[]; warnings: string[] }
 
-/** Answer of `pm health`. */
+/**
+ * Answer of `pm health`. A finding is a problem only when its `severity` is `gate_failing`; every other one is a hint,
+ * and the page lists problems first.
+ */
 export interface HealthAnswer {
   ok: boolean;
   checks: Check[];
   findings: { warning: string; check: string; severity: string; remediation?: string }[];
 }
 
-/** Answer of `pm templates`. */
+/** Answer of `pm templates`. `templates` lists every name; `user_templates` names those made in the project, the rest come with pm. */
 export interface TemplatesAnswer { templates: string[]; user_templates: string[] }
 
-/** Answer of `pm calendar`. */
+/** Answer of `pm calendar`: one entry per dated event. `event_title` replaces the item's title as link text; `null` means the date alone is shown. */
 export interface CalendarAnswer { events: { date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
 
 /** Answer of `pm dedupe-audit`: items with the same title, the one to keep first. */
