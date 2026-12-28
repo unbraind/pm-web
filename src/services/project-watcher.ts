@@ -170,7 +170,7 @@ export function newSweepState(): WorkspaceSweepState {
 }
 
 /**
- * Fingers at most `maxFilesPerTick` more files of the tracker and folds each path and mtime into the running totals.
+ * Reads at most `maxFilesPerTick` more files of the tracker's listing and folds each path and mtime into the running totals.
  * A file that vanished between listing and stat is skipped; the signature exists only once the cursor reaches the end.
  */
 export async function stepWorkspaceSweep(
