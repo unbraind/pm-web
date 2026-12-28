@@ -2,13 +2,20 @@ id: pm-web-github-ec206b5ea075-355
 title: No-Git verification rejects a plain TMPDIR at a filesystem mount boundary
 description: "Track https://github.com/unbraind/pm-web/issues/355. The verification fixture requires a single Git diagnostic and rejects a valid scratch directory on a separate filesystem."
 type: Issue
-status: in_progress
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-web#355"
 created_at: "2026-11-23T02:32:34.633Z"
-updated_at: "2026-12-24T07:30:19.529Z"
+updated_at: "2026-12-28T16:08:06.495Z"
+closed_at: "2026-12-28T16:08:06.459Z"
+completed_at: "2026-11-23T04:00:31.000Z"
 author: codex-agent
 acceptance_criteria: "Accept both canonical Git diagnostics and exercise a real plain scratch directory.; Reject ambiguous or invalid discovery and preserve worktree, bare, corrupt and ancestor-metadata controls.; Successful setup initializes the SDK tracker without creating .git. Refusals precede tracker writes."
+release: v2026.11.23
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: No-Git verification accepted both normal discovery diagnostics and kept invalid-path refusals ahead of tracker writes.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: test/gated-sync-verification.test.ts:15; test/gated-sync-verification.test.ts:16; .agents/pm/issues/pm-web-github-ec206b5ea075-355.toon"
 comments[6]{created_at,author,text}:
   "2026-11-22T23:35:19Z",unbraind,"Triaged 2026-11-22: queued as agent round `pm-web-355-1123`. It reproduces the issue first, then builds the acceptance criteria with revert-proven tests.\n\n<!-- pm-github:comment:7087684671 -->"
   "2026-11-23T02:32:38.116Z",codex-agent,Reproduced on the origin/main baseline with Node 24.19 and Git 2.53 using TMPDIR on a separately mounted tmpfs. The plain case fails on the two-line boundary diagnostic before initialization and all six refusal controls pass. The issue revision and main have identical guard and test blobs. The mount case needs a second discovery probe across filesystems to rule out ancestor bare repositories.
@@ -23,6 +30,7 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test --test-concurrency=2 test/gated-sync-verification.test.ts,project,300,codex-agent,"2026-11-23T02:34:35.972Z",local_mutation,fix/no-git-guard-mount-boundary
 docs[1]{path,scope}:
   docs/gated-sync-288-verification.md,project
+close_reason: No-Git verification accepted both normal discovery diagnostics and kept invalid-path refusals ahead of tracker writes.
 github_close_reason: "Closed on GitHub as completed on 2026-11-23T04:00:33Z; closing PR https://github.com/unbraind/pm-web/pull/358 (\"Accept filesystem boundaries in no-Git verification\")"
 github_closed_at: "2026-11-23T04:00:33Z"
 github_created_at: "2026-11-22T20:28:44Z"

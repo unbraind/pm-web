@@ -2,15 +2,19 @@ id: pm-web-deps-runtime-1117
 title: Launch the emitted server from the source extension
 description: Resolve the server entrypoint from the extension module URL and verify the existing proxy and child-exit contracts.
 type: Issue
-status: open
+status: closed
 priority: 1
 tags: []
 created_at: "2026-11-17T18:26:53.825Z"
-updated_at: "2026-12-08T13:51:05.200Z"
+updated_at: "2026-12-28T16:07:58.998Z"
+closed_at: "2026-12-28T16:07:58.939Z"
+completed_at: "2026-12-08T14:24:05.000Z"
 author: codex-sol
+release: v2026.12.09
 repro_steps: Build the package and launch pm web through the source extension.
-expected_result: "The source extension starts the emitted server and can probe and stop it, like the built extension."
-actual_result: The source extension attempts to start a nonexistent server.js next to src/index.ts.
+resolution: "The source extension launched the built server from its module URL, with proxy and actual child-exit coverage."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: src/index.ts:355; test/extension-bootstrap-cleanup.test.ts:15; .agents/pm/issues/pm-web-deps-runtime-1117.toon"
 comments[12]{created_at,author,text}:
   "2026-11-17T18:31:44.721Z",codex-sol,"Job 134073515707 ran 1013 tests with no failures; the fatal step is changelog:check tracker_changed drift. The source-server.js error is an expected failure-path test and proxy ValidationErrors are nonfatal direct-mode diagnostics. Preserve default no proxy trust, prove explicit loopback trust resists earlier forged hops, fix the stale default comment, and launch the emitted server when the extension runs from source."
   "2026-11-17T18:55:48.753Z",codex-sol,"Typecheck, lint, build and build:test pass; the focused proxy/bootstrap selection passes 29/29 through pm. The broader direct-reference selection exposed a 300-second catalog-install acceptance timeout on the degraded connection, followed by a source-mode cascade. Repeating that file with the existing PM_TEST_TIME_SCALE=4 harness setting; product timeouts and assertions are unchanged."
@@ -81,4 +85,5 @@ tests[6]:
       source_ref: revive/pm-web-345-1208
 docs[1]{path,scope,note}:
   CHANGELOG.md,project,Regenerated package changelog
+close_reason: "The source extension launched the built server from its module URL, with proxy and actual child-exit coverage."
 body: ""
