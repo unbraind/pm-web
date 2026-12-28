@@ -2,8 +2,11 @@ import { ProjectReadError } from './services/project-read-error.js';
 import { assertInitializedTracker, getContracts, isMutationAction } from '@unbrained/pm-cli/sdk';
 /** Public-safe failures shared by SDK, HTTP and CLI. */
 export class ContractExplorerError extends Error {
+    /** Machine-readable reason the client branches on; it also serves as the message once its underscores become spaces. */
     code;
+    /** The one step the caller can take; the text of a provider exception never enters it. */
     remedy;
+    /** HTTP status the route answers with; the CLI takes the code as its exit code instead. */
     status;
     /** Construct a stable refusal without including provider exception text. */
     constructor(code, remedy, status) {

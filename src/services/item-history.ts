@@ -22,7 +22,7 @@ export interface ItemHistoryPage {
 
 /** Expected read refusals carry safe messages and a concrete recovery action. */
 export class ItemHistoryError extends Error {
-  /** HTTP refusal status. */
+  /** HTTP status the route answers with: 400 for a bad limit, 502 when the history could not be read. */
   readonly status: number;
   /** Machine-readable refusal reason. */
   readonly code: string;

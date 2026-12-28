@@ -13,4 +13,5 @@ export interface AuthRequest extends Request {
         email: string;
     };
 }
+/** Answers 401 itself, without calling next, when the token is missing, invalid or expired; a valid one fills `req.user`. */
 export declare function requireAuth(req: AuthRequest, res: Response, next: NextFunction): void;

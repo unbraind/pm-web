@@ -33,8 +33,11 @@ export interface AgentContextPacket extends AgentContextInput {
 }
 /** Stable transport-neutral refusal with an actionable recovery instruction. */
 export declare class AgentContextError extends Error {
+    /** Machine-readable reason the client branches on; it also serves as the message once its underscores become spaces. */
     readonly code: 'invalid_input' | 'view_only' | 'not_found' | 'revision_conflict' | 'unavailable' | 'reorientation_required' | 'budget_too_small' | 'history_invalid_entry';
+    /** The one step the caller can take, worded for a user; storage paths and credential details never appear in it. */
     readonly remedy: string;
+    /** HTTP status the route answers with, together with the code and the remedy. */
     readonly status: number;
     /** Build a public-safe refusal; storage and credential details never enter the response. */
     constructor(code: AgentContextError['code'], remedy: string, status: number);

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 /** Expected read refusals carry safe messages and a concrete recovery action. */
 export class ItemHistoryError extends Error {
-    /** HTTP refusal status. */
+    /** HTTP status the route answers with: 400 for a bad limit, 502 when the history could not be read. */
     status;
     /** Machine-readable refusal reason. */
     code;

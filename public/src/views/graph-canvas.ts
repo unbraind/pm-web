@@ -21,12 +21,14 @@ export interface CanvasNode {
   assignee?: string;
 }
 
+/** An edge between two canvas node ids; `type` names the relation and selects its colour, falling back to grey for one the palette does not know. */
 export interface CanvasEdge {
   from: string;
   to: string;
   type: string;
 }
 
+/** How nodes are placed: `force` (the default) keeps settling in a worker, `hierarchical` places them once and never reheats. */
 export type LayoutMode = 'force' | 'hierarchical';
 
 /** Configuration passed to the GraphCanvas constructor: selection, open, and context-menu callbacks plus optional layout, edge-bundling, and PNG export hooks. */
@@ -42,6 +44,11 @@ export interface GraphCanvasOptions {
   covered?(): { top: number; bottom: number };
 }
 
+/**
+ * What the canvas leaves out or stresses. A node outside `visibleNodeIds` is neither drawn nor reachable by keyboard; edges
+ * of a highlighted relation type and nodes of the critical path get emphasis. `query` is carried for the caller only: the
+ * view applies it itself before fixing `visibleNodeIds`, and the canvas never reads it.
+ */
 export interface CanvasFilter {
   visibleNodeIds: Set<string> | null;
   selectedId: string | null;

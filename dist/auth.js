@@ -9,9 +9,11 @@ export const SESSION_COOKIE = localBoard()?.cookie ?? "pm_token";
 if (!JWT_SECRET) {
     throw new Error("JWT_SECRET is required when running pm-web in production.");
 }
+/** Signs a session that lasts 30 days. Outside production the secret is random per start, so tokens die with the process. */
 export function signToken(payload) {
     return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES });
 }
+/** Signs the session and sets it as an httpOnly, lax cookie. A local board's cookie has no max-age, so it ends with the browser. */
 export function setSessionCookie(res, payload) {
     const token = signToken(payload);
     res.cookie(SESSION_COOKIE, token, {
@@ -23,9 +25,11 @@ export function setSessionCookie(res, payload) {
     });
     return token;
 }
+/** Checks signature and expiry and hands back the claims; it throws rather than answer null, so callers catch. */
 export function verifyToken(token) {
     return jwt.verify(token, JWT_SECRET);
 }
+/** Says where a request carries its session: the Bearer header first, then the cookie, then the query string. */
 export function extractToken(req) {
     const authHeader = req.headers.authorization;
     if (authHeader?.startsWith("Bearer ")) {

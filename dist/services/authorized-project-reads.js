@@ -22,6 +22,7 @@ const WHOLE_ANSWER = { outputBudget: 'unbounded' };
 const LIST_FIELDS = 'id,title,status,type,priority,parent,updated_at,tags,assignee,sprint,release,deadline';
 /** Only fixed SDK preflight categories survive the private provider error boundary. */
 export class ProjectReadUnavailableError extends Error {
+    /** Category kept for the server log, since the provider's own message is dropped. */
     reason;
     /** Retain an allowlisted category without retaining provider messages, paths or recovery arguments. */
     constructor(error) {

@@ -27,9 +27,10 @@ const DEFAULT_INTERVAL_MS = 250;
 const MIN_INTERVAL_MS = 10;
 const DEFAULT_RECONCILE_MS = 2_000;
 const MIN_RECONCILE_MS = 500;
-// Determine whether an error from the subscription loop is an AbortError caused
-// by a deliberate stop (project went inactive or shutdown). Those must NOT be
-// reported as errors — only genuine failures are routed to onError.
+/**
+ * Says whether an error from the subscription loop is the AbortError of a deliberate stop (project went inactive
+ * or shutdown). Those are not reported; only genuine failures reach onError.
+ */
 function isAbortError(err) {
     if (err instanceof Error) {
         return err.name === "AbortError" || /^aborted/i.test(err.message);
@@ -63,9 +64,10 @@ export function createMutationEventReconciler(deps = {}) {
     let reconciling;
     let stopped = false;
     let stopping;
-    // Start (or restart after error) a detached async loop that consumes the SDK
-    // generator for one project. Runs independently of reconcile; errors abort
-    // the subscription and the next reconcile re-establishes it from the stored cursor.
+    /**
+     * Starts, or restarts after an error, a detached async loop that consumes the SDK generator for one project. It runs
+     * independently of reconcile; an error ends the subscription and the next reconcile rebuilds it from the stored cursor.
+     */
     function startLoop(projectId, dir, since, replay = createMutationReplayState()) {
         const controller = new AbortController();
         const sub = { controller, cursor: since, done: false, replay };

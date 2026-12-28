@@ -64,6 +64,10 @@ export interface ServiceRequirement {
     /** True when the package is useful without the service (best-effort). */
     optional?: boolean;
 }
+/**
+ * Credentials a package reads from the environment. The page shows the variables by name only and never asks for
+ * their values; an optional requirement leaves the package partly usable without them.
+ */
 export interface CredentialRequirement {
     /** Display label for what the credentials unlock, e.g. "Jira sync". */
     label: string;
@@ -76,6 +80,10 @@ export interface CredentialRequirement {
      */
     optional?: boolean;
 }
+/**
+ * One package of the catalog as it is known before any project installs it. The fields that depend on a project are
+ * added by the route, not kept here.
+ */
 export interface PackageCatalogEntry {
     /** Runtime manifest identity when it differs from the install alias. */
     readonly extensionName?: string;

@@ -438,7 +438,10 @@ export interface PlanResponsePayload {
   created_at?: string;
 }
 
-/** A step within a plan payload. */
+/**
+ * A step within a plan payload. Other steps name it by `ref` or `id` in their dependencies, which arrive as `dependsOn`
+ * or `depends_on` because the pm CLI writes snake_case; a step without either is numbered in its position's order.
+ */
 export interface PlanStepPayload {
   id?: string;
   ref?: string;
@@ -456,10 +459,7 @@ export interface PlanStepPayload {
  *
  * Mirrors `pm history-repair --json`, verified against pm-cli 2026.7.28. The
  * payload carries no `message` field, so summarise `history` rather than looking
- * for prose. Original note:
- * src/routes/pm.ts. NOTE: no such route is currently mounted on the server, so
- * the call rejects at runtime; the type models the `message` field the dry-run
- * toast reads so the (unreachable) success branch stays type-clean.
+ * for prose. Dry run and repair answer in the same shape; `dry_run` tells them apart.
  */
 export interface HistoryRepairResponse {
   id?: string;

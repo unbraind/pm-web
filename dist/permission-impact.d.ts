@@ -33,8 +33,11 @@ export interface PermissionImpactPage {
 }
 /** Stable refusals carry recovery guidance without disclosing storage or hidden scopes. */
 export declare class PermissionImpactError extends Error {
+    /** Stable reason the client branches on; it also serves as the message once its underscores become spaces. */
     readonly code: 'invalid_input' | 'view_only' | 'owner_required' | 'not_found' | 'unavailable';
+    /** HTTP status the route answers with, together with the code and the remedy. */
     readonly status: number;
+    /** What the caller should do next; safe to show because it names neither storage nor a hidden scope. */
     readonly remedy: string;
     /** Preserve one public-safe error contract for SDK, CLI and HTTP. */
     constructor(code: PermissionImpactError['code'], remedy: string, status: number);

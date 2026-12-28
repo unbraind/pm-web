@@ -86,9 +86,10 @@ export interface MutationEventWatcherDeps {
   onError?: (err: unknown) => void;
 }
 
-// Determine whether an error from the subscription loop is an AbortError caused
-// by a deliberate stop (project went inactive or shutdown). Those must NOT be
-// reported as errors — only genuine failures are routed to onError.
+/**
+ * Says whether an error from the subscription loop is the AbortError of a deliberate stop (project went inactive
+ * or shutdown). Those are not reported; only genuine failures reach onError.
+ */
 function isAbortError(err: unknown): boolean {
   if (err instanceof Error) {
     return err.name === "AbortError" || /^aborted/i.test(err.message);
@@ -129,9 +130,10 @@ export function createMutationEventReconciler(deps: MutationEventWatcherDeps = {
   let stopped = false;
   let stopping: Promise<void> | undefined;
 
-  // Start (or restart after error) a detached async loop that consumes the SDK
-  // generator for one project. Runs independently of reconcile; errors abort
-  // the subscription and the next reconcile re-establishes it from the stored cursor.
+  /**
+   * Starts, or restarts after an error, a detached async loop that consumes the SDK generator for one project. It runs
+   * independently of reconcile; an error ends the subscription and the next reconcile rebuilds it from the stored cursor.
+   */
   function startLoop(projectId: string, dir: string, since: string, replay = createMutationReplayState()): void {
     const controller = new AbortController();
     const sub: ProjectSubscription = { controller, cursor: since, done: false, replay };

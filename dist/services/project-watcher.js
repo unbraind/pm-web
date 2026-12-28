@@ -135,9 +135,14 @@ export async function computeWorkspaceSignature(dir) {
     }
     return `${count}:${xorAcc >>> 0}:${sumAcc}`;
 }
+/** A sweep that has looked at no file yet; the cycle starts every new sweep from one of these. */
 export function newSweepState() {
     return { cursor: 0, count: 0, xor: 0, sum: 0 };
 }
+/**
+ * Reads at most `maxFilesPerTick` more files of the tracker's listing and folds each path and mtime into the running totals.
+ * A file that vanished between listing and stat is skipped; the signature exists only once the cursor reaches the end.
+ */
 export async function stepWorkspaceSweep(dir, state, maxFilesPerTick) {
     const pmDir = path.join(dir, ".agents", "pm");
     const files = await enumerateEligibleFiles(pmDir);
@@ -173,7 +178,10 @@ function bindLegacySignature(readSignature) {
         return { completed: true, signature: await readSignature(dir) };
     };
 }
-// Pure, testable cycle. Holds per-project baseline state across ticks.
+/**
+ * Pure, testable cycle. Holds each project's last signature and sweep position across ticks; a tick that is already
+ * running is not started again. A change seen while a write signal is fresh is counted as that write and emits nothing.
+ */
 export function createProjectWatchCycle(deps = {}) {
     const intervalMs = Math.max(MIN_INTERVAL_MS, deps.intervalMs ?? positiveIntEnv("PM_WATCH_INTERVAL_MS", DEFAULT_INTERVAL_MS));
     const suppressWindowMs = deps.suppressWindowMs ?? intervalMs * 2 + 3_000;
@@ -264,6 +272,10 @@ export function createProjectWatchCycle(deps = {}) {
     };
     return { tick, suppressWindowMs };
 }
+/**
+ * Runs the cycle on an interval until the returned function is called. `PM_WATCH_PROJECTS=false` disables the sweep
+ * entirely, in which case the function does nothing and returns an empty stop.
+ */
 export function startProjectWatcher(deps = {}) {
     const enabled = process.env.PM_WATCH_PROJECTS !== "false";
     const intervalMs = Math.max(MIN_INTERVAL_MS, deps.intervalMs ?? positiveIntEnv("PM_WATCH_INTERVAL_MS", DEFAULT_INTERVAL_MS));

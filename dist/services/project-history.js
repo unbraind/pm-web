@@ -7,7 +7,9 @@ const CHUNK_BYTES = 64 * 1024;
 const PATCH_OPERATIONS = new Set(['add', 'remove', 'replace', 'move', 'copy', 'test']);
 /** Malformed authoritative history must never produce a partial page or advance a cursor. */
 export class ProjectHistoryMalformedError extends Error {
+    /** Fixed category sent to the browser; it is always this one value so no source text can leak through it. */
     code = 'history_invalid_entry';
+    /** Advice addressed to an operator, because the reader of the page cannot repair the history. */
     remedy = 'Ask a project operator to verify the retained history, then retry.';
     /** Publish only a fixed error category, never source text or tracker coordinates. */
     constructor() {
