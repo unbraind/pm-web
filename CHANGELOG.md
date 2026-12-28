@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.28 - 2026-12-28
 
 ### Added
 
@@ -27,6 +27,10 @@
 - Closed: Lists, search and activity show every row ([pm-web-complete-lists](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-complete-lists.toon))
 - Closed: The storage notice can be closed on a phone ([pm-web-phone-notice-button](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-phone-notice-button.toon))
 - Closed: Page addresses work when pm-web is installed as a pm package ([pm-web-page-address-404](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-page-address-404.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 4 updates ([#488](https://github.com/unbraind/pm-web/pull/488))
 
 ## 2026.12.27 - 2026-12-27
 
