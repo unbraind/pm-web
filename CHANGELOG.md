@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Gated sync refuses the importer-reserved issue-355 item because the hand-made occupant lacks GitHub provenance ([pm-web-2c8w](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-2c8w.toon)) (recorded late, declared release v2026.11.24)
+- Launch the emitted server from the source extension ([pm-web-deps-runtime-1117](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-deps-runtime-1117.toon)) (recorded late, declared release v2026.12.09)
+- No-Git verification rejects a plain TMPDIR at a filesystem mount boundary ([pm-web-github-ec206b5ea075-355](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-355.toon)) (recorded late, declared release v2026.11.23)
+
+### Security
+
+- Remediate development-only cross-spawn and minimatch advisories ([pm-web-w5ud](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-w5ud.toon)) (recorded late, declared release v2026.12.07)
+- Restore the production audit after the transitive tar advisories ([pm-web-cfxd](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-cfxd.toon)) (recorded late, declared release v2026.12.03)
+- Review the c8 development dependency chain for the glob cancellation advisory ([pm-web-c8-glob-advisory](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-c8-glob-advisory.toon)) (recorded late, declared release v2026.12.07)
+
+### Other
+
+- Apply Fleet CI v2 and bound coverage test harnesses ([pm-web-qdhx](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-qdhx.toon)) (recorded late, declared release v2026.11.15)
+- Adopt the released reusable Daily Release caller ([pm-web-release-caller-rollout](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-release-caller-rollout.toon)) (recorded late, declared release v2026.11.15)
+- Build frontend before the documentation CI evidence test imports browser modules ([pm-web-cpr0](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-cpr0.toon)) (recorded late, declared release v2026.11.15)
+- Credit the maker and unbrained in the public application footer ([pm-web-maker-links](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-maker-links.toon)) (recorded late, declared release v2026.11.15)
+- Keep published dependency updates in the generated changelog ([pm-web-kpje](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-kpje.toon)) (recorded late, declared release v2026.11.24)
+- Let Dependabot pm-github workflow bumps pass without a hand-edited version input ([pm-web-qg8v](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-qg8v.toon)) (recorded late, declared release v2026.11.10)
+- Use the unbrained commit identity ([pm-web-identity-unbrained](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-identity-unbrained.toon)) (recorded late, declared release v2026.11.15)
+
 ## 2026.12.28 - 2026-12-28
 
 ### Added

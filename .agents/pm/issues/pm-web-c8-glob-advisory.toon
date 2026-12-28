@@ -2,12 +2,19 @@ id: pm-web-c8-glob-advisory
 title: Review the c8 development dependency chain for the glob cancellation advisory
 description: "The locked install reports three moderate audit entries from one advisory: GHSA-3g3m-2fjr-6pw4 (Glob AbortSignal cancellation bypass allows post-timeout filesystem traversal), through c8 -> test-exclude -> glob. All three affected lockfile nodes are marked dev=true. npm audit suggests a major downgrade of c8 to 9.1.0; do not apply that automatically. Evaluate a compatible patched development-tool chain while preserving the existing coverage gates. Dependency remediation is outside the PR #304 documentation-boundary fixes."
 type: Issue
-status: open
+status: closed
 priority: 3
 tags[3]: dev-dependencies,follow-up,security
 created_at: "2026-11-10T20:18:23.170Z"
-updated_at: "2026-12-07T00:21:14.955Z"
+updated_at: "2026-12-28T16:07:45.978Z"
+closed_at: "2026-12-28T16:07:45.931Z"
+completed_at: "2026-12-07T01:23:50.000Z"
 author: codex-smallfix-1110
+release: v2026.12.07
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: "The coverage toolchain used patched glob and minimatch, and the retained development audit was clean."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: package-lock.json:3276; package.json:206; .agents/pm/issues/pm-web-c8-glob-advisory.toon"
 comments[5]{created_at,author,text}:
   "2026-11-12T00:36:10.528Z",codex-agent,"PR #304 review correction: replaced the linked audit command through a new append-only tests event. It preserves isolated npm user configuration and existing --json --ignore-scripts options and explicitly adds --include=dev. test/audit-development-receipt.test.ts executes the recorded shell command under production defaults and captures its actual npm argv; fixed passes 1/1, prior receipt fails 0/1 in a disposable copy. Dependency remediation remains a separate open follow-up."
   "2026-11-14T11:22:14.776Z",codex-maker-links-1114,"Maker-footer validation confirms the existing development-only audit chain: c8 -> test-exclude -> glob, GHSA-3g3m-2fjr-6pw4, three moderate package findings, no high or critical findings. Independent npm run audit:prod reports zero vulnerabilities. Reuse this follow-up; the footer change alters no dependencies, lockfile, thresholds or audit policy."
@@ -24,4 +31,5 @@ tests[2]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   node --test test/audit-development-receipt.test.ts test/coverage-gate.test.ts,project,180,codex-sol,"2026-12-07T00:04:30.442Z",local_mutation,chore/devdeps-1206
 docs[1]{path,scope}:
   CHANGELOG.md,project
+close_reason: "The coverage toolchain used patched glob and minimatch, and the retained development audit was clean."
 body: ""

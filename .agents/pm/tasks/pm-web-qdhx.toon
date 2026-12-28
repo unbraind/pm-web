@@ -2,12 +2,18 @@ id: pm-web-qdhx
 title: Apply Fleet CI v2 and bound coverage test harnesses
 description: "Split required hosted quick PR checks from full Node 22/26 x npm/Bun deep release gates; preserve PostgreSQL and browser acceptance on hosted runners and run independent deep checks on pm-local. Reduce deterministic property depth only when explicitly requested, preserve coverage thresholds and product deadlines, scale harness watchdogs for slow runners, and record bounded validation. Reuses the original full-coverage startup/overlap investigation and its evidence; companion pm-cli-website-dyhg."
 type: Task
-status: in_progress
+status: closed
 priority: 2
 tags[2]: ci,performance
 created_at: "2026-10-11T07:18:59.939Z"
-updated_at: "2026-11-16T11:06:29.010Z"
+updated_at: "2026-12-28T16:35:33.851Z"
+closed_at: "2026-12-28T16:35:33.752Z"
+completed_at: "2026-11-16T00:44:33.000Z"
 author: codex-sol
+release: v2026.11.15
+resolution: "Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: https://github.com/unbraind/pm-web/actions/runs/51825711271 (checked 2026-12-25)"
 comments[65]{created_at,author,text}:
   "2026-10-11T07:21:13.813Z",codex-sol,"PM-linked focused missing-database startup check passes 1/1 with zero skips and reports 9065 ms against the unchanged 10000 ms subprocess deadline. The full coverage run timed out instead and returned a nonnumeric status. This difference supports investigating instrumentation/resource contention; it does not establish a server or SDK root cause. Linked result tracking is disabled, so this comment records the focused receipt. No startup code, guard or test deadline was changed."
   "2026-10-11T07:39:25.686Z",codex-sol,"Corrected full Bun coverage completes 496/498, zero skips. The independent-workspace overlap assertion fails with log order: start first, end first, start independent, end independent, start second, end second. Same-workspace serialization and command success assertions passed before this check. The missing-database startup test passes in this full run. Retain both contrasting full-suite results; no process/startup code or timing assertion was changed."
@@ -107,4 +113,5 @@ docs[5]{path,scope}:
   docs/ci-tiers.md,project
   docs/SDK_2026_10_14.md,project
   README.md,project
+close_reason: "Pull requests run quick required checks, and the full npm and Bun release checks passed at unchanged thresholds in the deep tier on main."
 body: ""

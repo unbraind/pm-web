@@ -2,11 +2,18 @@ id: pm-web-y0m6
 title: Track shared release date probes for empty PM trackers
 description: "In the migration fixture, pm-ops 2026.12.15 accepts the release hook syntax but its four probes fail when an initialized tracker has no visible closed items. pm-changelog 2026.12.11 reports MISSING_REQUESTED_RELEASE and succeeds with an explicit include-empty argument. The fix belongs to the shared verifier."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#500"
 created_at: "2026-12-15T10:36:56.622Z"
-updated_at: "2026-12-15T10:36:56.622Z"
+updated_at: "2026-12-28T16:08:17.677Z"
+closed_at: "2026-12-28T16:08:17.640Z"
+completed_at: "2026-12-28T16:08:17.640Z"
 author: codex-agent
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: Superseded by work in another package. The package used the released shared date verifier that tested all date probes against an initialized tracker without closed items.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: scripts/verify-release-changelog-date.ts:2; package.json:108; test/verify-release-changelog-date.test.ts:235"
+close_reason: Superseded by work in another package. The package used the released shared date verifier that tested all date probes against an initialized tracker without closed items.
 github_url: "https://github.com/unbraind/pm-ops/issues/500"
 body: ""
