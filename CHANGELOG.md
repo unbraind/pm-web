@@ -16,6 +16,7 @@
 
 ### Other
 
+- Apply Fleet CI v2 and bound coverage test harnesses ([pm-web-qdhx](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-qdhx.toon)) (recorded late, declared release v2026.11.15)
 - Adopt the released reusable Daily Release caller ([pm-web-release-caller-rollout](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-release-caller-rollout.toon)) (recorded late, declared release v2026.11.15)
 - Build frontend before the documentation CI evidence test imports browser modules ([pm-web-cpr0](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-cpr0.toon)) (recorded late, declared release v2026.11.15)
 - Credit the maker and unbrained in the public application footer ([pm-web-maker-links](https://github.com/unbraind/pm-web/blob/main/.agents/pm/tasks/pm-web-maker-links.toon)) (recorded late, declared release v2026.11.15)
