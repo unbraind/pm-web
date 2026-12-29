@@ -764,17 +764,16 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
 
         const issue = (await resp.json().catch(creationUncertain)) as { number: number; html_url: string; state: string };
 
-        if (fields.ghState === "closed") {
-          await ghFetch(
-            issueApiUrl(gh, issue.number),
-            token,
-            { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }
-          ).catch(() => undefined);
-        }
+        const asWanted = fields.ghState !== "closed" || await ghFetch(
+          issueApiUrl(gh, issue.number),
+          token,
+          { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }
+        ).then(({ ok }) => ok, () => false);
 
         await saveItemLink(projectId, itemId, issue).catch((error: unknown) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
 
         pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
+        if (!asWanted) errors.push(`${itemId}: GitHub created issue #${issue.number}, but did not close it. Use Update to close it.`);
       } catch (err) {
         errors.push(`${itemId}: ${errorText(err)}`);
       }
@@ -788,7 +787,9 @@ router.patch("/push/:itemId", ownProjectMutation(async (req: AuthRequest, res) =
   const context = await requireGithubEdit(req, res);
   if (!context) return;
 
-  const found = await readPmItem(context.access, routeParam(req, "itemId"));
+  const found = await readPmItem(context.access, routeParam(req, "itemId"))
+    .catch((error: unknown) => { refuseUnchanged(res, 503, `The item could not be read: ${errorText(error)}`); });
+  if (res.headersSent) return;
   if (!found) { res.status(404).json({ error: "Item not found" }); return; }
   const { id: itemId, item } = found;
   const projectId = routeParam(req, "id");

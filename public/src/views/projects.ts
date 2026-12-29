@@ -2,6 +2,8 @@
 // PROJECTS VIEW
 // ═══════════════════════════════════════════════════════════════
 import { state } from '../state.js';
+import { loadProjectSchema } from '../project-schema.js';
+import { refreshActions } from '../live-copy.js';
 import { api } from '../api.js';
 import { escHtml, fmtDate, projectCardInfo } from '../utils.js';
 import { showModal, hideModal, createModal, confirmDialog } from '../components/modals.js';
@@ -33,22 +35,6 @@ export function renderProjectSelector(): void {
 }
 
 /**
- * Loads a project's pm schema from the API and stores it on shared state when
- * it contains at least one type; failures are ignored so views keep using
- * fallback types.
- *
- * @param projectId - identifier of the project whose schema to load.
- */
-async function fetchProjectSchema(projectId: string): Promise<void> {
-  try {
-    const schema = await api<SchemaResponse>('GET', `/projects/${projectId}/pm/schema`);
-    if (schema && Array.isArray(schema.types) && schema.types.length) {
-      state.schema = schema;
-    }
-  } catch (_) { /* fallback to constants */ }
-}
-
-/**
  * Handles a selection: clears state and returns to the projects view when
  * deselected, otherwise activates the chosen project, wires the SSE stream,
  * fetches its schema, opens a view, and refreshes the items badge.
@@ -75,7 +61,7 @@ export async function onProjectSelect(id: string, view = 'items'): Promise<void>
   if (projName) projName.textContent = proj.name;
   browserWindow().__app?.connectSSE(proj.id);
   // Fetch schema in background — views use fallback until it resolves
-  fetchProjectSchema(proj.id);
+  void loadProjectSchema(proj.id, () => api<SchemaResponse>('GET', `/projects/${proj.id}/pm/schema`), refreshActions);
   showView(view);
   loadItemsBadge();
 }

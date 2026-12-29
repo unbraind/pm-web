@@ -25,6 +25,7 @@ import { PROJECT_READ_POLICIES } from '../services/project-read-policy.js';
 import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.js';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.js';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.js';
+import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.js";
 import { finishedIn, readFinished } from "../services/finished-statuses.js";
 import { projectEventViewers } from "../services/sse-access.js";
 import { createSSEAdmission } from "../services/sse-admission.js";
@@ -1697,7 +1698,14 @@ router.post("/close-many", ownProjectMutation(async (req, res) => {
     const statusFilter = body.filterStatus?.trim() || "open";
     // `pm` accepts comma-separated status lists and matches them case- and
     // whitespace-insensitively; the check reads every token like pm does.
-    if (statusFilter.split(",").some(await readFinished(project.ownerUserId, project.slug))) {
+    const isFinished = await readFinished(project.ownerUserId, project.slug).catch(() => null);
+    if (!isFinished) {
+        // Nothing was changed, so the same request can be sent again.
+        markIdempotencyPreCommitFailure(res);
+        res.status(503).json({ error: "The settings of the project could not be read. Nothing was changed; try again." });
+        return;
+    }
+    if (statusFilter.split(",").some(isFinished)) {
         res.status(400).json({ error: "close-many only selects non-terminal items; filterStatus cannot be closed, canceled or another finished status" });
         return;
     }

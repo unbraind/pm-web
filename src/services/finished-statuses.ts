@@ -1,6 +1,6 @@
 /** Which statuses end the work on an item: a project can register ones of its own beside `closed` and `canceled`. */
-import { normalizeStatusInput, readSettings, resolveRuntimeStatusRegistry, type PmSettings } from "@unbrained/pm-cli/sdk";
-import { assertPhysicalProjectStorage, getProjectDir, runSerialized } from "./pm-runner.ts";
+import { normalizeStatusInput, readSettingsWithMetadata, resolveRuntimeStatusRegistry, type PmSettings } from "@unbrained/pm-cli/sdk";
+import { assertObservationalInventoryWarnings, assertPhysicalProjectStorage, getProjectDir, runSerialized } from "./pm-runner.ts";
 
 /** Tells whether a status ends the work on an item. Other spellings that pm accepts, such as `cancelled`, count too. */
 export type IsFinished = (status: string | undefined) => boolean;
@@ -20,6 +20,9 @@ export function finishedIn(settings: PmSettings): IsFinished {
 export function readFinished(userId: string, slug: string): Promise<IsFinished> {
   return runSerialized(getProjectDir(userId, slug), async (storage) => {
     await assertPhysicalProjectStorage(storage);
-    return finishedIn(await readSettings(storage.tracker));
+    // For settings that it cannot read, pm answers with its defaults and a warning. Those would call finished work open.
+    const { settings, warnings } = await readSettingsWithMetadata(storage.tracker);
+    assertObservationalInventoryWarnings(warnings);
+    return finishedIn(settings);
   });
 }

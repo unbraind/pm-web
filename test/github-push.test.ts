@@ -167,6 +167,17 @@ test("an item in a finished status of the project's own closes its issue", async
   assert.deepEqual(states, ["closed", "closed"], "after creating the issue, and with the update");
 });
 
+test("a push says when GitHub created an issue but did not close it", async t => {
+  const github = fakeGithub(), { items: [id], pmRoot, push, links } = await setup(t, 1, github.answer);
+  execFileSync("pm", ["--pm-path", pmRoot, "close", id!, "Done"]);
+  github.failures.set("one#1", () => Response.json({ message: "Slow down" }, { status: 429 }));
+  const { status, body } = await push([id!]);
+  assert.equal(status, 200);
+  assert.equal((body.pushed as unknown[]).length, 1);
+  assert.deepEqual(body.errors, [`${id}: GitHub created issue #1, but did not close it. Use Update to close it.`]);
+  assert.equal((await links()).length, 1, "the item is linked, so that Update finds the issue");
+});
+
 test("only a deleted issue loses its link", async t => {
   const { github, id, ...f } = await setupItem(t);
   await f.push([id]);

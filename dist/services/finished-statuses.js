@@ -1,6 +1,6 @@
 /** Which statuses end the work on an item: a project can register ones of its own beside `closed` and `canceled`. */
-import { normalizeStatusInput, readSettings, resolveRuntimeStatusRegistry } from "@unbrained/pm-cli/sdk";
-import { assertPhysicalProjectStorage, getProjectDir, runSerialized } from "./pm-runner.js";
+import { normalizeStatusInput, readSettingsWithMetadata, resolveRuntimeStatusRegistry } from "@unbrained/pm-cli/sdk";
+import { assertObservationalInventoryWarnings, assertPhysicalProjectStorage, getProjectDir, runSerialized } from "./pm-runner.js";
 /** The finished statuses of a project, in the order of its settings. */
 export function finishedStatuses(settings) {
     return [...resolveRuntimeStatusRegistry(settings.schema).terminal_statuses];
@@ -14,7 +14,10 @@ export function finishedIn(settings) {
 export function readFinished(userId, slug) {
     return runSerialized(getProjectDir(userId, slug), async (storage) => {
         await assertPhysicalProjectStorage(storage);
-        return finishedIn(await readSettings(storage.tracker));
+        // For settings that it cannot read, pm answers with its defaults and a warning. Those would call finished work open.
+        const { settings, warnings } = await readSettingsWithMetadata(storage.tracker);
+        assertObservationalInventoryWarnings(warnings);
+        return finishedIn(settings);
     });
 }
 //# sourceMappingURL=finished-statuses.js.map

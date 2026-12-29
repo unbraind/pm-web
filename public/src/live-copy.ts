@@ -202,7 +202,7 @@ function writeField(field: HTMLElement, item: LiveRecord, value: string): void {
 }
 
 /** Refresh lifecycle action availability and show Reopen for finished items. */
-export function refreshActionState(root: HTMLElement, item: Item): void {
+export function refreshActionState(root: HTMLElement, item: Pick<Item, 'status'>): void {
   root.querySelectorAll<HTMLElement>('[data-item-action]').forEach(action => {
     const kind = action.dataset.itemAction;
     const finished = isFinished(item.status, state.schema);
@@ -210,6 +210,14 @@ export function refreshActionState(root: HTMLElement, item: Item): void {
     action.hidden = kind === 'reopen' ? !finished : finished && ['start', 'pause', 'claim'].includes(kind || '');
     action.setAttribute('aria-disabled', String(!enabled));
     action.title = enabled ? '' : `This action is unavailable for a ${String(item.status || 'draft').replace(/_/g, ' ')} item. Change its status in Update first.`;
+  });
+}
+
+/** Refresh the actions of every item on the screen, once the statuses of its project are known. */
+export function refreshActions(): void {
+  document.querySelectorAll<HTMLElement>('[data-item-id]').forEach(root => {
+    const status = root.querySelector<HTMLElement>('[data-live-field="detailStatus"]')?.dataset.liveValue;
+    if (status) refreshActionState(root, { status });
   });
 }
 

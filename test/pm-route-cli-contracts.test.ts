@@ -15,7 +15,7 @@ import { failedFixtureSetup } from './helpers/fixture-resources.ts';
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -582,6 +582,20 @@ test("a finished status of the project's own counts as finished in the schema, t
   assert.deepEqual([...finishedStatuses].sort(), ["canceled", "closed", "shipped"]);
   const events = (await (await read("calendar.ics")).text()).split("BEGIN:VEVENT").slice(1);
   assert.deepEqual(events.map((event) => [/SUMMARY:.*(shipped|review)/.exec(event)?.[1], /STATUS:(\w+)/.exec(event)?.[1]]).sort(), [["review", "CONFIRMED"], ["shipped", "CANCELLED"]]);
-  const refused = await read("close-many", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "Again", filterStatus: "review,Shipped" }) });
+  /** Close many items, always with the same key for one filter. */
+  const closeMany = (filterStatus: string) => read("close-many", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": `own-status-${filterStatus}` }, body: JSON.stringify({ reason: "Again", filterStatus }) });
+  const refused = await closeMany("review,Shipped");
   assert.equal(refused.status, 400, await refused.text());
+
+  // A project whose settings cannot be read changes nothing, and the same request works afterwards.
+  const settings = path.join(harness.workspace, ".agents", "pm", "settings.json");
+  await rename(settings, `${settings}.kept`);
+  await mkdir(settings);
+  const unread = await closeMany("review");
+  assert.equal(unread.status, 503, await unread.text());
+  await rm(settings, { recursive: true });
+  await rename(`${settings}.kept`, settings);
+  const closed = await closeMany("review");
+  assert.equal(closed.status, 200);
+  assert.equal((await closed.json() as { closed_count: number }).closed_count, 1);
 });
