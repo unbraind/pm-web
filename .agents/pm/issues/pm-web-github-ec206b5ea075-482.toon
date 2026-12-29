@@ -1,21 +1,24 @@
 id: pm-web-github-ec206b5ea075-482
 title: Node 22 CI Deep fails the function coverage gate after the local board merge
-description: "GH issue #482: https://github.com/unbraind/pm-web/issues/482 · author @unbraind · created 2026-12-27T13:33:06Z · updated 2026-12-27T15:30:38Z"
+description: "GH issue #482: https://github.com/unbraind/pm-web/issues/482 · author @unbraind · state reason completed · created 2026-12-27T13:33:06Z · updated 2026-12-28T20:22:33Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#482","github_author:unbraind"
 created_at: "2026-12-27T13:33:06Z"
-updated_at: "2026-12-28T09:11:38.645Z"
+updated_at: "2026-12-29T08:19:24.974Z"
+closed_at: "2026-12-28T20:22:33Z"
+completed_at: "2026-12-28T20:22:33Z"
 author: pm-github
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-28T20:22:33Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-28T20:22:33Z"
+github_closed_at: "2026-12-28T20:22:33Z"
 github_created_at: "2026-12-27T13:33:06Z"
 github_link_only: false
 github_number: 482
 github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-27T15:30:38Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-28T20:22:33Z"
 github_url: "https://github.com/unbraind/pm-web/issues/482"
-body: "## Observed\n\nOn `main` at `fd0becb6435ab8e10dbda98ba892efcf50134e10` (after #480), the [Node 22 Bun job](https://github.com/unbraind/pm-web/actions/runs/52108238720/job/161124950934) and [Node 22 npm job](https://github.com/unbraind/pm-web/actions/runs/52108238720/job/161124950960) both reported **97.67% function coverage against the 97.8% floor**. The Node 26 lanes passed on that run. It recurs on `7957494cfe5625e3c0de97c9c236019cbe52283b` (after #481): [Node 22 Bun](https://github.com/unbraind/pm-web/actions/runs/52114543119/job/161145006904) passed 1,158 tests with zero failures, then failed the same function coverage gate. Browser and independent checks passed on that run.\n\nThis is a release-gate failure, not evidence that the board is broken at runtime. The log shows `local-board.ts` at 83.33% function coverage on the latest failing lane, with lines 103–106 uncovered; that is a lead, not established attribution for the global shortfall.\n\n## Expected / acceptance\n\nThe existing [coverage policy](https://github.com/unbraind/pm-web/pull/476) should pass across the Node 22/26 npm/Bun Deep matrix. Compare per-file function counters under Node 22 and 26, add focused assertions for the uncovered behavior or document and correct a verified instrumentation difference, then verify both Node 22 lanes on the exact fix. Keep the 97.8% floor unless there is a measured reason to revise the coverage policy; don't infer a published fix from a main merge.\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-27T15:30:38Z)\n>\n> Verified on `main` after #483 (`f5b265e3815f579786067c95dbee03bdcc29a33f`): [Node 22 npm](https://github.com/unbraind/pm-web/actions/runs/52121005778/job/161165623618) and [Node 22 Bun](https://github.com/unbraind/pm-web/actions/runs/52121005778/job/161165623560) each passed all 1,160 tests and reached **97.82% function coverage** against the unchanged 97.8% floor. Both Node 22 lanes also passed on the next `main` revision after #484 in [CI Deep 52127929651](https://github.com/unbraind/pm-web/actions/runs/52127929651). The reported release gate is green on those two commits; this does not establish npm publication."
+body: "## Observed\n\nOn `main` at `fd0becb6435ab8e10dbda98ba892efcf50134e10` (after #480), the [Node 22 Bun job](https://github.com/unbraind/pm-web/actions/runs/52108238720/job/161124950934) and [Node 22 npm job](https://github.com/unbraind/pm-web/actions/runs/52108238720/job/161124950960) both reported **97.67% function coverage against the 97.8% floor**. The Node 26 lanes passed on that run. It recurs on `7957494cfe5625e3c0de97c9c236019cbe52283b` (after #481): [Node 22 Bun](https://github.com/unbraind/pm-web/actions/runs/52114543119/job/161145006904) passed 1,158 tests with zero failures, then failed the same function coverage gate. Browser and independent checks passed on that run.\n\nThis is a release-gate failure, not evidence that the board is broken at runtime. The log shows `local-board.ts` at 83.33% function coverage on the latest failing lane, with lines 103–106 uncovered; that is a lead, not established attribution for the global shortfall.\n\n## Expected / acceptance\n\nThe existing [coverage policy](https://github.com/unbraind/pm-web/pull/476) should pass across the Node 22/26 npm/Bun Deep matrix. Compare per-file function counters under Node 22 and 26, add focused assertions for the uncovered behavior or document and correct a verified instrumentation difference, then verify both Node 22 lanes on the exact fix. Keep the 97.8% floor unless there is a measured reason to revise the coverage policy; don't infer a published fix from a main merge.\n\n---\n\n### GitHub comments (2)\n\n> **@unbraind** (2026-12-27T15:30:38Z)\n>\n> Verified on `main` after #483 (`f5b265e3815f579786067c95dbee03bdcc29a33f`): [Node 22 npm](https://github.com/unbraind/pm-web/actions/runs/52121005778/job/161165623618) and [Node 22 Bun](https://github.com/unbraind/pm-web/actions/runs/52121005778/job/161165623560) each passed all 1,160 tests and reached **97.82% function coverage** against the unchanged 97.8% floor. Both Node 22 lanes also passed on the next `main` revision after #484 in [CI Deep 52127929651](https://github.com/unbraind/pm-web/actions/runs/52127929651). The reported release gate is green on those two commits; this does not establish npm publication.\n\n> **@unbraind** (2026-12-28T20:22:32Z)\n>\n> Closing: the Node 22 lanes passed after #483 and #484, and the full CI Deep run on `main` passed again on 2026-12-28 ([run list](https://github.com/unbraind/pm-web/actions/workflows/ci-deep.yml)). The 97.8% floor is unchanged."

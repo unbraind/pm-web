@@ -1,22 +1,25 @@
 id: pm-web-github-ec206b5ea075-369
 title: Daily gated issue sync is failing
-description: "GH issue #369: https://github.com/unbraind/pm-web/issues/369 · author @github-actions[bot] · state reason reopened · created 2026-11-26T09:31:11Z · updated 2026-12-28T08:33:11Z"
+description: "GH issue #369: https://github.com/unbraind/pm-web/issues/369 · author @github-actions[bot] · state reason completed · created 2026-11-26T09:31:11Z · updated 2026-12-28T09:15:02Z"
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-web#369","github_author:github-actions[bot]"
 created_at: "2026-11-26T09:31:11Z"
-updated_at: "2026-12-28T09:11:38.417Z"
+updated_at: "2026-12-29T08:19:24.808Z"
+closed_at: "2026-12-28T09:15:02Z"
+completed_at: "2026-12-28T09:15:02Z"
 author: pm-github
 release: v2026.12.12
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-28T09:15:02Z"
+github_close_reason: "Closed on GitHub as completed on 2026-12-28T09:15:02Z"
+github_closed_at: "2026-12-28T09:15:02Z"
 github_created_at: "2026-11-26T09:31:11Z"
 github_link_only: false
 github_number: 369
 github_release: ""
-github_state: open
-github_state_reason: reopened
-github_updated_at: "2026-12-28T08:33:11Z"
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-28T09:15:02Z"
 github_url: "https://github.com/unbraind/pm-web/issues/369"
 body: "<!-- pm-github-sync-status -->\n\npm CLI 2026.12.24 is newer than the newest host this pm-github release was tested with (2026.12.20); continuing. If the apply step fails, move the workflow pin to a newer pm-github release.\n\nFailing step: Preview GitHub to pm plan\nRun URL: https://github.com/unbraind/pm-web/actions/runs/52252816309/attempts/1\nRules: none\n\n\n---\n\n### GitHub comments (1)\n\n> **@unbraind** (2026-12-28T08:33:11Z)\n>\n> The [failing job](https://github.com/unbraind/pm-web/actions/runs/52252816309/job/161587829660) resolved **pm-github 2026.12.23** (no manual version input), with host **PM CLI 2026.12.24**. The host compatibility warning is not the terminal error: `pm-github-closure-fence` refused the preview before import and no branch was published. Separately, the scripts-off closed-mirror fixture passed with CLI .28 and pm-github .27 on [Ops #576](https://github.com/unbraind/pm-ops/pull/576#issuecomment-8143042156), so the green dependency test is not evidence that the scheduled job recovered. Check the reusable workflow’s resolved extension version and replay the gated preview with a compatible release while keeping the fence intact. The hosted logs do not establish that its underlying cause is identical to the earlier fixture."
