@@ -15,7 +15,7 @@ import { failedFixtureSetup } from './helpers/fixture-resources.ts';
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -566,4 +566,36 @@ test("close-many treats the caller's status filter as authoritative and refuses 
   assert.deepEqual((payload.rows ?? []).map((row) => row.id), [activeId]);
   assert.equal((await pmJson<{ item: { status: string } }>(harness.workspace, ["get", activeId])).item.status, "closed");
   assert.equal((await pmJson<{ item: { status: string } }>(harness.workspace, ["get", openId])).item.status, "open");
+});
+
+test("a finished status of the project's own counts as finished in the schema, the calendar and close-many", async (t) => {
+  const { harness, server } = await setupContractsTest(t);
+  await pmJson(harness.workspace, ["schema", "add-status", "shipped", "--role", "terminal"]);
+  await pmJson(harness.workspace, ["schema", "add-status", "review", "--role", "active"]);
+  for (const status of ["shipped", "review"]) {
+    const id = await createRecord(server, harness, "create", `Is ${status}`);
+    await pmJson(harness.workspace, ["update", id, "--status", status, "--deadline", "2026-06-10"]);
+  }
+  /** Read a route of the project. */
+  const read = async (route: string, init?: RequestInit) => authedFetch(server, harness.owner, `/api/projects/${harness.projectId}/pm/${route}`, init);
+  const { finishedStatuses } = await (await read("schema")).json() as { finishedStatuses: string[] };
+  assert.deepEqual([...finishedStatuses].sort(), ["canceled", "closed", "shipped"]);
+  const events = (await (await read("calendar.ics")).text()).split("BEGIN:VEVENT").slice(1);
+  assert.deepEqual(events.map((event) => [/SUMMARY:.*(shipped|review)/.exec(event)?.[1], /STATUS:(\w+)/.exec(event)?.[1]]).sort(), [["review", "CONFIRMED"], ["shipped", "CANCELLED"]]);
+  /** Close many items, always with the same key for one filter. */
+  const closeMany = (filterStatus: string) => read("close-many", { method: "POST", headers: { "content-type": "application/json", "idempotency-key": `own-status-${filterStatus}` }, body: JSON.stringify({ reason: "Again", filterStatus }) });
+  const refused = await closeMany("review,Shipped");
+  assert.equal(refused.status, 400, await refused.text());
+
+  // A project whose settings cannot be read changes nothing, and the same request works afterwards.
+  const settings = path.join(harness.workspace, ".agents", "pm", "settings.json");
+  await rename(settings, `${settings}.kept`);
+  await mkdir(settings);
+  const unread = await closeMany("review");
+  assert.equal(unread.status, 503, await unread.text());
+  await rm(settings, { recursive: true });
+  await rename(`${settings}.kept`, settings);
+  const closed = await closeMany("review");
+  assert.equal(closed.status, 200);
+  assert.equal((await closed.json() as { closed_count: number }).closed_count, 1);
 });

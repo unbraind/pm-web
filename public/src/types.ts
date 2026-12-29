@@ -220,6 +220,8 @@ export interface ProjectSchema {
   /** A schema-capable extension has no declarative type inventory. */
   extension_types_unavailable?: true;
   statuses: string[];
+  /** The statuses that end the work on an item, those of the project's own included. */
+  finishedStatuses?: string[];
   openStatus: string;
   closeStatus: string;
   canceledStatus: string;

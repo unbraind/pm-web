@@ -7,6 +7,7 @@ import { pool } from "../db.ts";
 import { requireAuth, type AuthRequest } from "../middleware/auth.ts";
 import { verifyProjectAccess } from "./projects.ts";
 import { runPm } from "../services/pm-runner.ts";
+import { readFinished } from "../services/finished-statuses.ts";
 import { decryptSecret } from "../crypto.ts";
 import { routeParam } from "./route-params.ts";
 
@@ -272,10 +273,12 @@ async function withGithubIssues(
 }
 
 /** Read one pm item with its full id; a caller may pass a shorthand such as `1`. */
-async function readPmItem(access: GithubProjectAccess, itemId: string): Promise<{ id: string; item: Record<string, unknown> } | null> {
+async function readPmItem(access: GithubProjectAccess, itemId: string): Promise<{ id: string; item: Record<string, unknown>; finished: boolean } | null> {
   const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
   const item = result.ok ? (result.parsed as { item?: Record<string, unknown> } | null)?.item : undefined;
-  return item ? { id: String(item["id"]), item } : null;
+  if (!item) return null;
+  const isFinished = await readFinished(access.ownerUserId, access.slug);
+  return { id: String(item["id"]), item, finished: isFinished(String(item["status"])) };
 }
 
 /** The only `state` values the GitHub issues API accepts. */
@@ -508,17 +511,19 @@ interface PmItemFields {
  *
  * @param itemId - The pm item id (used as a title fallback).
  * @param item - The parsed pm item object from `runPm get --json`.
+ * @param finished - Whether the status ends the work in this project; GitHub knows only open and closed.
  * @returns The extracted fields including pre-built `bodyLines`.
  */
 function extractPmItemFields(
   itemId: string,
   item: Record<string, unknown>,
+  finished: boolean,
 ): PmItemFields {
   const title = String(item["title"] || itemId);
   const status = String(item["status"] || "open");
   const description = String(item["description"] || "");
   const tags = Array.isArray(item["tags"]) ? (item["tags"] as string[]) : [];
-  const ghState = status === "closed" || status === "canceled" ? "closed" : "open";
+  const ghState = finished ? "closed" : "open";
   const assignee = item["assignee"] ? String(item["assignee"]) : null;
   const bodyLines = [
     `**pm item:** \`${itemId}\``,
@@ -713,6 +718,8 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
   if (itemIds.length > 50) { res.status(400).json({ error: "Cannot push more than 50 items at once" }); return; }
 
   const pushed: Array<{ pmItemId: string; issueNumber: number; issueUrl: string }> = [];
+  // Items whose new issue may still be open although they are finished. They are pushed and did not fail.
+  const unconfirmed: string[] = [];
   const errors: string[] = [];
   const projectId = routeParam(req, "id");
 
@@ -737,7 +744,7 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
           continue;
         }
 
-        const fields = extractPmItemFields(itemId, found.item);
+        const fields = extractPmItemFields(itemId, found.item, found.finished);
 
         const issuePayload: Record<string, unknown> = { title: fields.title, body: fields.bodyLines.join("\n") };
         const labels = fields.tags.filter(Boolean);
@@ -759,22 +766,21 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
 
         const issue = (await resp.json().catch(creationUncertain)) as { number: number; html_url: string; state: string };
 
-        if (fields.ghState === "closed") {
-          await ghFetch(
-            issueApiUrl(gh, issue.number),
-            token,
-            { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }
-          ).catch(() => undefined);
-        }
+        const confirmed = fields.ghState !== "closed" || await ghFetch(
+          issueApiUrl(gh, issue.number),
+          token,
+          { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }
+        ).then(({ ok }) => ok, () => false);
 
         await saveItemLink(projectId, itemId, issue).catch((error: unknown) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
 
         pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
+        if (!confirmed) unconfirmed.push(`${itemId}: GitHub did not confirm that issue #${issue.number} is closed. Use Update to close it.`);
       } catch (err) {
         errors.push(`${itemId}: ${errorText(err)}`);
       }
     }
-    res.json({ pushed, errors, total: itemIds.length });
+    res.json({ pushed, errors, unconfirmed, total: itemIds.length });
   });
 }));
 
@@ -783,7 +789,9 @@ router.patch("/push/:itemId", ownProjectMutation(async (req: AuthRequest, res) =
   const context = await requireGithubEdit(req, res);
   if (!context) return;
 
-  const found = await readPmItem(context.access, routeParam(req, "itemId"));
+  const found = await readPmItem(context.access, routeParam(req, "itemId"))
+    .catch((error: unknown) => { refuseUnchanged(res, 503, `The item could not be read: ${errorText(error)}`); });
+  if (res.headersSent) return;
   if (!found) { res.status(404).json({ error: "Item not found" }); return; }
   const { id: itemId, item } = found;
   const projectId = routeParam(req, "id");
@@ -805,7 +813,7 @@ router.patch("/push/:itemId", ownProjectMutation(async (req: AuthRequest, res) =
       return;
     }
 
-    const fields = extractPmItemFields(itemId, item);
+    const fields = extractPmItemFields(itemId, item, found.finished);
     const updatePayload: Record<string, unknown> = { title: fields.title, body: fields.bodyLines.join("\n"), state: fields.ghState };
     if (fields.tags.length > 0) updatePayload["labels"] = fields.tags.filter(Boolean);
 

@@ -1,6 +1,7 @@
 import { isRecentOwnItemEdit } from './edit-origin.js';
 import { api } from './api.js';
 import { state } from './state.js';
+import { isFinished } from './constants.js';
 import { escHtml, fmtDate, relTime, statusBadge } from './utils.js';
 import type { Item, User, PresenceUser, Comment, HistoryEntry } from './types.js';
 import type { ItemResponse, ListResponse, CommentsResponse, HistoryResponse } from './api-types.js';
@@ -201,14 +202,22 @@ function writeField(field: HTMLElement, item: LiveRecord, value: string): void {
 }
 
 /** Refresh lifecycle action availability and show Reopen for finished items. */
-export function refreshActionState(root: HTMLElement, item: Item): void {
+export function refreshActionState(root: HTMLElement, item: Pick<Item, 'status'>): void {
   root.querySelectorAll<HTMLElement>('[data-item-action]').forEach(action => {
     const kind = action.dataset.itemAction;
-    const finished = ['closed', 'canceled'].includes(item.status || '');
+    const finished = isFinished(item.status, state.schema);
     const enabled = kind === 'release' ? true : kind === 'reopen' ? finished : kind === 'start' ? item.status === 'open' : kind === 'pause' ? item.status === 'in_progress' : !finished;
     action.hidden = kind === 'reopen' ? !finished : finished && ['start', 'pause', 'claim'].includes(kind || '');
     action.setAttribute('aria-disabled', String(!enabled));
     action.title = enabled ? '' : `This action is unavailable for a ${String(item.status || 'draft').replace(/_/g, ' ')} item. Change its status in Update first.`;
+  });
+}
+
+/** Refresh the actions of every item on the screen, once the statuses of its project are known. */
+export function refreshActions(): void {
+  document.querySelectorAll<HTMLElement>('[data-item-id]').forEach(root => {
+    const status = root.querySelector<HTMLElement>('[data-live-field="detailStatus"]')?.dataset.liveValue;
+    if (status) refreshActionState(root, { status });
   });
 }
 

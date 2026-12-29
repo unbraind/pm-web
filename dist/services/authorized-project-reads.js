@@ -13,6 +13,7 @@ import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 export { ProjectReadError } from './project-read-error.js';
 import { readProjectAccess } from './project-access.js';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage } from './pm-runner.js';
+import { finishedStatuses } from './finished-statuses.js';
 /**
  * The SDK shortens an answer to 4,000 tokens by default, which suits the context of an agent. A page would silently miss
  * rows: a list of 200 items ended after about 105. The size of a response is limited by the read policies of the server.
@@ -97,7 +98,7 @@ function directoryReader(storage, key) {
                 const base = Array.isArray(runtime?.types) ? runtime.types : [];
                 const types = [...new Set([...base, ...effective.flatMap(extension => extension.contributions?.item_types ?? [])])];
                 const unavailable = effective.some(extension => extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined);
-                return { runtime, types, ...(unavailable ? { extension_types_unavailable: true } : {}) };
+                return { runtime, types, finished: finishedStatuses(settings), ...(unavailable ? { extension_types_unavailable: true } : {}) };
             },
             settings: () => readSettings(storage.tracker),
             graph: () => readPinnedProjectGraph(storage),
