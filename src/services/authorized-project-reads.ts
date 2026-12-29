@@ -14,6 +14,7 @@ import { PROJECT_READ_POLICIES, type TrackerReadKind } from './project-read-poli
 export { ProjectReadError } from './project-read-error.ts';
 import { readProjectAccess, type ProjectAccess, type ProjectPacketBinding } from './project-access.ts';
 import { assertPhysicalProjectStorage, assertProjectStorage, ProjectStorageChangedError, getProjectDir, observationalItemFolders, readObservationalCompleteList, runPinnedProjectReport, searchPinnedProject, pinProjectStorage, runOnPinnedStorage, type PinnedProjectStorage } from './pm-runner.ts';
+import { finishedStatuses } from './finished-statuses.ts';
 
 /**
  * The SDK shortens an answer to 4,000 tokens by default, which suits the context of an agent. A page would silently miss
@@ -38,7 +39,7 @@ export interface ProjectItemReader {
   complete(includeBody?: boolean): Promise<PmCompleteListResult>;
   at(id: string, ref: string): Promise<GetItemAtResult>;
   /** Read base runtime schema and manifest declarations without importing project code. */
-  schema(): Promise<{ runtime: ContractsResult['runtime_schema']; types: string[]; extension_types_unavailable?: true }>;
+  schema(): Promise<{ runtime: ContractsResult['runtime_schema']; types: string[]; finished: string[]; extension_types_unavailable?: true }>;
   contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;
   settings(): Promise<PmSettings>;
   graph(): ReturnType<typeof readPinnedProjectGraph>;
@@ -132,7 +133,7 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
         const base = Array.isArray(runtime?.types) ? runtime.types : [];
         const types = [...new Set([...base, ...effective.flatMap(extension => extension.contributions?.item_types ?? [])])];
         const unavailable = effective.some(extension => extension.capabilities?.includes('schema') && extension.contributions?.item_types === undefined);
-        return { runtime, types, ...(unavailable ? { extension_types_unavailable: true as const } : {}) };
+        return { runtime, types, finished: finishedStatuses(settings), ...(unavailable ? { extension_types_unavailable: true as const } : {}) };
       },
       settings: () => readSettings(storage.tracker),
       graph: () => readPinnedProjectGraph(storage),

@@ -35,6 +35,11 @@ export function getStatuses(schema?: ProjectSchema | null): string[] {
   return schema?.statuses?.length ? schema.statuses : [...FALLBACK_STATUSES];
 }
 
+/** Tell whether a status ends the work on an item, as the project defines it. */
+export function isFinished(status: string | undefined, schema?: ProjectSchema | null): boolean {
+  return (schema?.finishedStatuses ?? ['closed', 'canceled']).includes(status || '');
+}
+
 /** Map of item-type name to the single-character glyph shown in the UI for
  * that type. */
 export const TYPE_ICONS: Record<string, string> = {

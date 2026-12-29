@@ -14,6 +14,8 @@ export type CalendarItem = {
   title?: string;
   type?: string;
   status?: string;
+  /** Whether the status ends the work in its project; without it, closed and canceled do. */
+  finished?: boolean;
   priority?: number;
   deadline?: string;
   assignee?: string;
@@ -208,9 +210,9 @@ export function itemToVevent(
     lines.push(`CATEGORIES:${item.tags.map(icsEscapeText).join(",")}`);
   }
 
-  // Closed/canceled items are recorded as CANCELLED so subscribers can hide
+  // Finished items are recorded as CANCELLED so subscribers can hide
   // them; everything else is CONFIRMED.
-  const cancelled = item.status === "closed" || item.status === "canceled";
+  const cancelled = item.finished ?? (item.status === "closed" || item.status === "canceled");
   lines.push(`STATUS:${cancelled ? "CANCELLED" : "CONFIRMED"}`);
 
   lines.push("END:VEVENT");

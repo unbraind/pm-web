@@ -8,6 +8,8 @@ export type CalendarItem = {
     title?: string;
     type?: string;
     status?: string;
+    /** Whether the status ends the work in its project; without it, closed and canceled do. */
+    finished?: boolean;
     priority?: number;
     deadline?: string;
     assignee?: string;

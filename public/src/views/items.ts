@@ -8,7 +8,7 @@ import { api } from '../api.js';
 import { escHtml, statusBadge, priorityDot, typeIcon, relTime, fmtDate, setFormValue, resetButton } from '../utils.js';
 import { showModal, hideModal, createModal, confirmDialog } from '../components/modals.js';
 import { toast } from '../components/toast.js';
-import { getTypes, getStatuses, TYPE_ICONS, PRIORITY_LABELS } from '../constants.js';
+import { getTypes, getStatuses, isFinished, TYPE_ICONS, PRIORITY_LABELS } from '../constants.js';
 import { showView } from './router.js';
 import { loadItemsBadge } from './projects.js';
 import { renderLocalGraph, destroyLocalGraph } from './graph.js';
@@ -428,7 +428,7 @@ export function showBulkCloseModal(): void {
           <label class="form-label">Current status</label>
           <select class="form-select" id="bc-filter-status">
             <option value="">Any active status</option>
-            ${getStatuses(state.schema).filter(s => s !== 'closed' && s !== 'canceled').map(s=>`<option value="${s}">${s.replace('_',' ')}</option>`).join('')}
+            ${getStatuses(state.schema).filter(s => !isFinished(s, state.schema)).map(s=>`<option value="${s}">${s.replace('_',' ')}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -1223,8 +1223,8 @@ export async function openItemDetail(itemId: string): Promise<void> {
           <textarea class="form-textarea" id="close-reason" placeholder="Why is this being closed?" rows="3"></textarea>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn btn-primary" data-item-action="close" aria-disabled="${['closed', 'canceled'].includes(item.status || '')}" onclick="window.__app.closeItem('${escHtml(itemId)}','closed')">Close item</button>
-          <button class="btn btn-secondary" data-item-action="close" aria-disabled="${['closed', 'canceled'].includes(item.status || '')}" onclick="window.__app.closeItem('${escHtml(itemId)}','canceled')">Cancel item</button>
+          <button class="btn btn-primary" data-item-action="close" aria-disabled="${isFinished(item.status, state.schema)}" onclick="window.__app.closeItem('${escHtml(itemId)}','closed')">Close item</button>
+          <button class="btn btn-secondary" data-item-action="close" aria-disabled="${isFinished(item.status, state.schema)}" onclick="window.__app.closeItem('${escHtml(itemId)}','canceled')">Cancel item</button>
           <button class="btn btn-danger btn-sm" onclick="window.__app.confirmDeleteItem('${escHtml(itemId)}')">Delete item</button>
         </div>
       </div>

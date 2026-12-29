@@ -16,7 +16,7 @@ import { pool } from "../src/db.ts";
 import { authedFetch, initProjectTracker, seedProject, setupOwnerAppTest, uniqueSlug } from "./helpers/pg-harness.ts";
 
 /** One request that the app sent to GitHub. */
-interface GithubCall { method: string; path: string; signal: AbortSignal | null | undefined }
+interface GithubCall { method: string; path: string; signal: AbortSignal | null | undefined; body: BodyInit | null | undefined }
 
 /** Start the app with a tracker of `count` items linked to octo/one, and answer GitHub with `answer`. */
 async function setup(t: TestContext, count: number, answer: (call: GithubCall, creates: number) => Response | Promise<Response>) {
@@ -40,7 +40,7 @@ async function setup(t: TestContext, count: number, answer: (call: GithubCall, c
   t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.host !== "api.github.com") return realFetch(input, init);
-    const call = { method: init?.method ?? "GET", path: url.pathname, signal: init?.signal };
+    const call = { method: init?.method ?? "GET", path: url.pathname, signal: init?.signal, body: init?.body };
     calls.push(call);
     return answer(call, calls.filter(({ method }) => method === "POST").length);
   });
@@ -52,7 +52,7 @@ async function setup(t: TestContext, count: number, answer: (call: GithubCall, c
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
   const links = async () => (await request("GET", "links")).body.links as { pm_item_id: string; issue_url: string; synced_at: string; current: boolean }[];
-  return { projectId: project.id, items, calls, link, links, request, push: (itemIds: string[], key?: string) => request("POST", "push", { itemIds }, key) };
+  return { projectId: project.id, pmRoot, items, calls, link, links, request, push: (itemIds: string[], key?: string) => request("POST", "push", { itemIds }, key) };
 }
 
 /** A GitHub with numbered issues per repository, renamed repositories, transferred issues and fixed error answers. */
@@ -155,6 +155,16 @@ test("links follow a renamed repository and a transferred issue", async t => {
   assert.equal((await f.request("PATCH", `push/${id}`)).status, 409);
   assert.equal((await f.links()).find(link => link.pm_item_id === id)!.current, false, "the item can be selected again");
   assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
+});
+
+test("an item in a finished status of the project's own closes its issue", async t => {
+  const github = fakeGithub(), { items: [id], calls, pmRoot, push, request } = await setup(t, 1, github.answer);
+  execFileSync("pm", ["--pm-path", pmRoot, "schema", "add-status", "shipped", "--role", "terminal"]);
+  execFileSync("pm", ["--pm-path", pmRoot, "update", id!, "--status", "shipped"]);
+  assert.equal((await push([id!])).status, 200);
+  assert.equal((await request("PATCH", `push/${id}`)).status, 200);
+  const states = calls.filter(({ method }) => method === "PATCH").map(({ body }) => (JSON.parse(String(body)) as { state: string }).state);
+  assert.deepEqual(states, ["closed", "closed"], "after creating the issue, and with the update");
 });
 
 test("only a deleted issue loses its link", async t => {

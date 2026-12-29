@@ -30,6 +30,7 @@ import { PROJECT_READ_POLICIES, type TrackerReadKind } from '../services/project
 import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.ts';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.ts';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
+import { finishedIn, readFinished } from "../services/finished-statuses.ts";
 import { projectEventViewers } from "../services/sse-access.ts";
 import { createSSEAdmission } from "../services/sse-admission.ts";
 import { signalMutationRead } from "../services/mutation-read-signals.ts";
@@ -740,11 +741,12 @@ function pushTitleDescArgs(args: string[], body: Record<string, string>): void {
 registerProjectRead(router, "/schema", 'contracts', async (req, res, kind) => {
   const result = await projectItemRead(req, res, kind, reader => reader.schema());
   if (!result) return;
-  const { runtime: rt, types, extension_types_unavailable } = result.value;
+  const { runtime: rt, types, finished, extension_types_unavailable } = result.value;
   res.json({
     types,
     ...(extension_types_unavailable ? { extension_types_unavailable } : {}),
     statuses: Array.isArray(rt?.["statuses"]) ? rt["statuses"] : [],
+    finishedStatuses: finished,
     openStatus: typeof rt?.["open_status"] === "string" ? rt["open_status"] : "open",
     closeStatus: typeof rt?.["close_status"] === "string" ? rt["close_status"] : "closed",
     canceledStatus: typeof rt?.["canceled_status"] === "string" ? rt["canceled_status"] : "canceled",
@@ -1127,9 +1129,9 @@ registerProjectRead(router, "/calendar", 'item-folders', async (req, res, kind) 
 // Auth works via the usual token (header/cookie) or a
 // `?token=` query param, since calendar clients cannot send cookies.
 registerProjectRead(router, "/calendar.ics", 'item-folders', async (req, res, kind) => {
-  const read = await projectItemRead(req, res, kind, async (reader, project) => ({ listed: await reader.complete(), project }));
+  const read = await projectItemRead(req, res, kind, async (reader, project) => ({ listed: await reader.complete(), isFinished: finishedIn(await reader.settings()), project }));
   if (!read) return;
-  const { listed, project } = read.value;
+  const { listed, isFinished, project } = read.value;
 
   const items = itemsFromCompleteList(listed)
     .filter((i) => Boolean(i.deadline))
@@ -1138,6 +1140,7 @@ registerProjectRead(router, "/calendar.ics", 'item-folders', async (req, res, ki
       title: i.title,
       type: i.type,
       status: i.status,
+      finished: isFinished(i.status),
       priority: i.priority,
       deadline: i.deadline,
       assignee: i.assignee,
@@ -1741,9 +1744,9 @@ router.post("/close-many", ownProjectMutation(async (req: AuthRequest, res) => {
   // flag, so appending a second --filter-status could re-select terminal items.
   const statusFilter = body.filterStatus?.trim() || "open";
   // `pm` accepts comma-separated status lists and matches them case- and
-  // whitespace-insensitively, so every token is normalised before the check.
-  if (statusFilter.split(",").some((status) => ["closed", "canceled", "cancelled"].includes(status.trim().toLowerCase()))) {
-    res.status(400).json({ error: "close-many only selects non-terminal items; filterStatus cannot be closed or canceled" });
+  // whitespace-insensitively; the check reads every token like pm does.
+  if (statusFilter.split(",").some(await readFinished(project.ownerUserId, project.slug))) {
+    res.status(400).json({ error: "close-many only selects non-terminal items; filterStatus cannot be closed, canceled or another finished status" });
     return;
   }
   const listArgs = ["update-many", "--dry-run", "--filter-status", statusFilter];

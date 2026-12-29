@@ -22,6 +22,7 @@ export interface ProjectItemReader {
     schema(): Promise<{
         runtime: ContractsResult['runtime_schema'];
         types: string[];
+        finished: string[];
         extension_types_unavailable?: true;
     }>;
     contracts(selection?: Pick<GetContractsOptions, 'availabilityOnly' | 'action' | 'schemaOnly'>): Promise<ContractsResult>;

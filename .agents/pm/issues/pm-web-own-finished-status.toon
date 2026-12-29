@@ -1,0 +1,31 @@
+id: pm-web-own-finished-status
+title: Finished work in a status of the project's own is shown and exported as open
+description: "pm-web compares the names closed and canceled. An item in a finished status of the project's own (pm schema add-status shipped --role terminal) is a confirmed event in the calendar feed, keeps its GitHub issue open, offers Start, Pause, Claim and Close instead of Reopen, and close-many selects it again."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T13:25:58.757Z"
+updated_at: "2026-12-29T13:26:11.957Z"
+closed_at: "2026-12-29T13:26:10.944Z"
+completed_at: "2026-12-29T13:26:10.944Z"
+author: claude-orchestrator
+estimated_minutes: 90
+acceptance_criteria: "Every status with a terminal role counts as finished in the calendar feed, for GitHub, in close-many and for the buttons"
+repro_steps: "pm schema add-status shipped --role terminal; pm update <id> --status shipped; open the calendar feed, or push the item to GitHub"
+resolution: "The server reads the terminal statuses from the settings of the project and names them in the schema answer, which the browser uses for the buttons."
+expected_result: The event is CANCELLED and the issue is closed
+actual_result: "New tests push an item to GitHub and read the schema, the calendar feed and close-many; both fail without the repair. The neighbouring tests pass."
+files[7]{path,scope}:
+  public/src/constants.ts,project
+  src/ical.ts,project
+  src/routes/github.ts,project
+  src/routes/pm.ts,project
+  src/services/finished-statuses.ts,project
+  test/github-push.test.ts,project
+  test/pm-route-cli-contracts.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/github-push.test.ts,project,claude-orchestrator,"2026-12-29T13:26:08.683Z",local_mutation,fix/own-finished-status
+  npm run build && node --test test/pm-route-cli-contracts.test.ts,project,claude-orchestrator,"2026-12-29T13:26:09.706Z",local_mutation,fix/own-finished-status
+close_reason: "Finished work in a status of the project's own is shown and exported as open: repaired"
+body: ""

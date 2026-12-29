@@ -1,6 +1,7 @@
 import { isRecentOwnItemEdit } from './edit-origin.js';
 import { api } from './api.js';
 import { state } from './state.js';
+import { isFinished } from './constants.js';
 import { escHtml, fmtDate, relTime, statusBadge } from './utils.js';
 import type { Item, User, PresenceUser, Comment, HistoryEntry } from './types.js';
 import type { ItemResponse, ListResponse, CommentsResponse, HistoryResponse } from './api-types.js';
@@ -204,7 +205,7 @@ function writeField(field: HTMLElement, item: LiveRecord, value: string): void {
 export function refreshActionState(root: HTMLElement, item: Item): void {
   root.querySelectorAll<HTMLElement>('[data-item-action]').forEach(action => {
     const kind = action.dataset.itemAction;
-    const finished = ['closed', 'canceled'].includes(item.status || '');
+    const finished = isFinished(item.status, state.schema);
     const enabled = kind === 'release' ? true : kind === 'reopen' ? finished : kind === 'start' ? item.status === 'open' : kind === 'pause' ? item.status === 'in_progress' : !finished;
     action.hidden = kind === 'reopen' ? !finished : finished && ['start', 'pause', 'claim'].includes(kind || '');
     action.setAttribute('aria-disabled', String(!enabled));

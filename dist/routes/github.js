@@ -7,6 +7,7 @@ import { pool } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyProjectAccess } from "./projects.js";
 import { runPm } from "../services/pm-runner.js";
+import { readFinished } from "../services/finished-statuses.js";
 import { decryptSecret } from "../crypto.js";
 import { routeParam } from "./route-params.js";
 const router = Router({ mergeParams: true });
@@ -218,7 +219,10 @@ async function withGithubIssues(res, projectId, linked, work) {
 async function readPmItem(access, itemId) {
     const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
     const item = result.ok ? result.parsed?.item : undefined;
-    return item ? { id: String(item["id"]), item } : null;
+    if (!item)
+        return null;
+    const isFinished = await readFinished(access.ownerUserId, access.slug);
+    return { id: String(item["id"]), item, finished: isFinished(String(item["status"])) };
 }
 /** The only `state` values the GitHub issues API accepts. */
 const GITHUB_ISSUE_STATES = new Set(["open", "closed", "all"]);
@@ -383,14 +387,15 @@ async function requireProjectRepoAndToken(res, req, ownerUserId) {
  *
  * @param itemId - The pm item id (used as a title fallback).
  * @param item - The parsed pm item object from `runPm get --json`.
+ * @param finished - Whether the status ends the work in this project; GitHub knows only open and closed.
  * @returns The extracted fields including pre-built `bodyLines`.
  */
-function extractPmItemFields(itemId, item) {
+function extractPmItemFields(itemId, item, finished) {
     const title = String(item["title"] || itemId);
     const status = String(item["status"] || "open");
     const description = String(item["description"] || "");
     const tags = Array.isArray(item["tags"]) ? item["tags"] : [];
-    const ghState = status === "closed" || status === "canceled" ? "closed" : "open";
+    const ghState = finished ? "closed" : "open";
     const assignee = item["assignee"] ? String(item["assignee"]) : null;
     const bodyLines = [
         `**pm item:** \`${itemId}\``,
@@ -602,7 +607,7 @@ router.post("/push", ownProjectMutation(async (req, res) => {
                     errors.push(`${itemId}: already linked to #${located.number}; use Update to change that issue`);
                     continue;
                 }
-                const fields = extractPmItemFields(itemId, found.item);
+                const fields = extractPmItemFields(itemId, found.item, found.finished);
                 const issuePayload = { title: fields.title, body: fields.bodyLines.join("\n") };
                 const labels = fields.tags.filter(Boolean);
                 if (labels.length > 0)
@@ -661,7 +666,7 @@ router.patch("/push/:itemId", ownProjectMutation(async (req, res) => {
             res.status(409).json({ error: `The linked issue is not in ${gh.owner}/${gh.repo}. Push the item to create an issue there.` });
             return;
         }
-        const fields = extractPmItemFields(itemId, item);
+        const fields = extractPmItemFields(itemId, item, found.finished);
         const updatePayload = { title: fields.title, body: fields.bodyLines.join("\n"), state: fields.ghState };
         if (fields.tags.length > 0)
             updatePayload["labels"] = fields.tags.filter(Boolean);

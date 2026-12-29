@@ -166,9 +166,9 @@ export function itemToVevent(item, opts) {
     if (item.tags && item.tags.length) {
         lines.push(`CATEGORIES:${item.tags.map(icsEscapeText).join(",")}`);
     }
-    // Closed/canceled items are recorded as CANCELLED so subscribers can hide
+    // Finished items are recorded as CANCELLED so subscribers can hide
     // them; everything else is CONFIRMED.
-    const cancelled = item.status === "closed" || item.status === "canceled";
+    const cancelled = item.finished ?? (item.status === "closed" || item.status === "canceled");
     lines.push(`STATUS:${cancelled ? "CANCELLED" : "CONFIRMED"}`);
     lines.push("END:VEVENT");
     return lines.map(foldLine).join("\r\n");
