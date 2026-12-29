@@ -399,6 +399,8 @@ export interface GitHubPushedItem {
 /** Response from `POST /api/projects/:id/github/push` — see src/routes/github.ts. */
 export interface GitHubPushResponse {
   pushed: GitHubPushedItem[];
+  /** Pushed items whose issue may still be open although the item is finished. */
+  unconfirmed?: string[];
   errors: string[];
   total: number;
 }

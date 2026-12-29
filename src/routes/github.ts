@@ -718,6 +718,8 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
   if (itemIds.length > 50) { res.status(400).json({ error: "Cannot push more than 50 items at once" }); return; }
 
   const pushed: Array<{ pmItemId: string; issueNumber: number; issueUrl: string }> = [];
+  // Items whose new issue may still be open although they are finished. They are pushed and did not fail.
+  const unconfirmed: string[] = [];
   const errors: string[] = [];
   const projectId = routeParam(req, "id");
 
@@ -764,7 +766,7 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
 
         const issue = (await resp.json().catch(creationUncertain)) as { number: number; html_url: string; state: string };
 
-        const asWanted = fields.ghState !== "closed" || await ghFetch(
+        const confirmed = fields.ghState !== "closed" || await ghFetch(
           issueApiUrl(gh, issue.number),
           token,
           { method: "PATCH", body: JSON.stringify({ state: "closed" }), headers: { "Content-Type": "application/json" } }
@@ -773,12 +775,12 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
         await saveItemLink(projectId, itemId, issue).catch((error: unknown) => { throw new Error(`GitHub issue #${issue.number} was created, but its link could not be saved. Do not push this item again`, { cause: error }); });
 
         pushed.push({ pmItemId: itemId, issueNumber: issue.number, issueUrl: issue.html_url });
-        if (!asWanted) errors.push(`${itemId}: GitHub created issue #${issue.number}, but did not close it. Use Update to close it.`);
+        if (!confirmed) unconfirmed.push(`${itemId}: GitHub did not confirm that issue #${issue.number} is closed. Use Update to close it.`);
       } catch (err) {
         errors.push(`${itemId}: ${errorText(err)}`);
       }
     }
-    res.json({ pushed, errors, total: itemIds.length });
+    res.json({ pushed, errors, unconfirmed, total: itemIds.length });
   });
 }));
 

@@ -100,7 +100,7 @@ test("an item gets one issue per repository, also for shorthand and repeated ids
   const [id] = f.items as [string];
   const shorthand = id.slice(id.indexOf("-") + 1);
   const first = await f.push([shorthand, id, shorthand]);
-  assert.deepEqual(first.body, { pushed: [{ pmItemId: id, issueNumber: 1, issueUrl: "https://github.com/Octo/one/issues/1" }], errors: [], total: 3 });
+  assert.deepEqual(first.body, { pushed: [{ pmItemId: id, issueNumber: 1, issueUrl: "https://github.com/Octo/one/issues/1" }], errors: [], unconfirmed: [], total: 3 });
   const [link] = await f.links();
   assert.deepEqual((await f.push([shorthand])).body.errors, [`${id}: already linked to #1; use Update to change that issue`]);
   assert.deepEqual(await f.links(), [link], "a refused push does not count as synced");
@@ -167,14 +167,14 @@ test("an item in a finished status of the project's own closes its issue", async
   assert.deepEqual(states, ["closed", "closed"], "after creating the issue, and with the update");
 });
 
-test("a push says when GitHub created an issue but did not close it", async t => {
+test("a push says when GitHub did not confirm that a new issue is closed", async t => {
   const github = fakeGithub(), { items: [id], pmRoot, push, links } = await setup(t, 1, github.answer);
   execFileSync("pm", ["--pm-path", pmRoot, "close", id!, "Done"]);
   github.failures.set("one#1", () => Response.json({ message: "Slow down" }, { status: 429 }));
   const { status, body } = await push([id!]);
   assert.equal(status, 200);
   assert.equal((body.pushed as unknown[]).length, 1);
-  assert.deepEqual(body.errors, [`${id}: GitHub created issue #1, but did not close it. Use Update to close it.`]);
+  assert.deepEqual([body.errors, body.unconfirmed], [[], [`${id}: GitHub did not confirm that issue #1 is closed. Use Update to close it.`]], "the item counts once");
   assert.equal((await links()).length, 1, "the item is linked, so that Update finds the issue");
 });
 

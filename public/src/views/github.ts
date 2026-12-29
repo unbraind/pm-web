@@ -322,9 +322,11 @@ export async function pushItemsToGitHub(): Promise<void> {
     const data = await api<GitHubPushResponse>('POST', `/projects/${state.currentProject!.id}/github/push`, { itemIds });
     const pushed = data.pushed || [];
     const errors = data.errors || [];
+    const unconfirmed = data.unconfirmed || [];
     githubOpToast('Pushed', 'item', pushed.length, errors);
     showResultEl(resultEl, githubResultBox('Push Results',
       `${pushed.length > 0 ? `<div style="color:var(--app-status-closed);font-size:13px;margin-bottom:6px">✓ Pushed ${pushed.length}: ${pushed.map((p)=>`<a href="${escHtml(p.issueUrl)}" target="_blank" style="color:var(--app-accent)">#${p.issueNumber}</a>`).join(', ')}</div>` : ''}
+      ${unconfirmed.length > 0 ? `<div style="font-size:13px;margin-bottom:6px">${unconfirmed.map(escHtml).join('<br>')}</div>` : ''}
       ${errors.length > 0 ? `<div style="color:var(--app-status-blocked);font-size:13px">✗ ${errors.length} failed: ${errors.map((e)=>escHtml(String(e))).join('; ')}</div>` : ''}`));
     loadItemsForPush();
   } catch(err: unknown) {

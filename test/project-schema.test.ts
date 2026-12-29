@@ -18,11 +18,16 @@ test('a project uses its own finished statuses, and the built-in ones until they
   await loadProjectSchema('one', async () => workflow('shipped'), () => { refreshed++; });
   assert.deepEqual([isFinished('shipped', state.schema), isFinished('open', state.schema), refreshed], [true, false, 1]);
 
+  const again = loadProjectSchema('one', async () => workflow('delivered'), () => { refreshed++; });
+  assert.equal(isFinished('shipped', state.schema), true, 'the same project keeps its workflow meanwhile');
+  await again;
+  assert.deepEqual([isFinished('delivered', state.schema), refreshed], [true, 2]);
+
   select('two');
   const failing = loadProjectSchema('two', async () => { throw new Error('offline'); }, () => { refreshed++; });
-  assert.equal(isFinished('shipped', state.schema), false, 'the statuses of the project before are gone at once');
+  assert.equal(isFinished('delivered', state.schema), false, 'the statuses of the project before are gone at once');
   await failing;
-  assert.deepEqual([isFinished('shipped', state.schema), isFinished('canceled', state.schema), refreshed], [false, true, 1]);
+  assert.deepEqual([isFinished('delivered', state.schema), isFinished('canceled', state.schema), refreshed], [false, true, 2]);
 });
 
 test('an answer that comes after another project was selected is dropped', async t => {
