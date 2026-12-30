@@ -1,0 +1,21 @@
+id: pm-web-pm-2026-12-30
+title: Two advisories block the release of pm-web
+description: "The production audit fails for tar inside pm-cli up to 2026.12.29 and for minimatch before 11.0.25, so Daily Release and pull requests are red (run 52738376358)."
+type: Issue
+status: closed
+priority: 0
+tags: []
+created_at: "2026-12-30T14:18:53.883Z"
+updated_at: "2026-12-30T14:19:05.828Z"
+closed_at: "2026-12-30T14:19:04.959Z"
+completed_at: "2026-12-30T14:19:04.959Z"
+author: claude-orchestrator
+acceptance_criteria: npm audit finds nothing and the release runs
+resolution: "pm-cli 2026.12.30 bundles tar 8.2.3; pm-ops and pm-changelog move with it, and minimatch is updated"
+expected_result: The audit no longer blocks CI and the release
+actual_result: "npm audit reports 0 vulnerabilities; typecheck, lint and the test build pass"
+files[2]{path,scope}:
+  package-lock.json,project
+  package.json,project
+close_reason: npm audit finds nothing
+body: ""
