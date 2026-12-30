@@ -7,11 +7,11 @@
  */
 export function hiddenItemsNote(warnings: unknown): string {
   const entries = (Array.isArray(warnings) ? warnings : [])
-    .map(warning => /^item_list_type_unregistered:(?:(.+):)?(\d+)$/.exec(String(warning)))
+    .map(warning => /^item_list_type_unregistered:(?:(.+):)?(\d+)$/s.exec(String(warning)))
     .filter(match => match !== null);
   if (entries.length === 0) return '';
   const count = entries.reduce((sum, [, , items]) => sum + Number(items), 0);
-  const folders = entries.flatMap(([, folder]) => folder === undefined ? [] : [`"${folder}"`]);
+  const folders = entries.flatMap(([, folder, items]) => folder === undefined ? [] : [`"${folder}"${entries.length > 1 ? ` (${items})` : ''}`]);
   const start = `${count} ${count === 1 ? 'item is' : 'items are'} not shown, because `;
   if (folders.length === 0) return `${start}${count === 1 ? 'its' : 'their'} item type is not set up. People who can edit the project can solve this.`;
   return `${start}the item type of the folder${folders.length === 1 ? '' : 's'} ${folders.join(', ')} is not set up. `

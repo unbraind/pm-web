@@ -55,13 +55,13 @@ export interface IncompleteListBody {
 export function incompleteListFailure(error: unknown, mayEdit: boolean): IncompleteListBody | undefined {
   if (!(error instanceof PmCliError) || error.code !== 'list_source_incomplete') return undefined;
   // pm names the folders only in its message: "... not registered (plants: 2, trees: 1)."
-  const named = /^List source is incomplete: \d+ item\(s\) have a type that is not registered \((.+)\)\.$/.exec(error.message)?.[1];
+  const named = /^List source is incomplete: \d+ item\(s\) have a type that is not registered \((.+)\)\.$/s.exec(error.message)?.[1];
   if (named === undefined) return undefined;
   if (!mayEdit) {
     return { code: 'project_list_incomplete', error: 'Some items of this project have an item type that is not set up, so its items cannot be shown. People who can edit the project can solve this.' };
   }
   // A folder name may contain a comma, so an entry ends at its number.
-  const folders = [...named.matchAll(/(.+?): (\d+)(?:, |$)/g)].map(([, folder, items]) => ({ folder: folder!, items: Number(items) }));
+  const folders = [...named.matchAll(/(.+?): (\d+)(?:, |$)/gs)].map(([, folder, items]) => ({ folder: folder!, items: Number(items) }));
   return {
     code: 'project_list_incomplete', folders,
     error: `Some items have an item type that is not set up (${folders.map(({ folder, items }) => `${items} in the folder "${folder}"`).join(', ')}), `
@@ -75,7 +75,7 @@ export function incompleteListFailure(error: unknown, mayEdit: boolean): Incompl
  */
 export function listForViewer<T extends { warnings?: unknown }>(list: T): T {
   if (!Array.isArray(list.warnings)) return list;
-  const counts = list.warnings.map(warning => /^item_list_type_unregistered:.+:(\d+)$/.exec(String(warning))?.[1]);
+  const counts = list.warnings.map(warning => /^item_list_type_unregistered:.+:(\d+)$/s.exec(String(warning))?.[1]);
   const hidden = counts.reduce((sum, count) => sum + Number(count ?? 0), 0);
   const others = list.warnings.filter((_warning, index) => counts[index] === undefined);
   return { ...list, warnings: hidden === 0 ? others : [...others, `item_list_type_unregistered:${hidden}`] };
