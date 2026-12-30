@@ -96,7 +96,6 @@ export async function initSchema() {
       UNIQUE(user_id, slug)
     );
 
-    CREATE INDEX IF NOT EXISTS pm_projects_user_id ON pm_projects(user_id);
 
 
 CREATE TABLE IF NOT EXISTS pm_agent_context (
@@ -108,7 +107,6 @@ CREATE TABLE IF NOT EXISTS pm_agent_context (
   revision TEXT GENERATED ALWAYS AS (packet->>'revision') STORED,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS pm_agent_context_project ON pm_agent_context(project_id, updated_at DESC);
 
     CREATE TABLE IF NOT EXISTS pm_groups (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -143,14 +141,18 @@ CREATE INDEX IF NOT EXISTS pm_agent_context_project ON pm_agent_context(project_
       UNIQUE(project_id, shared_with_group_id)
     );
   `);
-    // Migrations for new columns (idempotent)
-    await pool.query(`
-    ALTER TABLE pm_users ADD COLUMN IF NOT EXISTS github_token TEXT;
-    ALTER TABLE pm_users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE;
-    ALTER TABLE pm_projects ADD COLUMN IF NOT EXISTS github_owner TEXT;
-    ALTER TABLE pm_projects ADD COLUMN IF NOT EXISTS github_repo TEXT;
-    ALTER TABLE pm_projects ADD COLUMN IF NOT EXISTS github_sync_enabled BOOLEAN DEFAULT FALSE;
-  `);
+    // Indexes and new columns (idempotent). One query per table: the statements of one query share a transaction, and
+    // CREATE INDEX and ALTER TABLE lock their table even when nothing changes. Holding pm_users while waiting for
+    // pm_projects deadlocks with a request that has written a project and then reads a user.
+    await pool.query("CREATE INDEX IF NOT EXISTS pm_projects_user_id ON pm_projects(user_id)");
+    await pool.query("CREATE INDEX IF NOT EXISTS pm_agent_context_project ON pm_agent_context(project_id, updated_at DESC)");
+    await pool.query(`ALTER TABLE pm_users
+    ADD COLUMN IF NOT EXISTS github_token TEXT,
+    ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE pm_projects
+    ADD COLUMN IF NOT EXISTS github_owner TEXT,
+    ADD COLUMN IF NOT EXISTS github_repo TEXT,
+    ADD COLUMN IF NOT EXISTS github_sync_enabled BOOLEAN DEFAULT FALSE`);
     await pool.query(`
     CREATE TABLE IF NOT EXISTS pm_external_identities (
       issuer TEXT NOT NULL,
