@@ -1,0 +1,21 @@
+id: pm-web-audit-tar-8-2
+title: Restore the production audit after the December 30 tar advisory
+description: "The Node 26 release gate reached audit:prod after coverage and capacity passed. It reports GHSA-q375-c72j-q2hj against the nested tar 8.1.9 in the pinned @unbrained/pm-cli dependency. The lockfile is identical to origin/main. The advisory lists tar 8.2.1 as the first patched version."
+type: Issue
+status: open
+priority: 1
+tags[2]: audit,dependencies
+created_at: "2026-12-30T04:53:35.381Z"
+updated_at: "2026-12-30T04:53:35.381Z"
+author: codex-agent
+acceptance_criteria: "The pinned production dependency graph resolves a patched tar and npm run audit:prod passes without forced dependency downgrades."
+reporter: codex-agent
+severity: low
+files[1]{path,scope}:
+  package-lock.json,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  "timeout 45s npm run audit:prod",project,codex-agent,"2026-12-30T04:53:35.381Z",local_mutation,test/cover-release-scripts
+docs[2]{path,scope}:
+  "https://github.com/advisories/GHSA-q375-c72j-q2hj",project
+  "https://github.com/unbraind/pm-web/actions/runs/52680509958",project
+body: ""
