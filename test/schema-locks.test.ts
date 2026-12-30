@@ -13,12 +13,13 @@ test('the schema setup holds no table while it waits for another', async t => {
   // Tables of its own: schema changes on the shared ones would hold up the tests of other files.
   assert.ok(pool instanceof pg.Pool);
   assert.equal(pool.totalCount, 0, 'the pool of the server must not have connected yet');
-  const { connectionString } = pool.options;
+  // Read each field: pg hides the password from a copy of the options.
+  const { connectionString, host, port, user, password, database } = pool.options;
   const schema = `schema_locks_${randomUUID().replaceAll('-', '')}`;
   const options = `-c search_path=${schema}`;
   pool.options.options = options;
   // The request and the look at the locks have their own connections, however small the pool of the server is.
-  const own = new pg.Pool({ ...pool.options, connectionString, options, max: 2 });
+  const own = new pg.Pool({ connectionString, host, port, user, password, database, options, max: 2 });
   t.after(async () => {
     await own.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     await Promise.all([own.end(), pool.end()]);
