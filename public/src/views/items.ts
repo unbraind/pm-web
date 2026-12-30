@@ -5,6 +5,7 @@ import { liveFieldValue, changedDraftFields, liveCollectionMarkup, refreshAction
 // ═══════════════════════════════════════════════════════════════
 import { state } from '../state.js';
 import { api } from '../api.js';
+import { hiddenItemsNote } from '../hidden-items.js';
 import { escHtml, statusBadge, priorityDot, typeIcon, relTime, fmtDate, setFormValue, resetButton } from '../utils.js';
 import { showModal, hideModal, createModal, confirmDialog } from '../components/modals.js';
 import { toast } from '../components/toast.js';
@@ -621,6 +622,7 @@ export async function renderItemsView(keepPages = false): Promise<void> {
         <button class="btn btn-primary" onclick="window.__app.showView('create')">+ New item</button>
       </div>
     </div>
+    <div class="page-subtitle" id="items-hidden" role="status"></div>
     <div class="status-tabs" style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
       ${['','open','in_progress','blocked','draft','closed','canceled'].map(s=>`<button class="btn btn-sm ${state.itemFilters.status===s?'btn-ghost active':'btn-ghost'}" onclick="window.__app.setStatusFilter('${s}')">${s===''?'All':s.replace('_',' ')}</button>`).join('')}
     </div>
@@ -661,7 +663,7 @@ let shownPath = '';
 let wantedPages = 1;
 
 /** Loads the first pages of a list, or fails if one of them does: a part cannot be told apart from deleted items. */
-async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean }> {
+async function loadItemPages(path: string, pages: number): Promise<{ items: Item[]; total: number; more: boolean; hidden: string }> {
   const first = await api<ListResponse>('GET', path);
   const items = first.items || [];
   let next = first.next_cursor ?? null;
@@ -670,7 +672,7 @@ async function loadItemPages(path: string, pages: number): Promise<{ items: Item
     items.push(...(data.items || []));
     next = data.next_cursor ?? null;
   }
-  return { items, total: first.total ?? items.length, more: next !== null };
+  return { items, total: first.total ?? items.length, more: next !== null, hidden: hiddenItemsNote(first.warnings) };
 }
 
 /** Shows one more page of the current list. */
@@ -725,7 +727,7 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
   const path = `/projects/${pid}/pm/${f.status ? 'list' : 'list-all'}?${params}`;
 
   try {
-    const { items: loaded, total, more } = await loadItemPages(path, pages);
+    const { items: loaded, total, more, hidden } = await loadItemPages(path, pages);
     if (state.currentProject?.id !== pid || requestSeq !== itemsRequestSeq) return;
     shownPages = pages;
     shownPath = path;
@@ -733,6 +735,8 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
     rememberItems(loaded);
     const sub = document.getElementById('items-subtitle');
     if (sub) sub.textContent = more ? `${state.items.length} of ${total} items` : `${state.items.length} item${state.items.length!==1?'s':''}`;
+    const hiddenEl = document.getElementById('items-hidden');
+    if (hiddenEl) hiddenEl.textContent = hidden;
     const moreEl = document.getElementById('items-more');
     if (moreEl) moreEl.innerHTML = more ? `<button class="btn btn-secondary" onclick="window.__app.loadMoreItems()">Load more</button>` : '';
     renderItemsList(preserveRows);
@@ -752,6 +756,7 @@ export async function fetchAndRenderItems(preserveRows = false, additional = fal
     // The number and the button belong to cards that the message replaces.
     shownPath = '';
     document.getElementById('items-subtitle')?.replaceChildren();
+    document.getElementById('items-hidden')?.replaceChildren();
     document.getElementById('items-more')?.replaceChildren();
     const listEl = document.getElementById('items-list');
     if (listEl) listEl.innerHTML = `<div class="empty-state"><div class="empty-state-text">Failed to load items: ${escHtml(err instanceof Error ? err.message : String(err))}</div><button class="btn btn-secondary btn-sm" onclick="window.__app.refreshItems()">Try again</button></div>`;

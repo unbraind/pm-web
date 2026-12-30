@@ -17,6 +17,7 @@ import { ProjectReadError, readAuthorizedProject, type ProjectItemReader } from 
 import { assertObservationalInventoryWarnings, pinProjectStorage, readCompletePmItems, runGetItemAt, runOnPinnedStorage, runPm, runSerialized } from '../src/services/pm-runner.ts';
 import { readAcrossStorageSwitch } from './helpers/workspace-alias-probe.ts';
 import { waitForProbe } from './helpers/probe.ts';
+import { hiddenItemsNote } from '../public/src/hidden-items.ts';
 import { createPlainContractTracker } from './helpers/plain-contract-tracker.ts';
 import { ProjectFixtureResources, authedFetch, ensureSchema, seedProject, seedUser, seedUserShare, startApp } from './helpers/pg-harness.ts';
 import { captureLogs, setLogLevel } from './helpers/stdout-logs.ts';
@@ -595,7 +596,15 @@ test('observational reads refuse extension-defined item folders without activati
   const body = await edited.json() as { error: string };
   assert.equal(edited.status, 503);
   assert.deepEqual(body, { code: 'project_list_incomplete', folders: [{ folder: 'extension-records', items: 1 }], error: body.error });
-  assert.match(body.error, /1 in the folder extension-records\).*Custom Schema Types/s);
+  assert.match(body.error, /1 in the folder "extension-records"\).*Custom Schema Types/s);
+  const searched = await (await authedFetch(server, owner, `/api/projects/${project.id}/pm/search?q=native`)).json() as { code?: string };
+  assert.equal(searched.code, 'project_list_incomplete');
+  // The pages of the item list leave the item out and say so in a warning, which the page turns into a note.
+  for (const endpoint of ['list', 'list-all']) {
+    const listed = await (await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`)).json() as { items: { id: string }[]; warnings?: string[] };
+    assert.deepEqual([listed.items.some(({ id }) => id === hidden.item.id), listed.warnings], [false, ['item_list_type_unregistered:extension-records:1']], endpoint);
+    assert.match(hiddenItemsNote(listed.warnings), /^1 item is not shown, .*"extension-records"/);
+  }
   // Adding the type again, as the message says, brings the board back.
   const restored = await authedFetch(server, owner, `/api/projects/${project.id}/pm/schema/add-type`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'HiddenRecord', folder: 'extension-records' }),

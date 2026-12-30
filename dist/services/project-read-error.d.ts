@@ -34,5 +34,9 @@ export interface IncompleteListBody {
         items: number;
     }[];
 }
-/** Explain a list that pm refuses since 2026.12.30 instead of leaving items out. Viewers get no names of the tracker. */
+/**
+ * Explain a list that pm refuses since 2026.12.30 instead of leaving items out. Viewers get no names of the tracker.
+ * pm uses the same code for files that it cannot read, alone or together with unknown types. Adding a type does not
+ * solve that, so only a message about unknown types alone is explained here.
+ */
 export declare function incompleteListFailure(error: unknown, mayEdit: boolean): IncompleteListBody | undefined;
