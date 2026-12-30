@@ -190,7 +190,18 @@
   },
   "coverageGate": {
     "sources": [
-      "src"
+      "src",
+      "scripts/build-brand.ts",
+      "scripts/build-canvas.ts",
+      "scripts/coverage-script-inventory.ts",
+      "scripts/docstring-gate.ts",
+      "scripts/duplication-gate.ts",
+      "scripts/lint.ts",
+      "scripts/main-invocation.ts",
+      "scripts/prepare-merge-driver.ts",
+      "scripts/published-document-links.ts",
+      "scripts/verify-release-changelog-date.ts",
+      "scripts/verify-release-publish-attestation.ts"
     ],
     "tests": [
       "test/*.test.ts"
@@ -201,7 +212,68 @@
       "branches": 87.6,
       "functions": 97.8
     },
-    "ignore": []
+    "ignore": [],
+    "generatedScripts": {
+      "scripts/generate-fleet-snapshot.ts": "Regenerates the checked-in fleet catalog snapshot from public package metadata.",
+      "scripts/project-read-policy-doc.ts": "Regenerates the checked-in table in docs/authorized-project-reads.md.",
+      "scripts/read-fleet-commands.ts": "Reads command schemas for the checked-in fleet catalog generator."
+    },
+    "manualScripts": {
+      "scripts/agent-context-public-data.ts": "Collects agent-context receipts from a public tracker copy.",
+      "scripts/brand-browser-contrast.ts": "Checks contrast for operator browser review runs.",
+      "scripts/brand-browser-live.ts": "Captures live browser surfaces for operator brand review.",
+      "scripts/brand-browser-regressions.ts": "Exercises brand regressions from the operator browser runner.",
+      "scripts/brand-browser-reverts.ts": "Runs the original operator brand mutation proof.",
+      "scripts/brand-browser-round3.ts": "Runs the third-round browser review from the operator runner.",
+      "scripts/brand-browser-round4-reverts.ts": "Runs fourth-round browser mutation proofs.",
+      "scripts/brand-browser-round4.ts": "Runs the fourth-round browser review from the operator runner.",
+      "scripts/brand-browser-round5-reverts.ts": "Runs fifth-round browser mutation proofs.",
+      "scripts/brand-browser-round5.ts": "Runs the fifth-round browser review from the operator runner.",
+      "scripts/brand-browser-round6-reverts.ts": "Runs sixth-round browser mutation proofs.",
+      "scripts/brand-browser-round6.ts": "Runs the sixth-round browser review from the operator runner.",
+      "scripts/brand-browser.ts": "Runs the on-demand browser brand review and records screenshots.",
+      "scripts/brand-fixtures.ts": "Seeds synthetic tracker records for operator brand reviews.",
+      "scripts/brand-pixel-diff.ts": "Compares screenshots for the sixth-round operator mutation proof.",
+      "scripts/capacity-fanout.ts": "Runs a standalone fanout benchmark with operator-selected load.",
+      "scripts/capacity-joinstorm.ts": "Runs a standalone concurrent reader join benchmark.",
+      "scripts/db-down.ts": "Stops the local disposable test database on demand.",
+      "scripts/db-up.ts": "Starts the local disposable test database on demand.",
+      "scripts/decision-inbox-public-data.ts": "Collects decision inbox receipts from a public tracker copy.",
+      "scripts/evidence-inspection-browser.ts": "Runs the documented npm run accept:evidence browser probe on demand.",
+      "scripts/evidence-inspection-public-data.ts": "Runs the documented npm run validate:evidence public tracker probe on demand.",
+      "scripts/item-history-browser.ts": "Runs the documented item-history browser proof on demand.",
+      "scripts/measure-resume-packets.ts": "Times read-only resume packet generation against a public tracker copy.",
+      "scripts/permission-impact-public-data.ts": "Collects permission impact evidence from a public tracker copy.",
+      "scripts/public-tracker-copy.ts": "Stages a public tracker copy for operator evidence probes.",
+      "scripts/sdk-adoption-differential.ts": "Compares SDK adapter behavior against a public baseline checkout on demand."
+    },
+    "pendingScripts": {
+      "scripts/accept-packed.ts": "Certifies the real npm and Bun tarball installations. Cover packaging checks without repeating registry installs in coverage.",
+      "scripts/agent-context-browser.ts": "Runs the deep CI agent-context browser acceptance. Cover its assertions with isolated browser fixtures.",
+      "scripts/browser-build-tree.ts": "Stages isolated browser builds for decision inbox CI and operator proofs. Cover filesystem failure and cleanup.",
+      "scripts/capacity-client-worker.ts": "Runs clients for release capacity acceptance. Cover worker receipts and errors with a bounded load fixture.",
+      "scripts/capacity-clients.ts": "Coordinates concurrent clients for release capacity acceptance. Cover cancellation and completion.",
+      "scripts/capacity-fanout-probe.ts": "Measures gated fanout and replay tests. Cover delivery, timeout and teardown behavior.",
+      "scripts/capacity-fixture.ts": "Sets up release capacity and test fixtures. Cover partial setup failure and teardown through the test database runner.",
+      "scripts/capacity-metrics.ts": "Aggregates release capacity measurements. Cover percentile boundaries and missing receipts.",
+      "scripts/capacity-probe.ts": "Preloads server measurements during release capacity acceptance. Cover IPC sampling and teardown.",
+      "scripts/capacity-setup-probe.ts": "Measures setup in capacity test fixtures. Cover dataset readiness and cleanup on failure.",
+      "scripts/capacity-subscriber.ts": "Collects SSE from release capacity clients. Cover connection loss and cleanup.",
+      "scripts/capacity-trace-preload.ts": "Installs stage tracing for release capacity fixtures. Cover initialization and receipt forwarding.",
+      "scripts/capacity-trace.ts": "Accounts for release capacity timing stages. Cover aggregation and incomplete probes.",
+      "scripts/capacity-wait.ts": "Provides wait and timeout behavior for release capacity fixtures. Cover resolve, timeout and cancellation.",
+      "scripts/capacity.ts": "Runs release capacity acceptance. Cover threshold failures using small real fixtures.",
+      "scripts/coverage-gate.ts": "Orchestrates c8 and report publication. Its fixture runs a copy with isolated counters. Measure the authored entry and its launcher failures.",
+      "scripts/decision-inbox-browser.ts": "Runs deep CI browser interaction checks. Cover successes and assertion failures with a small local fixture.",
+      "scripts/ensure-test-db.ts": "Checks PostgreSQL connectivity before coverage. Cover readiness and connection failure through the test database runner.",
+      "scripts/graph-scale-browser.ts": "Runs the graph evidence workflow. Cover browser receipt checks without repeating the large benchmark.",
+      "scripts/graph-scale-fixture.ts": "Creates deterministic graph inputs for the CI evidence workflow. Cover invalid inputs and fixture geometry.",
+      "scripts/init-test-schema.ts": "Applies migrations before test workers start. Cover initialization and migration failure through the test database runner.",
+      "scripts/install-pm-github.sh": "Installs the pinned CI integration. Cover the shell launcher with a shell-aware harness.",
+      "scripts/permission-impact-browser.ts": "Runs the deep CI browser permission proof. Cover UI acceptance and refusals in a bounded fixture.",
+      "scripts/test-time.ts": "Scales release acceptance timeouts. Cover defaults, valid overrides and malformed overrides.",
+      "scripts/with-test-db.ts": "Launches the release test suite after database and schema checks. Cover failure propagation through the test database runner."
+    }
   },
   "overrides": {
     "test-exclude": {

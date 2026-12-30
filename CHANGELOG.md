@@ -11,6 +11,10 @@
 - Closed: Node 22 CI Deep fails the function coverage gate after the local board merge ([pm-web-github-ec206b5ea075-482](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-482.toon))
 - Closed: Daily gated issue sync is failing ([pm-web-github-ec206b5ea075-369](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-github-ec206b5ea075-369.toon)) (recorded late, declared release v2026.12.12)
 
+### Dependencies
+
+- Bump the pm-toolchain group with 4 updates ([#497](https://github.com/unbraind/pm-web/pull/497))
+
 ## 2026.12.29 - 2026-12-29
 
 ### Fixed

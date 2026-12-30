@@ -28,6 +28,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { checkScriptInventory, type ScriptClassifications } from "./coverage-script-inventory.ts";
 
 /** Minimum aggregate percentages measured by c8's Istanbul reporters. */
 interface CoverageThresholds {
@@ -42,7 +43,7 @@ interface CoverageThresholds {
 }
 
 /** The `coverageGate` block read from `package.json`. */
-interface CoverageGateConfig {
+interface CoverageGateConfig extends ScriptClassifications {
   /**
    * Source locations the gate requires to appear in the report. Each entry is
    * either a directory, walked recursively for `.ts` files, or a single file.
@@ -200,6 +201,8 @@ function collectSources(target: string): string[] {
 const expected = [...new Set(config.sources.flatMap((source) => collectSources(join(repoRoot, source))))].sort();
 const exempt = new Set(config.ignore ?? []);
 const required = expected.filter((file) => !exempt.has(file));
+
+checkScriptInventory(repoRoot, required, config);
 
 /**
  * Rejects an `ignore` entry that still carries runtime code.
