@@ -1,0 +1,15 @@
+id: pm-web-cover-pack-gates
+title: Measure packed acceptance and gate orchestration
+description: "Cover the remaining package and gate launchers listed in coverageGate.pendingScripts: accept-packed.ts, coverage-gate.ts and test-time.ts. Test genuine tarball inventory, install and receipt refusals without repeating the registry-dependent npm and Bun acceptance matrix in coverage. Measure the actual gate entry point with isolated c8 counters and exercise timeout overrides."
+type: Task
+status: open
+priority: 1
+tags[2]: coverage,release
+created_at: "2026-12-30T04:11:45.649Z"
+updated_at: "2026-12-30T04:11:45.649Z"
+author: codex-agent
+acceptance_criteria: The three scripts enter the coverage gate at its existing thresholds with real success and refusal fixtures.
+parent: pm-web-fy9a
+docs[1]{path,scope}:
+  docs/coverage-progress.md,project
+body: ""

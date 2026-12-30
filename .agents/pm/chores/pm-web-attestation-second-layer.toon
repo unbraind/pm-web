@@ -1,0 +1,12 @@
+id: pm-web-attestation-second-layer
+title: Remove the second publish check that pm-ops covers itself
+description: "scripts/verify-release-publish-attestation.ts adds its own check for aliases and evaluators behind the audit of pm-ops. With two of its conditions inverted (lines 56 and 144) all 82 tests still pass, because the audit of pm-ops refuses the same inputs by now. Compare both on the fixtures of the two test files, then remove what adds nothing."
+type: Chore
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-30T05:57:11.231Z"
+updated_at: "2026-12-30T05:57:11.231Z"
+author: claude-orchestrator
+acceptance_criteria: Every fixture is still refused or admitted as before with less code; an inverted condition in what stays turns a test red
+body: ""

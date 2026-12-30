@@ -96,25 +96,20 @@ Locations refer to the measured source revision in this candidate. Lines are zer
 
 Largest remaining line gaps are the GitHub provider routes, unexercised pm route commands/error paths, extension entry points and runner fallback paths. Remaining collaboration gaps include realtime-bus recovery/failure handling and SSE shutdown/error paths. Configured Neo4j integration is not exercised by the new unconfigured-sync regression. These locations require real boundary fixtures and behavioral assertions before another ratchet.
 
-## Source inventory outside the gate
+## Release script inventory
 
-These TypeScript paths are not measured by the current `sources: ["src"]` declaration. Declaration files and any other type-only modules need explicit classification before widening the gate; executable files need genuine tests. No percentage is claimed for this inventory.
+`package.json` records every file under `scripts/` in `coverageGate.sources`, `generatedScripts`, `manualScripts` or `pendingScripts`. Each unmeasured file has a reason. The gate checks this list recursively before starting c8. The thresholds are 95.4% statements and lines, 87.6% branches and 97.8% functions. They apply to the combined report and independently to the server sources using the same c8 counters.
 
-- `scripts/accept-packed.ts`
-- `scripts/coverage-gate.ts`
-- `scripts/db-down.ts`
-- `scripts/db-up.ts`
-- `scripts/docstring-gate.ts`
-- `scripts/duplication-gate.ts`
-- `scripts/ensure-test-db.ts`
-- `scripts/generate-fleet-snapshot.ts`
-- `scripts/init-test-schema.ts`
-- `scripts/lint.ts`
-- `scripts/main-invocation.ts`
-- `scripts/prepare-merge-driver.ts`
-- `scripts/verify-release-changelog-date.ts`
-- `scripts/verify-release-publish-attestation.ts`
-- `scripts/with-test-db.ts`
+The first group covers the changelog and publish checks, the packed documentation validator, the frontend asset builders, npm's prepare hook, the quality launchers and the script inventory check.
+
+The remaining gate work is tracked in [pm-web-cover-pack-gates](../.agents/pm/tasks/pm-web-cover-pack-gates.toon), [pm-web-cover-db-capacity](../.agents/pm/tasks/pm-web-cover-db-capacity.toon) and [pm-web-cover-ci-evidence](../.agents/pm/tasks/pm-web-cover-ci-evidence.toon). The package manifest lists the individual scripts for each area.
+
+`scripts/validate-contract-explorer.ts` was an obsolete one-off probe. `git grep -l -I -F validate-contract-explorer origin/main -- . ':!scripts/validate-contract-explorer.ts' ':!.agents/pm/history'` finds only the two historical tracker file links. The active `test/contract-explorer.test.ts` exercises SDK pagination and checks that reviewing an operation leaves durable tracker bytes unchanged.
+
+## Browser source inventory outside the gate
+
+The browser TypeScript inventory below predates the release script inventory. No coverage percentage is claimed for these paths.
+
 - `public/src/api-types.ts`
 - `public/src/api.ts`
 - `public/src/app.ts`
