@@ -68,3 +68,15 @@ export function incompleteListFailure(error: unknown, mayEdit: boolean): Incompl
       + 'so the items of this project cannot be shown. Add the type again on the Config page under Custom Schema Types with the same folder.',
   };
 }
+
+/**
+ * Keep names of the tracker out of the warnings that viewers get with a page of the list. pm reports items that it
+ * leaves out as `item_list_type_unregistered:<folder>:<number>`; viewers get their number only.
+ */
+export function listForViewer<T extends { warnings?: unknown }>(list: T): T {
+  if (!Array.isArray(list.warnings)) return list;
+  const counts = list.warnings.map(warning => /^item_list_type_unregistered:.+:(\d+)$/.exec(String(warning))?.[1]);
+  const hidden = counts.reduce((sum, count) => sum + Number(count ?? 0), 0);
+  const others = list.warnings.filter((_warning, index) => counts[index] === undefined);
+  return { ...list, warnings: hidden === 0 ? others : [...others, `item_list_type_unregistered:${hidden}`] };
+}

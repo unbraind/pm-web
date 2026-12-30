@@ -27,7 +27,7 @@ import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, t
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.ts";
 import type { ProjectAccess } from '../services/project-access.ts';
 import { PROJECT_READ_POLICIES, type TrackerReadKind } from '../services/project-read-policy.ts';
-import { ProjectInventoryPreflightError, incompleteListFailure, projectAccessFailure } from '../services/project-read-error.ts';
+import { ProjectInventoryPreflightError, incompleteListFailure, listForViewer, projectAccessFailure } from '../services/project-read-error.ts';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.ts';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
 import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.ts";
@@ -521,7 +521,10 @@ async function sendCursorList(req: AuthRequest, res: Response, kind: TrackerRead
     }
     if (fields === "all") options.full = true; else options.fields = fields;
   }
-  const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
+  const result = await projectItemRead(req, res, kind, async (reader, access) => {
+    const list = await reader.list(action, options, cursor.cursor);
+    return access.permission === 'edit' ? list : listForViewer(list as { warnings?: unknown });
+  });
   if (result) res.json(result.value);
 }
 

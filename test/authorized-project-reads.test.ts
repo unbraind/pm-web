@@ -601,9 +601,12 @@ test('observational reads refuse extension-defined item folders without activati
   assert.equal(searched.code, 'project_list_incomplete');
   // The pages of the item list leave the item out and say so in a warning, which the page turns into a note.
   for (const endpoint of ['list', 'list-all']) {
-    const listed = await (await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`)).json() as { items: { id: string }[]; warnings?: string[] };
-    assert.deepEqual([listed.items.some(({ id }) => id === hidden.item.id), listed.warnings], [false, ['item_list_type_unregistered:extension-records:1']], endpoint);
-    assert.match(hiddenItemsNote(listed.warnings), /^1 item is not shown, .*"extension-records"/);
+    for (const [reader, warning, note] of [[owner, 'item_list_type_unregistered:extension-records:1', /^1 item is not shown, .*"extension-records"/], [viewer, 'item_list_type_unregistered:1', /^1 item is not shown, because its item type is not set up\. People who can edit/]] as const) {
+      const listed = await (await authedFetch(server, reader, `/api/projects/${project.id}/pm/${endpoint}`)).json() as { items: { id: string }[]; warnings?: string[] };
+      assert.deepEqual([listed.items.some(({ id }) => id === hidden.item.id), listed.warnings], [false, [warning]], endpoint);
+      assert.match(hiddenItemsNote(listed.warnings), note);
+      if (reader === viewer) assert.doesNotMatch(JSON.stringify(listed), /extension-records/, 'no other field names the folder');
+    }
   }
   // Adding the type again, as the message says, brings the board back.
   const restored = await authedFetch(server, owner, `/api/projects/${project.id}/pm/schema/add-type`, {

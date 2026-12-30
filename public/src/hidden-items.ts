@@ -2,16 +2,18 @@
 
 /**
  * Explain the items that pm leaves out of a page of the list, because their item type is not set up, for example after
- * the package of the type was removed. pm reports each folder as `item_list_type_unregistered:<folder>:<number>`.
+ * the package of the type was removed. People who may edit get `item_list_type_unregistered:<folder>:<number>` for each
+ * folder, viewers get one entry with the number only.
  */
 export function hiddenItemsNote(warnings: unknown): string {
-  const folders = (Array.isArray(warnings) ? warnings : [])
-    .map(warning => /^item_list_type_unregistered:(.+):(\d+)$/.exec(String(warning)))
-    .filter(match => match !== null)
-    .map(([, folder, items]) => ({ folder: folder!, items: Number(items) }));
-  if (folders.length === 0) return '';
-  const count = folders.reduce((sum, { items }) => sum + items, 0);
-  const names = folders.map(({ folder }) => `"${folder}"`).join(', ');
-  return `${count} ${count === 1 ? 'item is' : 'items are'} not shown, because the item type of the folder${folders.length === 1 ? '' : 's'} ${names} is not set up. `
+  const entries = (Array.isArray(warnings) ? warnings : [])
+    .map(warning => /^item_list_type_unregistered:(?:(.+):)?(\d+)$/.exec(String(warning)))
+    .filter(match => match !== null);
+  if (entries.length === 0) return '';
+  const count = entries.reduce((sum, [, , items]) => sum + Number(items), 0);
+  const folders = entries.flatMap(([, folder]) => folder === undefined ? [] : [`"${folder}"`]);
+  const start = `${count} ${count === 1 ? 'item is' : 'items are'} not shown, because `;
+  if (folders.length === 0) return `${start}${count === 1 ? 'its' : 'their'} item type is not set up. People who can edit the project can solve this.`;
+  return `${start}the item type of the folder${folders.length === 1 ? '' : 's'} ${folders.join(', ')} is not set up. `
     + 'Add the type again on the Config page under Custom Schema Types with the same folder.';
 }

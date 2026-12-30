@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PmCliError } from '@unbrained/pm-cli/sdk';
 import { hiddenItemsNote } from '../public/src/hidden-items.ts';
-import { incompleteListFailure } from '../src/services/project-read-error.ts';
+import { incompleteListFailure, listForViewer } from '../src/services/project-read-error.ts';
 
 /** Build the refusal that pm gives for a list with items of an unknown type. */
 const refusal = (message: string) => new PmCliError(message, 1, { code: 'list_source_incomplete' });
@@ -36,4 +36,12 @@ test('the note of the item list counts the items that are left out', () => {
   assert.equal(hiddenItemsNote(['item_list_type_unregistered:plants:2', 'something_else:3', 'item_list_type_unregistered:old: trees:1']).split('.')[0],
     '3 items are not shown, because the item type of the folders "plants", "old: trees" is not set up');
   for (const nothing of [undefined, [], ['something_else:3'], 'item_list_type_unregistered:plants:2']) assert.equal(hiddenItemsNote(nothing), '');
+});
+
+test('viewers get the number of left-out items and every other warning', () => {
+  const list = { items: [], warnings: ['item_list_type_unregistered:secret: plants:2', 'other:1', 'item_list_type_unregistered:trees:1'] };
+  assert.deepEqual(listForViewer(list), { items: [], warnings: ['other:1', 'item_list_type_unregistered:3'] });
+  assert.match(hiddenItemsNote(listForViewer(list).warnings), /^3 items are not shown, because their item type is not set up\. People/);
+  assert.deepEqual(listForViewer({ warnings: ['other:1'] }), { warnings: ['other:1'] });
+  assert.deepEqual(listForViewer({ total: 1 } as { warnings?: unknown }), { total: 1 });
 });
