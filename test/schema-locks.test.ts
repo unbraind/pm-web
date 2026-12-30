@@ -1,5 +1,6 @@
 /** A server that starts must not deadlock with requests that are being served. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import pg from 'pg';
@@ -9,30 +10,20 @@ import { initSchema, pool } from '../src/db.ts';
 const EXCLUSIVE = "('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')";
 
 test('the schema setup holds no table while it waits for another', async t => {
-  // A database of its own: schema changes on the shared one would hold up the tests of other files.
-  const shared = process.env.DATABASE_URL;
-  assert.ok(shared, 'run this through scripts/with-test-db.ts');
-  const name = `schema_locks_${process.pid}`;
-  const url = new URL(shared);
-  url.pathname = `/${name}`;
-  const admin = new pg.Pool({ connectionString: shared, max: 1 });
-  await admin.query(`CREATE DATABASE ${name}`);
-  // The pool of the server connects on its first query, so it can still be pointed at that database.
+  // Tables of its own: schema changes on the shared ones would hold up the tests of other files.
   assert.ok(pool instanceof pg.Pool);
-  assert.equal(pool.totalCount, 0);
-  pool.options.connectionString = url.href;
+  assert.equal(pool.totalCount, 0, 'the pool of the server must not have connected yet');
+  const { connectionString } = pool.options;
+  const schema = `schema_locks_${randomUUID().replaceAll('-', '')}`;
+  const options = `-c search_path=${schema}`;
+  pool.options.options = options;
   // The request and the look at the locks have their own connections, however small the pool of the server is.
-  const own = new pg.Pool({ connectionString: url.href, max: 2 });
+  const own = new pg.Pool({ ...pool.options, connectionString, options, max: 2 });
   t.after(async () => {
-    await Promise.allSettled([own.end(), pool.end()]);
-    // The pools report their end before the last connection is closed.
-    for (let i = 0; i < 200; i++) {
-      if ((await admin.query('SELECT 1 FROM pg_stat_activity WHERE datname = $1', [name])).rowCount === 0) break;
-      await delay(25);
-    }
-    await admin.query(`DROP DATABASE ${name}`);
-    await admin.end();
+    await own.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await Promise.all([own.end(), pool.end()]);
   });
+  await own.query(`CREATE SCHEMA ${schema}`);
   await initSchema();
 
   /** Start the schema setup while a request writes `table`, and return what the setup held each time it had to wait. */
