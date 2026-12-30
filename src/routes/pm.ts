@@ -27,7 +27,7 @@ import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject, t
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.ts";
 import type { ProjectAccess } from '../services/project-access.ts';
 import { PROJECT_READ_POLICIES, type TrackerReadKind } from '../services/project-read-policy.ts';
-import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.ts';
+import { ProjectInventoryPreflightError, incompleteListFailure, listForViewer, projectAccessFailure } from '../services/project-read-error.ts';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.ts';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.ts';
 import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.ts";
@@ -459,12 +459,20 @@ function logReadUnavailable(res: Response, event: 'project_read_unavailable' | '
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead<T>(req: AuthRequest, res: Response, kind: TrackerReadKind, read: (reader: ProjectItemReader, access: ProjectAccess) => Promise<T>): Promise<{ value: T } | undefined> {
   res.setHeader('Cache-Control', 'no-store, private');
+  let mayEdit = false;
   try {
-    return { value: await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), kind, read) };
+    return { value: await readAuthorizedProject(req.user!.userId, routeParam(req, 'projectId'), kind, (reader, access) => {
+      mayEdit = access.permission === 'edit';
+      return read(reader, access);
+    }) };
   } catch (error) {
     const mapped = projectReadFailure(error);
+    const incomplete = incompleteListFailure(error, mayEdit);
     if (mapped) res.status(mapped.status).json(mapped.body);
-    else {
+    else if (incomplete) {
+      logReadUnavailable(res, 'project_read_unavailable', 'list_source_incomplete');
+      res.status(503).json(incomplete);
+    } else {
       const reason = error instanceof ProjectReadUnavailableError ? error.reason
         : error instanceof ProjectInventoryPreflightError ? error.code : 'sdk_read_failed';
       logReadUnavailable(res, 'project_read_unavailable', reason);
@@ -513,7 +521,10 @@ async function sendCursorList(req: AuthRequest, res: Response, kind: TrackerRead
     }
     if (fields === "all") options.full = true; else options.fields = fields;
   }
-  const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
+  const result = await projectItemRead(req, res, kind, async (reader, access) => {
+    const list = await reader.list(action, options, cursor.cursor);
+    return access.permission === 'edit' ? list : listForViewer(list as { warnings?: unknown });
+  });
   if (result) res.json(result.value);
 }
 

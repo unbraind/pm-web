@@ -242,6 +242,7 @@ html, body { height: 100%; font-family: var(--pm-font-body); background: var(--a
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px; gap: 16px; }
 .page-title { font-size: 20px; font-weight: 600; }
 .page-subtitle { color: var(--app-text-secondary); font-size: 13px; margin-top: 2px; }
+#items-hidden:not(:empty) { margin-bottom: 12px; }
 .page-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 /* ── Welcome / No Project ── */
