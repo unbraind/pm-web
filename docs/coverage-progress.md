@@ -98,7 +98,7 @@ Largest remaining line gaps are the GitHub provider routes, unexercised pm route
 
 ## Release script inventory
 
-`package.json` records every file under `scripts/` in `coverageGate.sources`, `generatedScripts`, `manualScripts` or `pendingScripts`. Each unmeasured file has a reason. The gate checks this list recursively before starting c8. The aggregate thresholds remain 95.4% statements and lines, 87.6% branches and 97.8% functions.
+`package.json` records every file under `scripts/` in `coverageGate.sources`, `generatedScripts`, `manualScripts` or `pendingScripts`. Each unmeasured file has a reason. The gate checks this list recursively before starting c8. The thresholds are 95.4% statements and lines, 87.6% branches and 97.8% functions. They apply to the combined report and independently to the server sources using the same c8 counters.
 
 The first group covers the changelog and publish checks, the packed documentation validator, the frontend asset builders, npm's prepare hook, the quality launchers and the script inventory check.
 

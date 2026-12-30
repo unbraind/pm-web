@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -16,7 +16,7 @@ async function gateFixture(t: test.TestContext, measureInventory = false): Promi
   for (const dir of ["src", "scripts", "test", "coverage"]) await mkdir(path.join(root, dir));
   await copyFile(new URL("../scripts/coverage-gate.ts", import.meta.url), path.join(root, "scripts", "coverage-gate.ts"));
   const inventory = "scripts/coverage-script-inventory.ts";
-  await symlink(path.resolve(import.meta.dirname, "..", inventory), path.join(root, inventory), "file");
+  await writeFile(path.join(root, inventory), `export * from ${JSON.stringify(import.meta.resolve(`../${inventory}`))};\n`);
   await symlink(path.resolve(import.meta.dirname, "..", "node_modules"), path.join(root, "node_modules"), "junction");
   await writeFile(path.join(root, "src", "value.ts"), "export const value = 42;\n");
   await writeFile(path.join(root, "test", "value.test.ts"),
@@ -51,40 +51,42 @@ async function gateFixture(t: test.TestContext, measureInventory = false): Promi
 test("the gate measures scripts and refuses new files without a classification", async (t) => {
   const fixture = await gateFixture(t, true);
   const script = "scripts/nested/release.ts";
+  const shell = "scripts/nested/new.sh";
   await mkdir(path.join(fixture.root, "scripts", "nested"));
   await writeFile(path.join(fixture.root, script), 'console.log("release fixture");\n');
+  await writeFile(path.join(fixture.root, shell), "#!/bin/sh\nexit 0\n");
   const scriptTest = path.join(fixture.root, "test", "release.test.ts");
   await writeFile(scriptTest, [
     'import assert from "node:assert/strict";',
     'import { execFileSync } from "node:child_process";',
     `assert.equal(execFileSync(process.execPath, [${JSON.stringify(script)}], { encoding: "utf8", timeout: 5000 }).trim(), "release fixture");`,
   ].join("\n"));
-  await fixture.configure(undefined, ["src", script]);
+  const classifications = { pendingScripts: {
+    "scripts/coverage-gate.ts": "Fixture gate entry point.", [shell]: "Shell coverage fixture.",
+  } };
+  await fixture.configure(undefined, ["src", script], classifications);
   const passing = fixture.run();
   assert.equal(passing.status, 0, passing.output);
   const reports = path.join(fixture.root, "coverage");
-  assert.match(await readFile(path.join(reports, "lcov.info"), "utf8"), /SF:scripts\/nested\/release\.ts/);
-  await rm(scriptTest);
-  const unloaded = fixture.run();
-  assert.equal(unloaded.status, 1, unloaded.output);
-  assert.match(unloaded.output, /does not meet global threshold/);
-  await writeFile(path.join(fixture.root, "scripts", "nested", "new.sh"), "#!/bin/sh\nexit 0\n");
-  await fixture.configure(undefined, ["src"], { generatedScripts: { [script]: "Fixture for a checked-in generator." } });
+  const lcov = await readFile(path.join(reports, "lcov.info"), "utf8");
+  assert.match(lcov, /SF:scripts\/nested\/release\.ts/);
+  assert.doesNotMatch(lcov, /SF:scripts\/nested\/new\.sh/);
+  await fixture.configure(undefined, ["src", script]);
   const unclassified = fixture.run();
   assert.equal(unclassified.status, 1, unclassified.output);
   assert.match(unclassified.output, /Unclassified script: scripts\/nested\/new\.sh/);
   assert.deepEqual(await readdir(reports), []);
-  await fixture.configure(undefined, ["src"], {
-    generatedScripts: { [script]: "Fixture for a checked-in generator." },
-    pendingScripts: { "scripts/coverage-gate.ts": "Fixture gate entry point.", "scripts/nested/new.sh": "Shell coverage fixture." },
-  });
-  const listed = fixture.run();
-  assert.equal(listed.status, 0, listed.output);
-  assert.doesNotMatch(await readFile(path.join(reports, "lcov.info"), "utf8"), /SF:scripts\//);
+  await fixture.configure(undefined, ["src", script], classifications);
+  await rm(scriptTest);
+  const unloaded = fixture.run();
+  assert.equal(unloaded.status, 1, unloaded.output);
+  assert.match(unloaded.output, /does not meet global threshold/);
 });
 
 test("script classifications require one nonempty reason for an existing unmeasured file", async (t) => {
   const fixture = await gateFixture(t, true);
+  assert.ok((await lstat(path.join(fixture.root, "scripts", "coverage-script-inventory.ts"))).isFile(),
+    "the fixture must run without privileges for file symlinks");
   const entry = "scripts/coverage-gate.ts";
   for (const [file, reason, message] of [
     ["scripts/missing.ts", "Old tool", /Missing classified script/],
@@ -104,6 +106,35 @@ test("script classifications require one nonempty reason for an existing unmeasu
   const listed = fixture.run();
   assert.equal(listed.status, 1, listed.output);
   assert.match(listed.output, /Multiple classifications: scripts\/coverage-gate\.ts/);
+});
+
+test("covered release scripts cannot hide a server coverage regression", async (t) => {
+  const fixture = await gateFixture(t);
+  const script = "scripts/release.ts";
+  await writeFile(path.join(fixture.root, script), [
+    'export function choose(left: boolean) {',
+    '  if (left) return 1;',
+    '  return 2;',
+    '}',
+    '',
+  ].join("\n"));
+  await writeFile(path.join(fixture.root, "test", "release.test.ts"), [
+    'import assert from "node:assert/strict";',
+    'import { choose } from "../scripts/release.ts";',
+    'assert.equal(choose(true), 1);',
+    'assert.equal(choose(false), 2);',
+  ].join("\n"));
+  await fixture.configure({ statements: 75, lines: 75, functions: 50, branches: 60 }, ["src", script]);
+  const passing = fixture.run();
+  assert.equal(passing.status, 0, passing.output);
+  await writeFile(path.join(fixture.root, "src", "unloaded.ts"), "export const unused = 1;\n");
+  const regressed = fixture.run();
+  assert.equal(regressed.status, 1, regressed.output);
+  assert.match(regressed.output, /server coverage for statements \(50%\).*75%/);
+  assert.match(regressed.output, /server coverage for lines \(50%\).*75%/);
+  assert.match(regressed.output, /server coverage for branches \(50%\).*60%/);
+  assert.match(regressed.output, /server coverage for functions \(0%\).*50%/);
+  assert.deepEqual(await readdir(path.join(fixture.root, "coverage")), []);
 });
 
 test("coverage gate publishes fresh reports, counts unloaded sources, and invalidates failed runs", async (t) => {
