@@ -22,7 +22,7 @@ import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView,
 import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.js";
 import { PROJECT_READ_POLICIES } from '../services/project-read-policy.js';
-import { ProjectInventoryPreflightError, projectAccessFailure } from '../services/project-read-error.js';
+import { ProjectInventoryPreflightError, incompleteListFailure, projectAccessFailure } from '../services/project-read-error.js';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.js';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.js';
 import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.js";
@@ -379,13 +379,22 @@ function logReadUnavailable(res, event, reason) {
 /** Read through a live scoped SDK binding and translate failures without exposing provider diagnostics. */
 async function projectItemRead(req, res, kind, read) {
     res.setHeader('Cache-Control', 'no-store, private');
+    let mayEdit = false;
     try {
-        return { value: await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), kind, read) };
+        return { value: await readAuthorizedProject(req.user.userId, routeParam(req, 'projectId'), kind, (reader, access) => {
+                mayEdit = access.permission === 'edit';
+                return read(reader, access);
+            }) };
     }
     catch (error) {
         const mapped = projectReadFailure(error);
+        const incomplete = incompleteListFailure(error, mayEdit);
         if (mapped)
             res.status(mapped.status).json(mapped.body);
+        else if (incomplete) {
+            logReadUnavailable(res, 'project_read_unavailable', 'list_source_incomplete');
+            res.status(503).json(incomplete);
+        }
         else {
             const reason = error instanceof ProjectReadUnavailableError ? error.reason
                 : error instanceof ProjectInventoryPreflightError ? error.code : 'sdk_read_failed';

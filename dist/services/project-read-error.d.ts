@@ -22,3 +22,17 @@ export declare class ProjectInventoryPreflightError extends Error {
     /** Preserve the private diagnostic meaning while keeping the message free of tracker metadata. */
     constructor(code: ProjectInventoryPreflightError['code']);
 }
+/** What a request learns about a list that pm refuses because items have a type that is not registered. */
+export interface IncompleteListBody {
+    /** Explanation for the page, which shows it as it is. */
+    error: string;
+    /** Tells clients that waiting does not help, unlike `project_read_unavailable`. */
+    code: 'project_list_incomplete';
+    /** Folders with such items and how many each has. Only for people who may edit the project. */
+    folders?: {
+        folder: string;
+        items: number;
+    }[];
+}
+/** Explain a list that pm refuses since 2026.12.30 instead of leaving items out. Viewers get no names of the tracker. */
+export declare function incompleteListFailure(error: unknown, mayEdit: boolean): IncompleteListBody | undefined;

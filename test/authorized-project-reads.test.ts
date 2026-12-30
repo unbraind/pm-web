@@ -520,7 +520,7 @@ test('storage switches cannot escape authorized reads or queued SDK and CLI comm
 
 /** An enabled schema extension cannot silently hide its items behind a no-extensions certificate. */
 test('observational reads refuse extension-defined item folders without activating extension code', async t => {
-  const { cwd, pmRoot, client, server, viewer, project } = await fixture(t);
+  const { cwd, pmRoot, client, server, owner, viewer, project } = await fixture(t);
   const directory = path.join(pmRoot, 'extensions', 'custom-type');
   const marker = path.join(directory, 'activated');
   await mkdir(directory, { recursive: true });
@@ -585,8 +585,24 @@ test('observational reads refuse extension-defined item folders without activati
 
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
-  // Without the package its item stays behind. The board says that it cannot show everything, until the item is gone.
-  assert.equal((await authedFetch(server, viewer, `/api/projects/${project.id}/pm/board`)).status, 503);
+  // Without the package its item stays behind. The board says why it shows nothing, and how to solve it to those who can.
+  const seen = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/board`);
+  assert.equal(seen.status, 503);
+  const viewed = await seen.json() as Record<string, unknown>;
+  assert.deepEqual([viewed.code, viewed.folders], ['project_list_incomplete', undefined]);
+  assert.doesNotMatch(JSON.stringify(viewed), /extension-records/, 'viewers get no names of the tracker');
+  const edited = await authedFetch(server, owner, `/api/projects/${project.id}/pm/board`);
+  const body = await edited.json() as { error: string };
+  assert.equal(edited.status, 503);
+  assert.deepEqual(body, { code: 'project_list_incomplete', folders: [{ folder: 'extension-records', items: 1 }], error: body.error });
+  assert.match(body.error, /1 in the folder extension-records\).*Custom Schema Types/s);
+  // Adding the type again, as the message says, brings the board back.
+  const restored = await authedFetch(server, owner, `/api/projects/${project.id}/pm/schema/add-type`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'HiddenRecord', folder: 'extension-records' }),
+  });
+  assert.ok(restored.ok, await restored.clone().text());
+  assert.equal((await authedFetch(server, viewer, `/api/projects/${project.id}/pm/board`)).status, 200);
+  await client.schemaRemoveType('HiddenRecord', { force: true });
   await rm(path.join(pmRoot, 'extension-records'), { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });
   const persisted = await client.create({ type: 'PersistedRecord', title: 'Safe configured record' });
