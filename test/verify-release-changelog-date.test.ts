@@ -21,7 +21,6 @@ import { bashArrays, expandArrays, joinContinuations } from "pm-ops/shell-scan";
 
 const root = resolve(import.meta.dirname, "..");
 const launcher = "scripts/verify-release-changelog-date.ts";
-const today = new Date().toISOString().slice(0, 10);
 const workflows = [".github/workflows/ci.yml", ".github/workflows/ci-deep.yml"];
 
 const FLAGGED = `pm-changelog --pm-root .agents/pm --release-version-from-package ${DATE_FLAG}`;
@@ -177,11 +176,16 @@ test("a flagged run that fails, or that derives the wrong date, both fail", () =
 });
 
 test("verify runs both halves against this checkout and reports through the process streams", () => {
-  const result = verify(root, today);
-  assert.deepEqual(result.failures, [], result.failures.join("\n"));
+  const pkg: { coverageGate: { sources: string[] } } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.ok(pkg.coverageGate.sources.includes(launcher), "the release changelog launcher must be measured");
+  const result = spawnSync(process.execPath, [join(root, launcher)], {
+    cwd: tmpdir(), encoding: "utf8", timeout: 120_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /each carrying a release date policy/);
+  assert.match(result.stdout, /the flag changes the heading/);
   const previous = process.exitCode;
-  report(result);
-  assert.equal(process.exitCode, 0);
   report({ failures: ["a failure"], notes: [] });
   assert.equal(process.exitCode, 1);
   process.exitCode = previous;

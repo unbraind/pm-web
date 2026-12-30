@@ -1,0 +1,15 @@
+id: pm-web-cover-db-capacity
+title: Measure test database and capacity acceptance scripts
+description: "Measure ensure-test-db.ts, init-test-schema.ts, with-test-db.ts, capacity.ts and its pending capacity helpers in package.json. Use the existing test database wrapper, bounded real client workloads, and fixtures for startup, schema, delivery, timeout and teardown failures."
+type: Task
+status: open
+priority: 2
+tags[2]: coverage,tests
+created_at: "2026-12-30T04:11:50.214Z"
+updated_at: "2026-12-30T04:11:50.214Z"
+author: codex-agent
+acceptance_criteria: Every database and capacity script listed as pending is measured at current floors using disposable fixtures.
+parent: pm-web-fy9a
+docs[1]{path,scope}:
+  docs/coverage-progress.md,project
+body: ""

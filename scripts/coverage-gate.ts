@@ -28,6 +28,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { checkScriptInventory, type ScriptClassifications } from "./coverage-script-inventory.ts";
 
 /** Minimum aggregate percentages measured by c8's Istanbul reporters. */
 interface CoverageThresholds {
@@ -41,8 +42,10 @@ interface CoverageThresholds {
   readonly functions: number;
 }
 
+const metrics = ["statements", "lines", "branches", "functions"] as const;
+
 /** The `coverageGate` block read from `package.json`. */
-interface CoverageGateConfig {
+interface CoverageGateConfig extends ScriptClassifications {
   /**
    * Source locations the gate requires to appear in the report. Each entry is
    * either a directory, walked recursively for `.ts` files, or a single file.
@@ -201,6 +204,8 @@ const expected = [...new Set(config.sources.flatMap((source) => collectSources(j
 const exempt = new Set(config.ignore ?? []);
 const required = expected.filter((file) => !exempt.has(file));
 
+checkScriptInventory(repoRoot, required, config);
+
 /**
  * Rejects an `ignore` entry that still carries runtime code.
  *
@@ -250,7 +255,7 @@ if (required.length === 0) {
   process.exit(1);
 }
 
-for (const metric of ["statements", "lines", "branches", "functions"] as const) {
+for (const metric of metrics) {
   const threshold = config.thresholds[metric];
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
     console.error(`coverage-gate: thresholds.${metric} must be a number from 0 to 100.`);
@@ -344,6 +349,43 @@ if (missing.length > 0) {
   );
   rmSync(runDir, { recursive: true, force: true });
   process.exit(1);
+}
+
+/** Enforce the original source floors against counts from the same c8 run. */
+function checkServerCoverage(files: readonly string[], thresholds: CoverageThresholds): void {
+  const summary = JSON.parse(readFileSync(join(runDir, "coverage-summary.json"), "utf8")) as Record<
+    string, Record<keyof CoverageThresholds, { covered: number; total: number }>
+  >;
+  const byFile = new Map(Object.entries(summary).map(([file, counts]) => [
+    relative(repoRoot, resolve(repoRoot, file)).split(sep).join("/"), counts,
+  ]));
+  const server = files.map((file) => {
+    const counts = byFile.get(file);
+    if (!counts) throw new Error(`server file ${file} is missing from the coverage summary`);
+    return counts;
+  });
+  const failures: string[] = [];
+  for (const metric of metrics) {
+    const covered = server.reduce((sum, counts) => sum + counts[metric].covered, 0);
+    const total = server.reduce((sum, counts) => sum + counts[metric].total, 0);
+    // Match Istanbul's two-decimal truncation, including empty metrics.
+    const percent = total === 0 ? 100 : Math.floor((100_000 * covered / total) / 10) / 100;
+    if (!(percent >= thresholds[metric])) {
+      failures.push(`server coverage for ${metric} (${percent}%) does not meet threshold (${thresholds[metric]}%)`);
+    }
+  }
+  if (failures.length > 0) throw new Error(failures.join("\ncoverage-gate: "));
+}
+
+const serverSources = required.filter((file) => !file.startsWith("scripts/"));
+if (serverSources.length > 0 && serverSources.length < required.length) {
+  try {
+    checkServerCoverage(serverSources, config.thresholds);
+  } catch (error) {
+    console.error(`coverage-gate: ${error instanceof Error ? error.message : String(error)}`);
+    rmSync(runDir, { recursive: true, force: true });
+    process.exit(1);
+  }
 }
 
 for (const name of reportNames) copyFileSync(join(runDir, name), join(coverageDir, name));
