@@ -535,9 +535,8 @@ test('observational reads refuse extension-defined item folders without activati
   const complete = await active.listAllComplete();
   assert.ok(complete.items.some(item => item.id === hidden.item.id));
   await rm(marker);
-  const incomplete = await client.listAllComplete();
-  assert.equal(incomplete.complete_list.source_complete, true, 'the SDK control certifies its narrower no-extensions scan');
-  assert.equal(incomplete.items.some(item => item.id === hidden.item.id), false);
+  // Since pm 2026.12.30 the SDK refuses such a list itself; before, it left the item out and called the list complete.
+  await assert.rejects(client.listAllComplete(), { code: 'list_source_incomplete', message: /extension-records: 1/ });
   for (const endpoint of ['board', 'search?q=Extension-only', 'export', 'calendar.ics', 'activity', `get/${hidden.item.id}`, `at/${hidden.item.id}/1`]) {
     const response = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/${endpoint}`);
     assert.equal(response.status, 503, `${endpoint}: ${await response.clone().text()}`);
@@ -586,6 +585,9 @@ test('observational reads refuse extension-defined item folders without activati
 
   // File-backed custom types are safe because the SDK can establish their actual folders without activation.
   await rm(directory, { recursive: true });
+  // Without the package its item stays behind. The board says that it cannot show everything, until the item is gone.
+  assert.equal((await authedFetch(server, viewer, `/api/projects/${project.id}/pm/board`)).status, 503);
+  await rm(path.join(pmRoot, 'extension-records'), { recursive: true });
   await client.schemaAddType('PersistedRecord', { folder: 'custom-persisted-folder' });
   const persisted = await client.create({ type: 'PersistedRecord', title: 'Safe configured record' });
   const board = await authedFetch(server, viewer, `/api/projects/${project.id}/pm/board`);

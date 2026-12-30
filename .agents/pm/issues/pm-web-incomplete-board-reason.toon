@@ -1,0 +1,12 @@
+id: pm-web-incomplete-board-reason
+title: Tell the owner which items keep a board from loading
+description: "Since pm 2026.12.30 a list fails when an item has a type that is not registered, for example after its package was removed. pm-web answers 503 with Project items are temporarily unavailable. That is safe, but it reads like an outage and names neither the type nor a way out."
+type: Issue
+status: open
+priority: 2
+tags: []
+created_at: "2026-12-30T14:59:34.307Z"
+updated_at: "2026-12-30T14:59:34.307Z"
+author: claude-orchestrator
+acceptance_criteria: "People who may edit the project see the folder and the number of items that block the list and how to solve it; viewers see that the board is incomplete, without names"
+body: ""
