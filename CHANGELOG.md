@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Tell the owner which items keep a board from loading ([pm-web-incomplete-board-reason](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-incomplete-board-reason.toon))
 - A starting server can deadlock with requests ([pm-web-schema-locks](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-schema-locks.toon))
 - Two advisories block the release of pm-web ([pm-web-pm-2026-12-30](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-pm-2026-12-30.toon))
 - Finished work in a status of the project's own is shown and exported as open ([pm-web-own-finished-status](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-own-finished-status.toon))
