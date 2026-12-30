@@ -22,7 +22,7 @@ import { addSSEClient, broadcastProjectEvent, setupSSEHeaders, updateClientView,
 import { ProjectReadError, ProjectReadUnavailableError, readAuthorizedProject } from '../services/authorized-project-reads.js';
 import { PROJECT_CURSOR_MAX_LENGTH, ProjectQueryCursorError } from "../services/project-query-cursor.js";
 import { PROJECT_READ_POLICIES } from '../services/project-read-policy.js';
-import { ProjectInventoryPreflightError, incompleteListFailure, projectAccessFailure } from '../services/project-read-error.js';
+import { ProjectInventoryPreflightError, incompleteListFailure, listForViewer, projectAccessFailure } from '../services/project-read-error.js';
 import { ProjectHistoryLimitError, ProjectHistoryMalformedError } from '../services/project-history.js';
 import { ItemHistoryError, readNativeItemHistoryPage } from '../services/item-history.js';
 import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.js";
@@ -446,7 +446,10 @@ async function sendCursorList(req, res, kind, action, filters, all = false) {
         else
             options.fields = fields;
     }
-    const result = await projectItemRead(req, res, kind, reader => reader.list(action, options, cursor.cursor));
+    const result = await projectItemRead(req, res, kind, async (reader, access) => {
+        const list = await reader.list(action, options, cursor.cursor);
+        return access.permission === 'edit' ? list : listForViewer(list);
+    });
     if (result)
         res.json(result.value);
 }

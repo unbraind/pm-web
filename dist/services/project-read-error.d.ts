@@ -40,3 +40,10 @@ export interface IncompleteListBody {
  * solve that, so only a message about unknown types alone is explained here.
  */
 export declare function incompleteListFailure(error: unknown, mayEdit: boolean): IncompleteListBody | undefined;
+/**
+ * Keep names of the tracker out of the warnings that viewers get with a page of the list. pm reports items that it
+ * leaves out as `item_list_type_unregistered:<folder>:<number>`; viewers get their number only.
+ */
+export declare function listForViewer<T extends {
+    warnings?: unknown;
+}>(list: T): T;
