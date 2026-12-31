@@ -11,8 +11,14 @@ export interface DecisionRequestInput {
   evidence: string;
 }
 
-/** Authenticated capability supplied by the embedding application; local CLI users own their tracker. */
-export interface DecisionActor { author: string; permission: 'edit' | 'view' }
+/**
+ * Authenticated capability supplied by the embedding application; local CLI users own their tracker.
+ * `configured` says that nobody named the author and it is the default of the project.
+ */
+export interface DecisionActor { author: string; permission: 'edit' | 'view'; configured?: boolean }
+
+/** Leave a project default to pm, which then records it as configured and not as stated by somebody. */
+function statedAuthor(actor: DecisionActor): string | undefined { return actor.configured ? undefined : actor.author; }
 
 /** Compact request projection; acknowledgments leave status pending. */
 export interface DecisionRequest extends DecisionRequestInput {
@@ -200,7 +206,7 @@ export async function requestDecision(pmRoot: string, actor: DecisionActor, inpu
   decode(PREFIX + JSON.stringify(record));
   if (Buffer.byteLength(JSON.stringify([record, input.evidence, actor.author, input.planId]), 'utf8') > 14000) invalid();
   project((await readPlan(pmRoot, input.planId)).plan);
-  await (await getPmClient(pmRoot)).planDecision(input.planId, { decisionText: record.question, decisionRationale: PREFIX + JSON.stringify(record), decisionEvidence: input.evidence.trim(), author: actor.author, message: 'Request a human-agent decision' });
+  await (await getPmClient(pmRoot)).planDecision(input.planId, { decisionText: record.question, decisionRationale: PREFIX + JSON.stringify(record), decisionEvidence: input.evidence.trim(), author: statedAuthor(actor), message: 'Request a human-agent decision' });
   return project((await readPlan(pmRoot, input.planId)).plan).find(request => request.id === record.id)!;
 }
 
@@ -218,7 +224,7 @@ export async function respondToDecision(pmRoot: string, actor: DecisionActor, in
     if (request.status === 'answered') throw new DecisionInboxError('already_answered', 'Create a new request if the decision needs reconsideration.', 409);
     if (input.action === 'approve' && (!Number.isInteger(input.alternative) || Number(input.alternative) < 0 || Number(input.alternative) >= request.alternatives.length)) invalid();
     const record: ResponseRecord = { kind: input.action, id: input.requestId, revision: input.revision, reason: input.reason.trim(), ...(input.action === 'approve' ? { alternative: input.alternative } : {}) };
-    await (await getPmClient(pmRoot)).planDecision(planId, { decisionText: input.action === 'approve' ? `Approved: ${request.alternatives[input.alternative!]}` : `Acknowledged: ${request.question}`, decisionRationale: PREFIX + JSON.stringify(record), author: actor.author, message: 'Respond to a human-agent decision; no review or completion' });
+    await (await getPmClient(pmRoot)).planDecision(planId, { decisionText: input.action === 'approve' ? `Approved: ${request.alternatives[input.alternative!]}` : `Acknowledged: ${request.question}`, decisionRationale: PREFIX + JSON.stringify(record), author: statedAuthor(actor), message: 'Respond to a human-agent decision; no review or completion' });
     return { request: project((await readPlan(pmRoot, planId)).plan).find(row => row.id === input.requestId)!, codeReview: false, taskCompletion: false };
   } finally { await release().catch(() => undefined); }
 }

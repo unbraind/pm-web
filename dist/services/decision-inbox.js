@@ -2,6 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { acquireLock, listAllComplete, isPmCliExpectedError, EXIT_CODE } from '@unbrained/pm-cli/sdk';
 import { ProjectInventoryPreflightError, ProjectReadError } from './project-read-error.js';
 import { getPmClient } from './pm-runner.js';
+/** Leave a project default to pm, which then records it as configured and not as stated by somebody. */
+function statedAuthor(actor) { return actor.configured ? undefined : actor.author; }
 /** Stable refusals with a concrete next action for human and agent clients. */
 export class DecisionInboxError extends Error {
     /** Stable refusal category shared by transport consumers. */
@@ -175,7 +177,7 @@ export async function requestDecision(pmRoot, actor, input) {
     if (Buffer.byteLength(JSON.stringify([record, input.evidence, actor.author, input.planId]), 'utf8') > 14000)
         invalid();
     project((await readPlan(pmRoot, input.planId)).plan);
-    await (await getPmClient(pmRoot)).planDecision(input.planId, { decisionText: record.question, decisionRationale: PREFIX + JSON.stringify(record), decisionEvidence: input.evidence.trim(), author: actor.author, message: 'Request a human-agent decision' });
+    await (await getPmClient(pmRoot)).planDecision(input.planId, { decisionText: record.question, decisionRationale: PREFIX + JSON.stringify(record), decisionEvidence: input.evidence.trim(), author: statedAuthor(actor), message: 'Request a human-agent decision' });
     return project((await readPlan(pmRoot, input.planId)).plan).find(request => request.id === record.id);
 }
 /** Serialize cross-process responses with a public SDK lock and check revisions inside it before audited append. */
@@ -197,7 +199,7 @@ export async function respondToDecision(pmRoot, actor, input) {
         if (input.action === 'approve' && (!Number.isInteger(input.alternative) || Number(input.alternative) < 0 || Number(input.alternative) >= request.alternatives.length))
             invalid();
         const record = { kind: input.action, id: input.requestId, revision: input.revision, reason: input.reason.trim(), ...(input.action === 'approve' ? { alternative: input.alternative } : {}) };
-        await (await getPmClient(pmRoot)).planDecision(planId, { decisionText: input.action === 'approve' ? `Approved: ${request.alternatives[input.alternative]}` : `Acknowledged: ${request.question}`, decisionRationale: PREFIX + JSON.stringify(record), author: actor.author, message: 'Respond to a human-agent decision; no review or completion' });
+        await (await getPmClient(pmRoot)).planDecision(planId, { decisionText: input.action === 'approve' ? `Approved: ${request.alternatives[input.alternative]}` : `Acknowledged: ${request.question}`, decisionRationale: PREFIX + JSON.stringify(record), author: statedAuthor(actor), message: 'Respond to a human-agent decision; no review or completion' });
         return { request: project((await readPlan(pmRoot, planId)).plan).find(row => row.id === input.requestId), codeReview: false, taskCompletion: false };
     }
     finally {

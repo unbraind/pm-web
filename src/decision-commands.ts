@@ -1,15 +1,21 @@
 import { createPmCliExpectedError, EXIT_CODE, readSettings, type CommandHandlerContext, type ExtensionApi } from '@unbrained/pm-cli/sdk';
-import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision, type DecisionRequestInput, type DecisionResponseInput } from './services/decision-inbox.ts';
+import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision, type DecisionActor, type DecisionRequestInput, type DecisionResponseInput } from './services/decision-inbox.ts';
+
+/** Name the author in the order of pm: the option, the environment (pm puts --author there), then the default of the project. */
+async function localActor(ctx: CommandHandlerContext): Promise<DecisionActor> {
+  const stated = ctx.options.actor ?? process.env.PM_AUTHOR;
+  if (stated !== undefined) return { author: String(stated), permission: 'edit' };
+  const configured = (await readSettings(ctx.pm_root)).author_default;
+  return configured ? { author: configured, permission: 'edit', configured: true } : { author: 'local-user', permission: 'edit' };
+}
 
 /** Dispatch the same typed operations used by HTTP without requiring a server, database or git. */
 export async function runInboxCommand(ctx: CommandHandlerContext, action: 'list' | 'request' | 'respond'): Promise<unknown> {
-  // The same order as in pm: the option, the environment (pm puts --author there), then the default author of the project.
-  const author = ctx.options.actor ?? process.env.PM_AUTHOR ?? ((await readSettings(ctx.pm_root)).author_default || 'local-user');
-  const actor = { author: String(author), permission: 'edit' as const };
   try {
     if (action === 'list') return await listDecisionInbox(ctx.pm_root, { limit: decisionInboxNumber(ctx.options.limit, 20), offset: decisionInboxNumber(ctx.options.offset, 0) });
     let input: unknown;
     try { input = JSON.parse(String(ctx.options.input ?? '')); } catch { throw new DecisionInboxError('invalid_input', 'Pass --input containing the documented request or response JSON object.', 400); }
+    const actor = await localActor(ctx);
     if (action === 'request') return await requestDecision(ctx.pm_root, actor, input as DecisionRequestInput);
     return await respondToDecision(ctx.pm_root, actor, input as DecisionResponseInput);
   } catch (error) {

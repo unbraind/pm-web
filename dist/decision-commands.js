@@ -1,10 +1,15 @@
 import { createPmCliExpectedError, EXIT_CODE, readSettings } from '@unbrained/pm-cli/sdk';
 import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision } from './services/decision-inbox.js';
+/** Name the author in the order of pm: the option, the environment (pm puts --author there), then the default of the project. */
+async function localActor(ctx) {
+    const stated = ctx.options.actor ?? process.env.PM_AUTHOR;
+    if (stated !== undefined)
+        return { author: String(stated), permission: 'edit' };
+    const configured = (await readSettings(ctx.pm_root)).author_default;
+    return configured ? { author: configured, permission: 'edit', configured: true } : { author: 'local-user', permission: 'edit' };
+}
 /** Dispatch the same typed operations used by HTTP without requiring a server, database or git. */
 export async function runInboxCommand(ctx, action) {
-    // The same order as in pm: the option, the environment (pm puts --author there), then the default author of the project.
-    const author = ctx.options.actor ?? process.env.PM_AUTHOR ?? ((await readSettings(ctx.pm_root)).author_default || 'local-user');
-    const actor = { author: String(author), permission: 'edit' };
     try {
         if (action === 'list')
             return await listDecisionInbox(ctx.pm_root, { limit: decisionInboxNumber(ctx.options.limit, 20), offset: decisionInboxNumber(ctx.options.offset, 0) });
@@ -15,6 +20,7 @@ export async function runInboxCommand(ctx, action) {
         catch {
             throw new DecisionInboxError('invalid_input', 'Pass --input containing the documented request or response JSON object.', 400);
         }
+        const actor = await localActor(ctx);
         if (action === 'request')
             return await requestDecision(ctx.pm_root, actor, input);
         return await respondToDecision(ctx.pm_root, actor, input);

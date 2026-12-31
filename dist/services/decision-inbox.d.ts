@@ -7,10 +7,14 @@ export interface DecisionRequestInput {
     alternatives: string[];
     evidence: string;
 }
-/** Authenticated capability supplied by the embedding application; local CLI users own their tracker. */
+/**
+ * Authenticated capability supplied by the embedding application; local CLI users own their tracker.
+ * `configured` says that nobody named the author and it is the default of the project.
+ */
 export interface DecisionActor {
     author: string;
     permission: 'edit' | 'view';
+    configured?: boolean;
 }
 /** Compact request projection; acknowledgments leave status pending. */
 export interface DecisionRequest extends DecisionRequestInput {
