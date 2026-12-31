@@ -7,6 +7,10 @@
 - The next dates of the calendar leave out work that is due today ([pm-web-calendar-today](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-calendar-today.toon))
 - Tell the owner which items keep a board from loading ([pm-web-incomplete-board-reason](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-incomplete-board-reason.toon))
 
+### Dependencies
+
+- Bump pm-graph
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed
