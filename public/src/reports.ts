@@ -60,7 +60,7 @@ export interface HealthAnswer {
 export interface TemplatesAnswer { templates: string[]; user_templates: string[] }
 
 /** Answer of `pm calendar`: one entry per dated event. `event_title` replaces the item's title as link text; `null` means the date alone is shown. */
-export interface CalendarAnswer { events: { at?: string; event_end?: string | null; event_all_day?: boolean | null; date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
+export interface CalendarAnswer { now?: string; events: { at?: string; event_end?: string | null; event_all_day?: boolean | null; date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
 
 /** Answer of `pm dedupe-audit`: items with the same title, the one to keep first. */
 export type DedupeAnswer = { clusters: { canonical: ReportItem; duplicates: ReportItem[] }[] } | { available: false }
@@ -226,9 +226,11 @@ export function templatesMarkup(data: TemplatesAnswer): string {
 
 /**
  * Returns the next dates below the calendar. The answer starts with the beginning of today: a deadline and an all-day event
- * count until the day is over, a meeting until its end and a reminder until its time.
+ * count until the day is over, a meeting until its end and a reminder until its time. The time is the one of the answer,
+ * because the clock of the device can be wrong.
  */
-export function eventsMarkup(data: CalendarAnswer, now = Date.now()): string {
+export function eventsMarkup(data: CalendarAnswer): string {
+  const now = Date.parse(data.now ?? '');
   const ahead = data.events.filter(event => event.kind === 'deadline' || event.event_all_day === true || !(Date.parse(event.event_end ?? event.at ?? '') < now));
   if (ahead.length === 0) return '';
   return card('Next dates', ahead.slice(0, 10).map(event => row(typeIcon(event.item_type), itemLink(event.item_id, event.event_title || event.item_title || event.item_id), `${escHtml(event.date)} · ${escHtml(event.kind)}`)).join(''));
