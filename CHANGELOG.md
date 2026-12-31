@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The README installs a version from October ([pm-web-readme-current-version](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-readme-current-version.toon))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed
