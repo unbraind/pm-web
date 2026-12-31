@@ -686,7 +686,8 @@ pm web inbox respond --input '{"planId":"demo-plan","requestId":"REQUEST_ID","re
 
 Use an existing Plan id and the request id/revision returned by the inbox.
 Alternatives use zero-based indexes. `action: "acknowledge"` omits `alternative`
-and requires a reason. `PM_AUTHOR` or `--actor` identifies local CLI mutations;
+and requires a reason. `--actor`, `PM_AUTHOR` or the default author of
+the project identifies local CLI mutations, in this order;
 local filesystem access grants CLI editing capability. HTTP derives the author
 and capability from the authenticated session and current project membership,
 never from request-body attribution.

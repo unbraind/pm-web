@@ -1,8 +1,10 @@
-import { createPmCliExpectedError, EXIT_CODE } from '@unbrained/pm-cli/sdk';
+import { createPmCliExpectedError, EXIT_CODE, readSettings } from '@unbrained/pm-cli/sdk';
 import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision } from './services/decision-inbox.js';
 /** Dispatch the same typed operations used by HTTP without requiring a server, database or git. */
 export async function runInboxCommand(ctx, action) {
-    const actor = { author: String(ctx.options.actor ?? process.env.PM_AUTHOR ?? 'local-user'), permission: 'edit' };
+    // The same order as in pm: the option, the environment (pm puts --author there), then the default author of the project.
+    const author = ctx.options.actor ?? process.env.PM_AUTHOR ?? ((await readSettings(ctx.pm_root)).author_default || 'local-user');
+    const actor = { author: String(author), permission: 'edit' };
     try {
         if (action === 'list')
             return await listDecisionInbox(ctx.pm_root, { limit: decisionInboxNumber(ctx.options.limit, 20), offset: decisionInboxNumber(ctx.options.offset, 0) });
@@ -37,7 +39,7 @@ export function registerInboxCommands(api) {
                 { long: '--offset', value_name: 'count', description: 'Offset returned by the previous page' },
             ] : [
                 { long: '--input', value_name: 'json', description: 'Typed request or revision-bound response JSON object' },
-                { long: '--actor', value_name: 'author', description: 'Local tracker audit author (default PM_AUTHOR)' },
+                { long: '--actor', value_name: 'author', description: 'Local tracker audit author (default: PM_AUTHOR, then the default author of the project)' },
             ],
             run: ctx => runInboxCommand(ctx, action),
         });

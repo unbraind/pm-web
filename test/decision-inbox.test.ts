@@ -138,6 +138,26 @@ test('real extension host dispatches inbox commands and structured refusals', as
   await assert.rejects(host.runCommand({ command: 'web inbox request', pmRoot, options: { input: '{' } }), /invalid_input/);
 });
 
+test('inbox commands take the author from the option, the environment, the project and only then local-user', async t => {
+  const { pmRoot, input } = await fixture(t);
+  const host = await inboxHost(t);
+  const previous = process.env.PM_AUTHOR;
+  t.after(() => { if (previous === undefined) delete process.env.PM_AUTHOR; else process.env.PM_AUTHOR = previous; });
+  const settings = path.join(pmRoot, 'settings.json');
+  /** Request a decision and return the author that the tracker recorded for it. */
+  const recorded = async (projectAuthor: string, environment?: string, actor?: string): Promise<string> => {
+    await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, 'utf8')) as object, author_default: projectAuthor }));
+    if (environment === undefined) delete process.env.PM_AUTHOR; else process.env.PM_AUTHOR = environment;
+    await host.runCommand({ command: 'web inbox request', pmRoot, options: { input: JSON.stringify(input), ...(actor ? { actor } : {}) } });
+    const history = (await readFile(path.join(pmRoot, 'history', `${input.planId}.jsonl`), 'utf8')).trimEnd().split('\n');
+    return (JSON.parse(history.at(-1)!) as { author: string }).author;
+  };
+  assert.equal(await recorded('project-agent', 'environment-agent', 'option-agent'), 'option-agent');
+  assert.equal(await recorded('project-agent', 'environment-agent'), 'environment-agent');
+  assert.equal(await recorded('project-agent'), 'project-agent');
+  assert.equal(await recorded(''), 'local-user');
+});
+
 test('byte budget paginates large evidence without truncating a request', async t => {
   const { pmRoot, input } = await fixture(t);
   const large = { ...input, question: 'Q'.repeat(1000), alternatives: Array.from({ length: 8 }, (_, i) => `${i}${'A'.repeat(239)}`), evidence: 'E'.repeat(2000) };
