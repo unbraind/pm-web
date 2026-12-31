@@ -4,9 +4,9 @@ The browser binds item details, point-in-time state, lists, search (GET and
 POST), settings, activity, resume, schema and contract discovery, graph and
 neighbors, evidence, and decision-inbox reads to the current project's SDK
 reader. Whole-corpus views such as board, the `/pm/calendar.ics` feed, export and graph require a
-certified complete read. The `/pm/calendar` JSON route uses the SDK month
-projection through the same grant and storage checks, with the SDK’s own page
-and recurrence limits. The account and share database is authorization
+certified complete read. The `/pm/calendar` JSON route uses the SDK agenda
+from the start of today (UTC) to 90 days ahead through the same grant and storage
+checks, with the SDK’s own page and recurrence limits. The account and share database is authorization
 metadata, not a PM item store.
 
 The directory adapter is the only supported project store today. It pins the

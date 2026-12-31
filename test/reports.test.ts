@@ -37,13 +37,14 @@ async function project(t: TestContext) {
 
 test("reports of a project in work show its items, numbers, dates and changes", async (t) => {
   const { pmRoot, pm, get, words } = await project(t);
-  const water = createItem(pmRoot, "Water the plants", ["--type", "Feature", "--status", "in_progress", "--deadline", "+3d", "--author", "ada"]);
+  const water = createItem(pmRoot, "Water the plants", ["--type", "Feature", "--status", "in_progress", "--author", "ada"]);
   const frost = createItem(pmRoot, "Warn before frost", ["--author", "ada"]);
   const done = createItem(pmRoot, "Add a plant", ["--author", "ada"]);
-  // The calendar shows the current month, and its last day is never over.
-  const today = new Date();
-  const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
-  createItem(pmRoot, "Count the pots", ["--deadline", monthEnd, "--author", "ada"]);
+  // Work that is due today is still ahead, and the next dates go beyond the end of the month.
+  const started = Date.now();
+  const day = (offset: number): string => new Date(started + offset * 86_400_000).toISOString().slice(0, 10);
+  createItem(pmRoot, "Count the pots", ["--deadline", day(0), "--author", "ada"]);
+  pm("update", water, "--deadline", day(3));
   pm("update", water, "--dep", `id=${frost},kind=blocked_by`);
   pm("comments", water, "--add", "first"); pm("comments", water, "--add", "second");
   pm("close", done, "Works", "--resolution", "r", "--expected", "e", "--actual", "a");
@@ -66,7 +67,12 @@ test("reports of a project in work show its items, numbers, dates and changes", 
   assert.match(context, /Next dates .*Water the plants \d{4}-\d\d-\d\d · deadline/);
   assert.match(context, /Last changes .*config set definition of done ada · .*project settings/);
 
-  assert.match(words(eventsMarkup(await get("calendar"))), new RegExp(`Next dates .*Count the pots ${monthEnd} · deadline`));
+  const dates = words(eventsMarkup(await get("calendar")));
+  assert.match(dates, new RegExp(`Next dates .*Count the pots ${day(0)} · deadline .*Water the plants ${day(3)} · deadline`));
+  pm("update", frost, "--deadline", day(40)); pm("update", water, "--deadline", day(-1));
+  const later = words(eventsMarkup(await get("calendar")));
+  assert.match(later, new RegExp(`Count the pots ${day(0)} · deadline .*Warn before frost ${day(40)} · deadline`));
+  assert.doesNotMatch(later, /Water the plants/, "a date before today is over");
   assert.match(words(validateMarkup(await get("validate"))), /✓ Passed: \d+ of \d+ checks without a remark .*Metadata missing acceptance criteria: \d/);
   assert.match(words(healthMarkup(await get("health"), OWNER)), /✓ The tracker is sound: \d+ checks, 1 hint ⚠ In progress unowned: 1 In the project folder: pm list --status in_progress (?!.*--pm-path)/);
 });
@@ -110,6 +116,21 @@ test("items with the same title are found, and the lifecycle rules show what the
   const file = path.join(pmRoot, "tasks", `${second}.toon`);
   writeFileSync(file, readFileSync(file, "utf8").replace(/^status: .*$/m, "status: closed"));
   assert.match(await preview(), new RegExp(`1 item would change .*pm normalize --apply.*${second} .*resolution: nothing → “[^”]+”`));
+});
+
+test("the next dates keep what is still ahead today and leave out what is over", () => {
+  const now = "2026-12-31T12:00:00.000Z";
+  const entry = (title: string, kind: string, at: string, rest = {}) => ({ at, date: at.slice(0, 10), kind, item_id: title, item_title: title, event_title: null, item_type: "Task", ...rest });
+  const markup = eventsMarkup({ now, events: [
+    entry("Due", "deadline", "2026-12-31T00:00:00.000Z"),
+    entry("Fair", "event", "2026-12-31T00:00:00.000Z", { event_all_day: true }),
+    ...Array.from({ length: 10 }, (_, hour) => entry(`Over ${hour}`, "event", `2026-12-31T0${hour}:00:00.000Z`, { event_end: `2026-12-31T0${hour}:30:00.000Z` })),
+    entry("Rang", "reminder", "2026-12-31T11:59:00.000Z"),
+    entry("Running", "event", "2026-12-31T11:00:00.000Z", { event_end: "2026-12-31T13:00:00.000Z" }),
+    entry("Later", "reminder", "2026-12-31T18:00:00.000Z"),
+  ] });
+  assert.deepEqual([...markup.matchAll(/data-item="([^"]+)"/g)].map(([, id]) => id), ["Due", "Fair", "Running", "Later"]);
+  assert.equal(eventsMarkup({ now, events: [entry("Rang", "reminder", "2026-12-31T11:59:00.000Z")] }), "");
 });
 
 test("an empty project says so in every report", async (t) => {
