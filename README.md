@@ -95,12 +95,12 @@ Open http://localhost:4000 in your browser.
 ## Installation as pm Package
 
 For the public package, initialize a tracker in a plain project directory and
-activate the pinned registry release. npm installs runtime dependencies before
+activate the newest release from npm. npm installs runtime dependencies before
 activation; no git repository is required.
 
 ```bash
-npx -y @unbrained/pm-cli@2026.10.21 init --defaults --agent-guidance skip
-npx -y @unbrained/pm-cli@2026.10.21 install npm:@unbrained/pm-web@2026.10.21 --project
+npx -y @unbrained/pm-cli init --defaults --agent-guidance skip
+npx -y @unbrained/pm-cli install npm:@unbrained/pm-web --project
 ```
 
 With Bun, use `bunx` instead of `npx -y` for both commands.
