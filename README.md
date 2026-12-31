@@ -62,7 +62,7 @@ need a git repository.
 
 ### Docker
 
-```bash
+```text
 docker build -t pm-web .
 docker run -p 4000:4000 -e DATABASE_URL=postgres://... pm-web
 ```
@@ -74,8 +74,11 @@ git clone https://github.com/unbraind/pm-web.git
 cd pm-web
 npm install
 npm run build
+```
 
-# Set environment variables
+Set the connection values and secrets for your installation before starting the server.
+
+```text
 export PORT=4000
 export DATABASE_URL=postgres://user:pass@localhost:5432/pmweb
 export JWT_SECRET=change-me
@@ -149,9 +152,11 @@ structured `down` result. The port is resolved from `--port`, then `PORT`, then
 the default `4000`.
 
 ```bash
-pm web status                 # human-readable
+pm web status
 pm web status --port 8080 --json
 ```
+
+`pm web status` prints a human-readable result by default.
 
 #### `pm web stop`
 
@@ -165,9 +170,11 @@ If nothing is running, the command reports `not_running` and cleans up any stale
 pidfile.
 
 ```bash
-pm web stop                   # stops the server on the default port
+pm web stop
 pm web stop --port 8080 --json
 ```
+
+The first command stops the server on the default port.
 
 #### `pm web doctor`
 
@@ -680,11 +687,20 @@ items or audit histories are emitted in the inbox projection.
 ```sh
 pm web inbox --limit 10 --json
 pm web inbox --offset 10
+```
+
+Use an existing Plan ID when requesting a decision.
+
+```text
 pm web inbox request --input '{"planId":"demo-plan","question":"Which storage?","alternatives":["Local files","Shared database"],"evidence":"See docs/storage-comparison.md"}' --json
+```
+
+Before responding, copy the Plan ID, request ID, and revision from the same inbox entry.
+
+```text
 pm web inbox respond --input '{"planId":"demo-plan","requestId":"REQUEST_ID","revision":"REVISION_FROM_INBOX","action":"approve","alternative":1,"reason":"Remote collaborators need coordinated access."}' --json
 ```
 
-Use an existing Plan id and the request id/revision returned by the inbox.
 Alternatives use zero-based indexes. `action: "acknowledge"` omits `alternative`
 and requires a reason. `--actor`, `PM_AUTHOR` or the default author of
 the project identifies local CLI mutations, in this order;
@@ -789,12 +805,14 @@ source freshness, ambiguous anchors and criterion bindings from pm-evidence.
 The panel, typed `EvidenceInspectionClient.inspect`, and agent command share
 one bounded response; freshness does not prove completion.
 
-```sh
+Set `PM_WEB_TOKEN` through your secret mechanism before running the command with your server, project, and item values.
+
+```text
 pm web evidence --url https://pm.example.test --project PROJECT_UUID \
   --item example-task --limit 5 --budget 2400 --json
 ```
 
-Set `PM_WEB_TOKEN` through your secret mechanism. Omit `--json` for compact TOON.
+Omit `--json` for compact TOON.
 Follow `nextOffset` using `--offset`; receipts disclose omitted rows and fragment
 characters. Viewers can inspect only allowed project sources. Inspection never
 registers schemas or records observations, and mutation requests return typed
