@@ -75,7 +75,6 @@ cd pm-web
 npm install
 npm run build
 
-# Set environment variables
 export PORT=4000
 export DATABASE_URL=postgres://user:pass@localhost:5432/pmweb
 export JWT_SECRET=change-me
@@ -149,9 +148,11 @@ structured `down` result. The port is resolved from `--port`, then `PORT`, then
 the default `4000`.
 
 ```bash
-pm web status                 # human-readable
+pm web status
 pm web status --port 8080 --json
 ```
+
+`pm web status` prints a human-readable result by default.
 
 #### `pm web stop`
 
@@ -165,9 +166,11 @@ If nothing is running, the command reports `not_running` and cleans up any stale
 pidfile.
 
 ```bash
-pm web stop                   # stops the server on the default port
+pm web stop
 pm web stop --port 8080 --json
 ```
+
+The first command stops the server on the default port.
 
 #### `pm web doctor`
 
