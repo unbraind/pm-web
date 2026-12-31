@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026.12.31 - 2026-12-31
 
 ### Fixed
 
@@ -9,7 +9,7 @@
 
 ### Dependencies
 
-- Bump pm-graph
+- Bump pm-graph from 2026.12.26 to 2026.12.30 in the pm-toolchain group ([#503](https://github.com/unbraind/pm-web/pull/503))
 
 ## 2026.12.30 - 2026-12-30
 
