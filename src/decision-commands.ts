@@ -1,13 +1,21 @@
-import { createPmCliExpectedError, EXIT_CODE, type CommandHandlerContext, type ExtensionApi } from '@unbrained/pm-cli/sdk';
-import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision, type DecisionRequestInput, type DecisionResponseInput } from './services/decision-inbox.ts';
+import { createPmCliExpectedError, EXIT_CODE, readSettings, type CommandHandlerContext, type ExtensionApi } from '@unbrained/pm-cli/sdk';
+import { DecisionInboxError, decisionInboxNumber, listDecisionInbox, requestDecision, respondToDecision, type DecisionActor, type DecisionRequestInput, type DecisionResponseInput } from './services/decision-inbox.ts';
+
+/** Name the author in the order of pm: the option, the environment (pm puts --author there), then the default of the project. */
+async function localActor(ctx: CommandHandlerContext): Promise<DecisionActor> {
+  const stated = ctx.options.actor ?? process.env.PM_AUTHOR;
+  if (stated !== undefined) return { author: String(stated), permission: 'edit' };
+  const configured = (await readSettings(ctx.pm_root)).author_default;
+  return configured ? { author: configured, permission: 'edit', configured: true } : { author: 'local-user', permission: 'edit' };
+}
 
 /** Dispatch the same typed operations used by HTTP without requiring a server, database or git. */
 export async function runInboxCommand(ctx: CommandHandlerContext, action: 'list' | 'request' | 'respond'): Promise<unknown> {
-  const actor = { author: String(ctx.options.actor ?? process.env.PM_AUTHOR ?? 'local-user'), permission: 'edit' as const };
   try {
     if (action === 'list') return await listDecisionInbox(ctx.pm_root, { limit: decisionInboxNumber(ctx.options.limit, 20), offset: decisionInboxNumber(ctx.options.offset, 0) });
     let input: unknown;
     try { input = JSON.parse(String(ctx.options.input ?? '')); } catch { throw new DecisionInboxError('invalid_input', 'Pass --input containing the documented request or response JSON object.', 400); }
+    const actor = await localActor(ctx);
     if (action === 'request') return await requestDecision(ctx.pm_root, actor, input as DecisionRequestInput);
     return await respondToDecision(ctx.pm_root, actor, input as DecisionResponseInput);
   } catch (error) {
@@ -30,7 +38,7 @@ export function registerInboxCommands(api: ExtensionApi): void {
         { long: '--offset', value_name: 'count', description: 'Offset returned by the previous page' },
       ] : [
         { long: '--input', value_name: 'json', description: 'Typed request or revision-bound response JSON object' },
-        { long: '--actor', value_name: 'author', description: 'Local tracker audit author (default PM_AUTHOR)' },
+        { long: '--actor', value_name: 'author', description: 'Local tracker audit author (default: PM_AUTHOR, then the default author of the project)' },
       ],
       run: ctx => runInboxCommand(ctx, action),
     });

@@ -138,6 +138,36 @@ test('real extension host dispatches inbox commands and structured refusals', as
   await assert.rejects(host.runCommand({ command: 'web inbox request', pmRoot, options: { input: '{' } }), /invalid_input/);
 });
 
+test('inbox commands take the author from the option, the environment, the project and only then local-user', async t => {
+  const { pmRoot, input } = await fixture(t);
+  const host = await inboxHost(t);
+  const previous = process.env.PM_AUTHOR;
+  t.after(() => { if (previous === undefined) delete process.env.PM_AUTHOR; else process.env.PM_AUTHOR = previous; });
+  const settings = path.join(pmRoot, 'settings.json');
+  let created: { id: string; revision: string; author: string };
+  /** Return the author of the last change and how the tracker says it was named. */
+  const last = async (): Promise<string> => {
+    const history = (await readFile(path.join(pmRoot, 'history', `${input.planId}.jsonl`), 'utf8')).trimEnd().split('\n');
+    const entry = JSON.parse(history.at(-1)!) as { author: string; author_source: string };
+    return `${entry.author} ${entry.author_source}`;
+  };
+  /** Request a decision and return what the tracker recorded for it. */
+  const recorded = async (projectAuthor: string, environment?: string, actor?: string): Promise<string> => {
+    await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, 'utf8')) as object, author_default: projectAuthor }));
+    if (environment === undefined) delete process.env.PM_AUTHOR; else process.env.PM_AUTHOR = environment;
+    created = (await host.runCommand({ command: 'web inbox request', pmRoot, options: { input: JSON.stringify(input), ...(actor ? { actor } : {}) } })).result as typeof created;
+    return await last();
+  };
+  assert.equal(await recorded('project-agent', 'environment-agent', 'option-agent'), 'option-agent asserted');
+  assert.equal(await recorded('project-agent', 'environment-agent'), 'environment-agent asserted');
+  assert.equal(await recorded('project-agent'), 'project-agent configured');
+  assert.equal(created!.author, 'project-agent');
+  const response = { planId: input.planId, requestId: created!.id, revision: created!.revision, action: 'approve', alternative: 0, reason: 'It is local.' };
+  await host.runCommand({ command: 'web inbox respond', pmRoot, options: { input: JSON.stringify(response) } });
+  assert.equal(await last(), 'project-agent configured');
+  assert.equal(await recorded(''), 'local-user asserted');
+});
+
 test('byte budget paginates large evidence without truncating a request', async t => {
   const { pmRoot, input } = await fixture(t);
   const large = { ...input, question: 'Q'.repeat(1000), alternatives: Array.from({ length: 8 }, (_, i) => `${i}${'A'.repeat(239)}`), evidence: 'E'.repeat(2000) };

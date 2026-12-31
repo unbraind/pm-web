@@ -1,0 +1,22 @@
+id: pm-web-inbox-project-author
+title: The decision inbox records local-user although the project has a default author
+description: "pm web inbox request and respond take --actor, then PM_AUTHOR, then 'local-user'. pm itself looks at the default author of the project before it gives up. In a project made with pm init --author agent-a, pm create records agent-a and pm web inbox request records local-user in the same history."
+type: Issue
+status: closed
+priority: 2
+tags[2]: author,decision-inbox
+created_at: "2026-12-31T14:00:12.297Z"
+updated_at: "2026-12-31T14:00:24.847Z"
+closed_at: "2026-12-31T14:00:24.829Z"
+completed_at: "2026-12-31T14:00:24.829Z"
+author: claude-orchestrator
+acceptance_criteria: "Without option and environment, both commands record the default author of the project; local-user remains only for a project without one."
+resolution: decision-commands.ts reads author_default through the SDK; the flag description and the README name the order.
+expected_result: Decisions carry the same author as other changes of the project.
+actual_result: The new test reads the author from the history for all four steps; it fails with the old code (local-user instead of project-agent).
+files[3]{path,scope}:
+  README.md,project
+  src/decision-commands.ts,project
+  test/decision-inbox.test.ts,project
+close_reason: The inbox commands look at the default author of the project before local-user.
+body: ""
