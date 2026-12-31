@@ -337,11 +337,11 @@ test('resume distinguishes an in-flight packet republish from lost audience or p
   }
 });
 
-test('calendar JSON uses the native month projection and rechecks access before releasing it', async t => {
+test('calendar JSON uses the native agenda from today on and rechecks access before releasing it', async t => {
   const f = await setup(t);
-  // The SDK starts its default month projection at today. Fix the fixture clock away from a month boundary.
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-06T12:00:00Z') });
-  await f.client.update(f.item.id, { deadline: '2026-12-15' });
+  // The last day of a month: a date without a time is midnight, and by noon it is still the day the work is due.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T12:00:00Z') });
+  await f.client.update(f.item.id, { deadline: '2026-12-31' });
   const route = `/api/projects/${f.project.id}/pm/calendar`;
   const control = await authedFetch(f.server, f.viewer, route);
   assert.equal(control.status, 200, await control.clone().text());
@@ -357,7 +357,7 @@ test('calendar JSON uses the native month projection and rechecks access before 
   assert.equal(raced, true, 'revoked after the provider read but before its final grant check completed');
   assert.equal(result.headers.get('cache-control'), 'no-store, private');
   assert.deepEqual(await result.json(), { error: 'Project not found' });
-  assert.equal(calendar.view, 'month');
+  assert.equal(calendar.view, 'agenda');
   assert.ok(calendar.events.some((event: { item_id: string; kind: string }) => event.item_id === f.item.id && event.kind === 'deadline'));
 });
 

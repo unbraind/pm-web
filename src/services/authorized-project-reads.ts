@@ -137,7 +137,9 @@ function directoryReader(storage: PinnedProjectStorage, key: string): ProjectIte
       },
       settings: () => readSettings(storage.tracker),
       graph: () => readPinnedProjectGraph(storage),
-      calendar: () => runCalendar({ view: 'month' }, { path: storage.tracker, noExtensions: true, json: true }),
+      // From the start of today, because a date without a time is midnight and would be over all day, and beyond the end
+      // of the month, which would leave the next dates empty on its last days.
+      calendar: () => runCalendar({ view: 'agenda', from: new Date().toISOString().slice(0, 10), to: '+90d' }, { path: storage.tracker, noExtensions: true, json: true }),
       history: (id: string, budget?: ProjectHistoryBudget) => readDirectoryHistory(storage.tracker, id, false, budget),
       historyWindow: (id: string, request: HistoryWindowRequest) => readDirectoryHistoryWindow(storage.tracker, id, request),
       list: async (action: ProjectListAction, filters: Record<string, string | boolean>, token?: string) => {

@@ -1,0 +1,23 @@
+id: pm-web-calendar-today
+title: The next dates of the calendar leave out work that is due today
+description: "The calendar page asked for the current month from now on. A deadline without a time is midnight, so it is over all day on the day it is due, and on the last days of a month the list is empty although January has dates. The test of the reports relied on it and fails on the last day of each month, which stops releases on that day."
+type: Issue
+status: closed
+priority: 1
+tags[2]: calendar,release
+created_at: "2026-12-31T03:01:32.621Z"
+updated_at: "2026-12-31T03:01:46.848Z"
+closed_at: "2026-12-31T03:01:46.790Z"
+completed_at: "2026-12-31T03:01:46.790Z"
+author: claude-orchestrator
+acceptance_criteria: "Work due today is listed, dates beyond the end of the month are listed, dates before today are not, and the test passes on every day."
+resolution: The route asks the SDK for the agenda from the start of today to 90 days ahead instead of the rest of the month.
+expected_result: Work due today and next month is listed; the tests pass on the last day of a month.
+actual_result: "Both tests pass on 31 December, one of them with a clock fixed to noon of the last day of a month."
+files[4]{path,scope}:
+  docs/authorized-project-reads.md,project
+  src/services/authorized-project-reads.ts,project
+  test/project-sdk-providers.test.ts,project
+  test/reports.test.ts,project
+close_reason: The next dates start with today and reach 90 days ahead.
+body: ""

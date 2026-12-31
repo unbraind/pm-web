@@ -40,10 +40,9 @@ test("reports of a project in work show its items, numbers, dates and changes", 
   const water = createItem(pmRoot, "Water the plants", ["--type", "Feature", "--status", "in_progress", "--deadline", "+3d", "--author", "ada"]);
   const frost = createItem(pmRoot, "Warn before frost", ["--author", "ada"]);
   const done = createItem(pmRoot, "Add a plant", ["--author", "ada"]);
-  // The calendar shows the current month, and its last day is never over.
-  const today = new Date();
-  const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
-  createItem(pmRoot, "Count the pots", ["--deadline", monthEnd, "--author", "ada"]);
+  // Work that is due today is still ahead, and the next dates go beyond the end of the month.
+  const day = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  createItem(pmRoot, "Count the pots", ["--deadline", day(0), "--author", "ada"]);
   pm("update", water, "--dep", `id=${frost},kind=blocked_by`);
   pm("comments", water, "--add", "first"); pm("comments", water, "--add", "second");
   pm("close", done, "Works", "--resolution", "r", "--expected", "e", "--actual", "a");
@@ -66,7 +65,12 @@ test("reports of a project in work show its items, numbers, dates and changes", 
   assert.match(context, /Next dates .*Water the plants \d{4}-\d\d-\d\d · deadline/);
   assert.match(context, /Last changes .*config set definition of done ada · .*project settings/);
 
-  assert.match(words(eventsMarkup(await get("calendar"))), new RegExp(`Next dates .*Count the pots ${monthEnd} · deadline`));
+  const dates = words(eventsMarkup(await get("calendar")));
+  assert.match(dates, new RegExp(`Next dates .*Count the pots ${day(0)} · deadline .*Water the plants ${day(3)} · deadline`));
+  pm("update", frost, "--deadline", day(40)); pm("update", water, "--deadline", day(-1));
+  const later = words(eventsMarkup(await get("calendar")));
+  assert.match(later, new RegExp(`Count the pots ${day(0)} · deadline .*Warn before frost ${day(40)} · deadline`));
+  assert.doesNotMatch(later, /Water the plants/, "a date before today is over");
   assert.match(words(validateMarkup(await get("validate"))), /✓ Passed: \d+ of \d+ checks without a remark .*Metadata missing acceptance criteria: \d/);
   assert.match(words(healthMarkup(await get("health"), OWNER)), /✓ The tracker is sound: \d+ checks, 1 hint ⚠ In progress unowned: 1 In the project folder: pm list --status in_progress (?!.*--pm-path)/);
 });
