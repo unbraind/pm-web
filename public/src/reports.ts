@@ -60,7 +60,7 @@ export interface HealthAnswer {
 export interface TemplatesAnswer { templates: string[]; user_templates: string[] }
 
 /** Answer of `pm calendar`: one entry per dated event. `event_title` replaces the item's title as link text; `null` means the date alone is shown. */
-export interface CalendarAnswer { events: { date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
+export interface CalendarAnswer { events: { at?: string; event_end?: string | null; event_all_day?: boolean | null; date: string; kind: string; item_id: string; item_title: string | null; event_title: string | null; item_type: string }[] }
 
 /** Answer of `pm dedupe-audit`: items with the same title, the one to keep first. */
 export type DedupeAnswer = { clusters: { canonical: ReportItem; duplicates: ReportItem[] }[] } | { available: false }
@@ -224,8 +224,12 @@ export function templatesMarkup(data: TemplatesAnswer): string {
   return `<div class="report-cards">${data.templates.map(name => card(escHtml(name), `<p class="report-note">${own.has(name) ? 'Made in this project' : 'Comes with pm'}</p><button class="btn btn-secondary btn-sm" data-template="${escHtml(name)}" onclick="window.__app.createFromTemplate(this.dataset.template)">+ New item from ${escHtml(name)}</button>`)).join('')}</div>`;
 }
 
-/** Returns the next dates below the calendar. */
-export function eventsMarkup(data: CalendarAnswer): string {
-  if (data.events.length === 0) return '';
-  return card('Next dates', data.events.slice(0, 10).map(event => row(typeIcon(event.item_type), itemLink(event.item_id, event.event_title || event.item_title || event.item_id), `${escHtml(event.date)} · ${escHtml(event.kind)}`)).join(''));
+/**
+ * Returns the next dates below the calendar. The answer starts with the beginning of today: a deadline and an all-day event
+ * count until the day is over, a meeting until its end and a reminder until its time.
+ */
+export function eventsMarkup(data: CalendarAnswer, now = Date.now()): string {
+  const ahead = data.events.filter(event => event.kind === 'deadline' || event.event_all_day === true || !(Date.parse(event.event_end ?? event.at ?? '') < now));
+  if (ahead.length === 0) return '';
+  return card('Next dates', ahead.slice(0, 10).map(event => row(typeIcon(event.item_type), itemLink(event.item_id, event.event_title || event.item_title || event.item_id), `${escHtml(event.date)} · ${escHtml(event.kind)}`)).join(''));
 }
