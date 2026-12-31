@@ -695,7 +695,7 @@ Use an existing Plan ID when requesting a decision.
 pm web inbox request --input '{"planId":"demo-plan","question":"Which storage?","alternatives":["Local files","Shared database"],"evidence":"See docs/storage-comparison.md"}' --json
 ```
 
-Copy the request ID and revision from the inbox before responding.
+Before responding, copy the Plan ID, request ID, and revision from the same inbox entry.
 
 ```text
 pm web inbox respond --input '{"planId":"demo-plan","requestId":"REQUEST_ID","revision":"REVISION_FROM_INBOX","action":"approve","alternative":1,"reason":"Remote collaborators need coordinated access."}' --json
