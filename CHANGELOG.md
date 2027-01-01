@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Tests expect a version of the year 2026 ([pm-web-year-rollover-tests](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-year-rollover-tests.toon))
 - Importing a GitHub issue twice creates two pm items ([pm-web-587f](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-587f.toon))
 - The decision inbox records local-user although the project has a default author ([pm-web-inbox-project-author](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-inbox-project-author.toon))
 - The README installs a version from October ([pm-web-readme-current-version](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-readme-current-version.toon))
