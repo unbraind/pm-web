@@ -8,6 +8,10 @@
 - The decision inbox records local-user although the project has a default author ([pm-web-inbox-project-author](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-inbox-project-author.toon))
 - The README installs a version from October ([pm-web-readme-current-version](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-readme-current-version.toon))
 
+### Removed
+
+- Remove the second publish check that pm-ops covers itself ([pm-web-attestation-second-layer](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-attestation-second-layer.toon))
+
 ### Dependencies
 
 - Bump jscpd ([#513](https://github.com/unbraind/pm-web/pull/513))

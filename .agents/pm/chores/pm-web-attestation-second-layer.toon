@@ -3,13 +3,18 @@ title: Remove the second publish check that pm-ops covers itself
 description: "scripts/verify-release-publish-attestation.ts adds its own check for aliases and evaluators behind the audit of pm-ops. With two of its conditions inverted (lines 56 and 144) all 82 tests still pass, because the audit of pm-ops refuses the same inputs by now. Compare both on the fixtures of the two test files, then remove what adds nothing."
 type: Chore
 pm_format_version: 2
-status: open
+status: closed
 priority: 3
 tags: []
 created_at: "2026-12-30T05:57:11.231Z"
-updated_at: "2027-01-01T04:20:05.451Z"
+updated_at: "2027-01-01T04:26:12.806Z"
+closed_at: "2027-01-01T04:26:12.770Z"
+completed_at: "2027-01-01T04:26:12.770Z"
 author: claude-orchestrator
 acceptance_criteria: Every fixture is still refused or admitted as before with less code; an inverted condition in what stays turns a test red
+resolution: "The own check keeps only what the audit of pm-ops accepts: evaluator bindings, unresolved publisher arguments and executable expansions."
+expected_result: Same verdicts with less code.
+actual_result: 170 of 170 fixtures and 596 of 596 further cases have the same verdict.
 comments[5]{created_at,author,text}:
   "2027-01-01T03:57:06.744Z",codex-agent,"Capture baseline verdicts from both layers and each layer independently, then remove checks covered by the pinned auditor. Preserve existing assertions and verify every retained guard by inversion."
   "2027-01-01T04:01:46.410Z",codex-agent,"Baseline measured with pm-ops 2026.12.30. The canonical scanner handles alias and evaluator checks, including on raw bodies rescanned as shell. Retaining local refusals for expanded executable words, ambiguous arguments and spawning input, raw Compose text and array-shaped manifest scripts."
@@ -24,4 +29,5 @@ tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,
   PM_OPS_OFFLINE=1 node --test test/publish-indirection.test.ts test/verify-release-publish-attestation.test.ts,project,900,codex-agent,"2027-01-01T04:01:57.402Z",local_mutation,chore/attestation-one-layer,codex-agent,"2027-01-01T04:04:54.019Z"
 docs[1]{path,scope}:
   docs/publish-attestation.md,project
+close_reason: "The parts that pm-ops covers are removed. The verdict is the same as on main for 170 fixtures and for 596 workflows, scripts and variations of them from the other packages. Each of the 22 remaining conditions turns a test red when it is inverted."
 body: ""
