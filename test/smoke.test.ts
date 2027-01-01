@@ -1,7 +1,7 @@
 import { testTime } from "../scripts/test-time.ts";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,9 @@ import { isHostOutputSuppressed } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 
 import extension, { emitOwnedOutput } from "../src/index.ts";
+
+/** The version that every surface of this package has to report, whatever the year. */
+const { version: packageVersion } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
 /**
  * Activate pm-web through pm's real host engine with the manifest's declared
@@ -164,7 +167,7 @@ test("production server bootstrap listens on an ephemeral port and answers HTTP"
     const body = await response.json() as { ok: boolean; version: string };
     assert.equal(response.status, 200);
     assert.equal(body.ok, true);
-    assert.match(body.version, /^2026\./);
+    assert.equal(body.version, packageVersion);
   } finally {
     child.kill("SIGTERM");
     await new Promise<void>((resolve) => {
@@ -197,7 +200,7 @@ test("registered status, doctor, and stop commands use real environment state", 
     assert.equal(down.port, port);
 
     const doctor = commandResult(await ext.runCommand({ command: "web doctor", options: { port }, pmRoot })) as { version?: string; port?: number };
-    assert.match(doctor.version ?? "", /^2026\./);
+    assert.equal(doctor.version, packageVersion);
     assert.equal(doctor.port, port);
 
     let healthStatus = 200;
