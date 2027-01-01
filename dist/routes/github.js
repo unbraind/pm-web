@@ -94,7 +94,7 @@ async function findItemLink(projectId, itemId) {
 }
 /** Read the issue from which an item was imported. */
 async function findItemSource(projectId, itemId) {
-    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, created_at AS synced_at FROM pm_github_item_sources WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
+    const result = await pool.query(`SELECT pm_item_id, issue_id, issue_number, issue_url, created_at AS synced_at FROM pm_github_item_sources WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
     return result.rows[0];
 }
 /** Forget from which issue an item was imported, because the item or the issue does not exist. */
@@ -176,10 +176,30 @@ async function locateIssue(link, gh, correct) {
 function locateLinkedIssue(projectId, itemId, link, gh) {
     return locateIssue(link, gh, issue => pool.query(`UPDATE pm_github_item_links SET pm_item_id = $3, issue_number = $4, issue_url = $5 WHERE project_id = $1 AND pm_item_id = $2`, [projectId, link.pm_item_id, itemId, issue.number, issue.html_url]));
 }
-/** Locate the issue from which an item was imported. Another item can have been imported from its new place, and keeps that issue. */
-function locateSourceIssue(projectId, source, gh) {
-    return locateIssue(source, gh, issue => pool.query(`UPDATE pm_github_item_sources SET issue_id = $3, issue_number = $4, issue_url = $5 WHERE project_id = $1 AND pm_item_id = $2
-     AND NOT EXISTS (SELECT 1 FROM pm_github_item_sources WHERE project_id = $1 AND issue_id = $3 AND pm_item_id <> $2)`, [projectId, source.pm_item_id, issue.id, issue.number, issue.html_url]));
+/**
+ * Locate the issue from which an item was imported.
+ *
+ * After a rename, another repository can take the old name and have another
+ * issue at the stored address. So the linked repository is asked first, where
+ * the id tells whether the issue is the same one.
+ *
+ * @param projectId - The project of the item.
+ * @param source - The stored issue.
+ * @param gh - The linked repository under its current name, and its token.
+ * @returns The same as {@link locateIssue}.
+ * @throws When GitHub does not say where the issue is.
+ */
+async function locateSourceIssue(projectId, source, gh) {
+    // Another item can have been imported from the new place of a transferred issue, and keeps that issue.
+    const correct = (issue) => pool.query(`UPDATE pm_github_item_sources SET issue_id = $3, issue_number = $4, issue_url = $5
+     WHERE project_id = $1 AND pm_item_id = $2 AND lower(issue_url) <> lower($5)
+     AND NOT EXISTS (SELECT 1 FROM pm_github_item_sources WHERE project_id = $1 AND issue_id = $3 AND pm_item_id <> $2)`, [projectId, source.pm_item_id, issue.id, issue.number, issue.html_url]);
+    const resp = await ghFetch(issueApiUrl(gh, source.issue_number), gh.token);
+    const issue = resp.ok ? (await resp.json()) : null;
+    if (!issue || String(issue.id) !== source.issue_id)
+        return locateIssue(source, gh, correct);
+    await correct(issue);
+    return issue;
 }
 /** Store the issue of a pm item, replacing an earlier link. */
 async function saveItemLink(projectId, itemId, issue) {

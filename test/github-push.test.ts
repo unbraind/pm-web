@@ -76,6 +76,7 @@ function fakeGithub() {
       for (const key of [...issues].filter(name => name.startsWith(`${from}#`))) {
         const renamed = key.replace(from, to);
         ids.set(renamed, idOf(key));
+        ids.delete(key);
         issues.delete(key);
         issues.add(renamed);
       }
@@ -400,6 +401,18 @@ test("a renamed repository does not make its issues new", async t => {
   github.failures.set("again#3", failure(404));
   assert.equal(((await f.push([other])).body.pushed as unknown[]).length, 0, "an issue that GitHub does not show is not replaced");
   assert.equal(writes(f.calls).length, 1);
+});
+
+test("an imported item keeps its issue when another repository takes the old name", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#1");
+  const [id] = (await f.importIssues(1)).created as [string];
+  github.rename("one", "renamed");
+  github.redirects.delete("one");
+  github.issues.add("one#1");
+  await f.link("renamed");
+  await assertKept(f, id);
+  assert.deepEqual((await f.links()).map(link => link.issue_url), ["https://github.com/Octo/renamed/issues/1"]);
 });
 
 test("a push follows an imported issue that was transferred", async t => {
