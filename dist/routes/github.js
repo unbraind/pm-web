@@ -6,7 +6,7 @@ import { markIdempotencyPreCommitFailure } from "../idempotency-precommit.js";
 import { pool } from "../db.js";
 import { requireAuth } from "../middleware/auth.js";
 import { verifyProjectAccess } from "./projects.js";
-import { runPm } from "../services/pm-runner.js";
+import { EXIT_CODE, newItemId, projectExists, runPm } from "../services/pm-runner.js";
 import { readFinished } from "../services/finished-statuses.js";
 import { decryptSecret } from "../crypto.js";
 import { routeParam } from "./route-params.js";
@@ -44,8 +44,6 @@ async function ghFetch(url, token, opts = {}) {
 }
 /** Longest wait for one GitHub answer; without it a silent connection holds the request for minutes. */
 const GITHUB_TIMEOUT_MS = 30_000;
-/** Exit code of the pm CLI for an unknown or deleted item. */
-const PM_NOT_FOUND = 3;
 /** Added to a failure after which GitHub may still have created the issue. */
 const CREATION_UNCERTAIN = "GitHub may have created the issue; check there before you push this item again";
 /** The message of any thrown value. */
@@ -74,9 +72,13 @@ function isLinkIn(link, repository) {
     const linked = linkRepo(link);
     return linked !== null && `${linked.owner}/${linked.repo}`.toLowerCase() === `${repository.owner}/${repository.repo}`.toLowerCase();
 }
-/** Read every GitHub link of a project, newest first. */
+/** Read every GitHub link of a project, newest first. An imported item that was not pushed has the issue it came from. */
 async function projectItemLinks(projectId) {
-    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at, imported FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`, [projectId]);
+    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at, FALSE AS imported FROM pm_github_item_links WHERE project_id = $1
+     UNION ALL
+     SELECT pm_item_id, issue_number, issue_url, created_at, TRUE FROM pm_github_item_sources WHERE project_id = $1
+       AND pm_item_id NOT IN (SELECT pm_item_id FROM pm_github_item_links WHERE project_id = $1)
+     ORDER BY synced_at DESC`, [projectId]);
     return result.rows;
 }
 /**
@@ -85,10 +87,19 @@ async function projectItemLinks(projectId) {
  * Older rows can hold a shorthand such as `1` instead of the full id `web-1`.
  */
 async function findItemLink(projectId, itemId) {
-    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at, imported FROM pm_github_item_links
+    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links
      WHERE project_id = $1 AND (pm_item_id = $2 OR right($2, length(pm_item_id) + 1) = '-' || pm_item_id)
      ORDER BY pm_item_id = $2 DESC, synced_at DESC LIMIT 1`, [projectId, itemId]);
     return result.rows[0];
+}
+/** Read the issue from which an item was imported. */
+async function findItemSource(projectId, itemId) {
+    const result = await pool.query(`SELECT pm_item_id, issue_number, issue_url, created_at AS synced_at FROM pm_github_item_sources WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
+    return result.rows[0];
+}
+/** Forget from which issue an item was imported, because the item or the issue does not exist. */
+async function removeItemSource(projectId, itemId) {
+    await pool.query(`DELETE FROM pm_github_item_sources WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
 }
 /** Build the API URL of one issue. */
 function issueApiUrl(repository, number) {
@@ -98,8 +109,9 @@ function issueApiUrl(repository, number) {
  * Ask GitHub for the current name of the linked repository.
  *
  * GitHub keeps answering to the old name of a renamed repository, while its
- * issues carry the new one. The project and all its links to that repository
- * follow the new name, so that issues and repository can be compared by name.
+ * issues carry the new one. The project and all its links to that repository,
+ * also those of imported items, follow the new name, so that issues and
+ * repository can be compared by name.
  *
  * @param projectId - The project linked to the repository.
  * @param gh - The repository as stored in the project, and its token.
@@ -118,6 +130,9 @@ async function resolveRepository(projectId, gh) {
         // One statement, so that a failure cannot rename the project without its links.
         await pool.query(`WITH project AS (
          UPDATE pm_projects SET github_owner = $2, github_repo = $3 WHERE id = $1 AND github_owner = $4 AND github_repo = $5 RETURNING id
+       ), sources AS (
+         UPDATE pm_github_item_sources AS source SET issue_url = $6 || source.issue_number
+         FROM project WHERE source.project_id = project.id AND lower(source.issue_url) = lower($7 || source.issue_number)
        )
        UPDATE pm_github_item_links AS link SET issue_url = $6 || link.issue_number
        FROM project WHERE link.project_id = project.id AND lower(link.issue_url) = lower($7 || link.issue_number)`, [projectId, owner, repo, gh.owner, gh.repo, `https://github.com/${name}/issues/`, `https://github.com/${gh.owner}/${gh.repo}/issues/`]);
@@ -125,28 +140,27 @@ async function resolveRepository(projectId, gh) {
     return { owner, repo, token: gh.token };
 }
 /**
- * Ask GitHub where a linked issue is now, and correct an outdated link.
+ * Ask GitHub where the issue of an item is now, and correct an outdated link.
  *
  * GitHub redirects renamed repositories and transferred issues, and answers
  * 410 for a deleted issue. A 404 in the linked repository can also mean that
  * the token lost its access, so it never counts as deleted. An old repository
  * that the token cannot read does not matter for the linked one.
  *
- * @param projectId - The project of the link.
- * @param itemId - The full id of the linked item.
  * @param link - The stored link.
  * @param gh - The linked repository under its current name, and its token.
+ * @param correct - Stores the issue as GitHub shows it now.
  * @returns The issue when it is in that repository, `"deleted"` or `"elsewhere"`.
  * @throws When GitHub does not say where the issue is.
  */
-async function locateLinkedIssue(projectId, itemId, link, gh) {
+async function locateIssue(link, gh, correct) {
     const stored = linkRepo(link);
     if (!stored)
         return "elsewhere";
     const resp = await ghFetch(issueApiUrl(stored, link.issue_number), gh.token);
     if (resp.ok) {
         const issue = (await resp.json());
-        await pool.query(`UPDATE pm_github_item_links SET pm_item_id = $3, issue_number = $4, issue_url = $5 WHERE project_id = $1 AND pm_item_id = $2`, [projectId, link.pm_item_id, itemId, issue.number, issue.html_url]);
+        await correct(issue);
         return isLinkIn({ issue_url: issue.html_url }, gh) ? issue : "elsewhere";
     }
     const isLimited = resp.status === 429 || (resp.status === 403 && (resp.headers.has("retry-after") || resp.headers.get("x-ratelimit-remaining") === "0"));
@@ -158,43 +172,104 @@ async function locateLinkedIssue(projectId, itemId, link, gh) {
     }
     throw new Error(`already linked to ${link.issue_url}, but GitHub does not show that issue (HTTP ${resp.status}). Check the access of the GitHub token`);
 }
-/**
- * Store the issue of a pm item, replacing an earlier link.
- *
- * @param projectId - The project of the item.
- * @param itemId - The full id of the item.
- * @param issue - The issue on GitHub.
- * @param imported - Whether the item was created from the issue.
- */
-async function saveItemLink(projectId, itemId, issue, imported = false) {
-    await pool.query(`INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, imported, synced_at)
-     VALUES ($1, $2, $3, $4, $5, NOW())
-     ON CONFLICT (project_id, pm_item_id) DO UPDATE
-     SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, imported = EXCLUDED.imported, synced_at = NOW()`, [projectId, itemId, issue.number, issue.html_url, imported]);
+/** Locate the issue to which an item was pushed. The corrected link gets the full id of the item. */
+function locateLinkedIssue(projectId, itemId, link, gh) {
+    return locateIssue(link, gh, issue => pool.query(`UPDATE pm_github_item_links SET pm_item_id = $3, issue_number = $4, issue_url = $5 WHERE project_id = $1 AND pm_item_id = $2`, [projectId, link.pm_item_id, itemId, issue.number, issue.html_url]));
+}
+/** Locate the issue from which an item was imported. Another item can have been imported from its new place, and keeps that issue. */
+function locateSourceIssue(projectId, source, gh) {
+    return locateIssue(source, gh, issue => pool.query(`UPDATE pm_github_item_sources SET issue_id = $3, issue_number = $4, issue_url = $5 WHERE project_id = $1 AND pm_item_id = $2
+     AND NOT EXISTS (SELECT 1 FROM pm_github_item_sources WHERE project_id = $1 AND issue_id = $3 AND pm_item_id <> $2)`, [projectId, source.pm_item_id, issue.id, issue.number, issue.html_url]));
+}
+/** Store the issue of a pm item, replacing an earlier link. */
+async function saveItemLink(projectId, itemId, issue) {
+    await pool.query(`INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, synced_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`, [projectId, itemId, issue.number, issue.html_url]);
 }
 /**
- * Find the item that already belongs to an issue.
+ * Read the full id of an item that belongs to an issue.
  *
- * The links of items that were deleted since are removed, so that their issue
- * can be imported again.
+ * @param access - The project and its owner.
+ * @param itemId - The stored id of the item.
+ * @returns The full id, or `null` when the item does not exist.
+ * @throws When the tracker does not say whether the item exists.
+ */
+async function existingItemId(access, itemId) {
+    const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
+    if (result.ok)
+        return result.parsed.item.id;
+    // pm gives the same exit code when the whole tracker is missing.
+    if (result.exitCode === EXIT_CODE.NOT_FOUND && await projectExists(access.ownerUserId, access.slug))
+        return null;
+    throw new Error(`already linked to ${itemId}, but that item could not be read`);
+}
+/**
+ * Find the item that was imported from an issue or pushed to it.
+ *
+ * The entries of items that do not exist are removed, so that their issue can
+ * be imported again. A renamed repository keeps its issue numbers, so a link
+ * with the same number and another URL can also belong to this issue.
  *
  * @param access - The project and its owner.
  * @param projectId - The project to search.
  * @param issue - The issue on GitHub.
+ * @param gh - The repository of the issue, and its token.
  * @returns The id of the item, or `null` when the issue has none.
- * @throws When the tracker does not say whether the linked item exists.
+ * @throws When the tracker or GitHub does not give a clear answer.
  */
-async function findIssueItem(access, projectId, issue) {
-    const links = await pool.query(`SELECT pm_item_id FROM pm_github_item_links WHERE project_id = $1 AND lower(issue_url) = lower($2) ORDER BY synced_at`, [projectId, issue.html_url]);
-    for (const { pm_item_id: itemId } of links.rows) {
-        const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-        if (result.ok)
+async function findIssueItem(access, projectId, issue, gh) {
+    const sources = await pool.query(`SELECT pm_item_id FROM pm_github_item_sources WHERE project_id = $1 AND issue_id = $2`, [projectId, issue.id]);
+    for (const source of sources.rows) {
+        const itemId = await existingItemId(access, source.pm_item_id);
+        if (itemId)
             return itemId;
-        if (result.exitCode !== PM_NOT_FOUND)
-            throw new Error(`already linked to ${itemId}, but that item could not be read`);
-        await pool.query(`DELETE FROM pm_github_item_links WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
+        await removeItemSource(projectId, source.pm_item_id);
+    }
+    const links = await pool.query(`SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links
+     WHERE project_id = $1 AND issue_number = $2 ORDER BY lower(issue_url) = lower($3) DESC, synced_at`, [projectId, issue.number, issue.html_url]);
+    const isIssue = (url) => url.toLowerCase() === issue.html_url.toLowerCase();
+    for (const link of links.rows) {
+        const located = isIssue(link.issue_url) ? issue : await locateLinkedIssue(projectId, link.pm_item_id, link, gh);
+        if (typeof located !== "object" || !isIssue(located.html_url))
+            continue;
+        const itemId = await existingItemId(access, link.pm_item_id);
+        if (itemId)
+            return itemId;
+        await pool.query(`DELETE FROM pm_github_item_links WHERE project_id = $1 AND pm_item_id = $2`, [projectId, link.pm_item_id]);
     }
     return null;
+}
+/**
+ * Create a pm item from an issue.
+ *
+ * The issue is stored before the item exists. If the server stops in between,
+ * the next import finds an entry without an item and starts again.
+ *
+ * @param access - The project and its owner.
+ * @param projectId - The project that gets the item.
+ * @param issue - The issue on GitHub.
+ * @returns The id of the new item.
+ * @throws When the issue could not be stored or the item could not be created.
+ */
+async function createIssueItem(access, projectId, issue) {
+    const tags = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")).filter(Boolean).join(",");
+    const reference = issue.html_url.replace("https://github.com/", "").replace("/issues/", "#");
+    const body = `GitHub: ${reference}\nURL: ${issue.html_url}\n\n${issue.body || ""}`.trim();
+    const type = issue.labels.some(l => l.name.toLowerCase().includes("bug")) ? "Bug" : "Issue";
+    const itemId = await newItemId(access.ownerUserId, access.slug);
+    const args = ["create", "--id", itemId, "--title", issue.title, "--type", type, "--body", body];
+    if (tags)
+        args.push("--tags", tags);
+    if (issue.assignee)
+        args.push("--assignee", issue.assignee.login);
+    await pool.query(`INSERT INTO pm_github_item_sources (project_id, pm_item_id, issue_id, issue_number, issue_url) VALUES ($1, $2, $3, $4, $5)`, [projectId, itemId, issue.id, issue.number, issue.html_url]);
+    const result = await runPm({ args, userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
+    if (!result.ok) {
+        await removeItemSource(projectId, itemId);
+        throw new Error(result.stderr || "create failed");
+    }
+    return itemId;
 }
 /**
  * Take or extend the right to change the GitHub issues of a project, in any server process.
@@ -526,7 +601,7 @@ router.post("/import", ownProjectMutation(async (req, res) => {
         return;
     }
     const unvalidatedIssueNumbers = rawIssueNumbers;
-    const issueNumbers = [];
+    const issueNumbers = new Set();
     for (const value of unvalidatedIssueNumbers) {
         if (typeof value !== "number" ||
             !Number.isInteger(value) ||
@@ -535,19 +610,19 @@ router.post("/import", ownProjectMutation(async (req, res) => {
             res.status(400).json({ error: "Issue numbers must be positive integers" });
             return;
         }
-        issueNumbers.push(value);
+        issueNumbers.add(value);
     }
-    const linked = await requireRepoAndToken(res, routeParam(req, "id"), access.ownerUserId, "No GitHub repo linked");
+    const projectId = routeParam(req, "id");
+    const linked = await requireRepoAndToken(res, projectId, access.ownerUserId, "No GitHub repo linked");
     if (!linked)
         return;
-    const projectId = routeParam(req, "id");
     const created = [];
     const errors = [];
     await withGithubIssues(res, projectId, linked, async (gh, extend) => {
-        for (const num of new Set(issueNumbers)) {
+        for (const num of issueNumbers) {
             try {
                 if (!await extend()) {
-                    errors.push(`#${num}: not imported, because another import or push of this project has started`);
+                    errors.push(`#${num}: not imported, because another import, push or update of this project has started`);
                     continue;
                 }
                 const resp = await ghFetch(issueApiUrl(gh, num), gh.token);
@@ -556,44 +631,22 @@ router.post("/import", ownProjectMutation(async (req, res) => {
                     continue;
                 }
                 const issue = (await resp.json());
-                const existing = await findIssueItem(access, projectId, issue);
+                if ("pull_request" in issue) {
+                    errors.push(`#${num}: is a pull request, not an issue`);
+                    continue;
+                }
+                const existing = await findIssueItem(access, projectId, issue, gh);
                 if (existing) {
                     errors.push(`#${num}: already linked to ${existing}`);
                     continue;
                 }
-                const tags = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")).filter(Boolean).join(",");
-                const body = `GitHub: ${gh.owner}/${gh.repo}#${num}\nURL: ${issue.html_url}\n\n${issue.body || ""}`.trim();
-                const type = issue.labels.some(l => l.name.toLowerCase().includes("bug")) ? "Bug" : "Issue";
-                const args = [
-                    "create",
-                    "--title", issue.title,
-                    "--type", type,
-                    "--body", body,
-                ];
-                if (tags)
-                    args.push("--tags", tags);
-                if (issue.assignee)
-                    args.push("--assignee", issue.assignee.login);
-                const result = await runPm({ args, userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-                if (result.ok && result.parsed) {
-                    // `pm create --json` (and the in-process SDK dispatcher) return the flat
-                    // envelope { id, status, changed_field_count } — no `item` wrapper.
-                    const parsed = result.parsed;
-                    if (!parsed.id)
-                        throw new Error("the item was created, but its id is unknown. Do not import this issue again");
-                    await saveItemLink(projectId, parsed.id, issue, true)
-                        .catch((error) => { throw new Error(`item ${parsed.id} was created, but its link could not be saved. Do not import this issue again`, { cause: error }); });
-                    created.push(parsed.id);
-                }
-                else {
-                    errors.push(`#${num}: ${result.stderr || "create failed"}`);
-                }
+                created.push(await createIssueItem(access, projectId, issue));
             }
             catch (err) {
                 errors.push(`#${num}: ${errorText(err)}`);
             }
         }
-        res.json({ created, errors, total: issueNumbers.length });
+        res.json({ created, errors, total: issueNumbers.size });
     });
 }));
 // GET /api/projects/:id/github/links — fetch pm-item ↔ GitHub-issue links
@@ -655,9 +708,17 @@ router.post("/push", ownProjectMutation(async (req, res) => {
                 const link = await findItemLink(projectId, itemId);
                 const located = link ? await locateLinkedIssue(projectId, itemId, link, gh) : "elsewhere";
                 if (typeof located === "object") {
-                    errors.push(`${itemId}: already linked to #${located.number}${link?.imported ? "" : "; use Update to change that issue"}`);
+                    errors.push(`${itemId}: already linked to #${located.number}; use Update to change that issue`);
                     continue;
                 }
+                const source = await findItemSource(projectId, itemId);
+                const origin = source ? await locateSourceIssue(projectId, source, gh) : "elsewhere";
+                if (typeof origin === "object") {
+                    errors.push(`${itemId}: imported from #${origin.number}; a push would create a second issue`);
+                    continue;
+                }
+                if (origin === "deleted")
+                    await removeItemSource(projectId, itemId);
                 const fields = extractPmItemFields(itemId, found.item, found.finished);
                 const issuePayload = { title: fields.title, body: fields.bodyLines.join("\n") };
                 const labels = fields.tags.filter(Boolean);
@@ -703,12 +764,10 @@ router.patch("/push/:itemId", ownProjectMutation(async (req, res) => {
     const projectId = routeParam(req, "id");
     await withGithubIssues(res, projectId, context.gh, async (gh) => {
         const link = await findItemLink(projectId, itemId);
+        const source = await findItemSource(projectId, itemId);
+        const importedFrom = source && `The item was imported from issue #${source.issue_number}. Update would replace the text that was written on GitHub.`;
         if (!link) {
-            res.status(404).json({ error: "No linked GitHub issue for this item" });
-            return;
-        }
-        if (link.imported) {
-            res.status(409).json({ error: `The item was imported from issue #${link.issue_number}. Update would replace the text that was written on GitHub.` });
+            res.status(source ? 409 : 404).json({ error: importedFrom ?? "No linked GitHub issue for this item" });
             return;
         }
         const located = await locateLinkedIssue(projectId, itemId, link, gh)
@@ -721,7 +780,8 @@ router.patch("/push/:itemId", ownProjectMutation(async (req, res) => {
             return;
         }
         if (located === "elsewhere") {
-            res.status(409).json({ error: `The linked issue is not in ${gh.owner}/${gh.repo}. Push the item to create an issue there.` });
+            // An item cannot be pushed to the repository it was imported from.
+            res.status(409).json({ error: source && isLinkIn(source, gh) ? importedFrom : `The linked issue is not in ${gh.owner}/${gh.repo}. Push the item to create an issue there.` });
             return;
         }
         const fields = extractPmItemFields(itemId, item, found.finished);

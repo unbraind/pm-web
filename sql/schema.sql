@@ -100,7 +100,18 @@ CREATE TABLE IF NOT EXISTS pm_github_item_links (
   UNIQUE (project_id, pm_item_id)
 );
 CREATE INDEX IF NOT EXISTS pm_github_item_links_project ON pm_github_item_links(project_id);
-ALTER TABLE pm_github_item_links ADD COLUMN IF NOT EXISTS imported BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- The GitHub issue from which an item was imported. A push elsewhere does not change it.
+CREATE TABLE IF NOT EXISTS pm_github_item_sources (
+  project_id UUID NOT NULL REFERENCES pm_projects(id) ON DELETE CASCADE,
+  pm_item_id TEXT NOT NULL,
+  issue_id BIGINT NOT NULL,
+  issue_number INTEGER NOT NULL,
+  issue_url TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (project_id, pm_item_id),
+  UNIQUE (project_id, issue_id)
+);
 
 -- One row while a request changes the GitHub issues of a project.
 CREATE TABLE IF NOT EXISTS pm_github_leases (
@@ -158,7 +169,7 @@ CREATE TABLE IF NOT EXISTS pm_web_schema_version (
   singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
   version INTEGER NOT NULL
 );
-INSERT INTO pm_web_schema_version (singleton, version) VALUES (TRUE, 2)
+INSERT INTO pm_web_schema_version (singleton, version) VALUES (TRUE, 3)
   ON CONFLICT (singleton) DO UPDATE SET version = GREATEST(pm_web_schema_version.version, EXCLUDED.version);
 
 CREATE TABLE IF NOT EXISTS pm_agent_context (

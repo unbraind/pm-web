@@ -396,6 +396,15 @@ export declare function orderCertifiedProjectItems(storage: PinnedProjectStorage
  */
 export declare function runPm(opts: PmRunOptions): Promise<PmRunResult>;
 /**
+ * Choose an unused item id of a project, so that it can be stored before the item exists.
+ *
+ * @param userId - The owner of the project.
+ * @param slug - The slug of the project.
+ * @returns The full id, with the prefix of the project.
+ * @throws When the settings of the project cannot be read.
+ */
+export declare function newItemId(userId: string, slug: string): Promise<string>;
+/**
  * Reconstruct a single item at a one-based version or ISO timestamp using the
  * pm CLI SDK's mutation-free `getItemAt` projection (the same verified replay
  * kernel that powers `pm get --at` and `pm restore`).

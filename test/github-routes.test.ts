@@ -40,7 +40,9 @@ test("github import rejects unsafe issue numbers before fetching and accepts an 
     const url = input instanceof Request ? input.url : String(input);
     if (!url.startsWith("https://api.github.com/")) return realFetch(input, init);
     githubRequests.push(url);
-    if (!url.includes("/issues/")) return Response.json({ full_name: "octo/project", has_issues: true });
+    if (url === "https://api.github.com/repos/octo%20owner/project%2Frepo" && (init?.method ?? "GET") === "GET") {
+      return Response.json({ full_name: "octo/project", has_issues: true });
+    }
     return new Response(JSON.stringify({ message: "Not Found" }), {
       status: 404,
       headers: { "content-type": "application/json" },

@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: github,import
 created_at: "2026-12-25T23:25:04.126Z"
-updated_at: "2027-01-01T00:01:27.201Z"
+updated_at: "2027-01-01T00:33:27.474Z"
 deadline: "2027-01-15T23:25:04.126Z"
 closed_at: "2027-01-01T00:01:27.186Z"
 completed_at: "2027-01-01T00:01:27.186Z"
@@ -19,13 +19,18 @@ resolution: The import stores a link that is marked as imported and takes the lo
 expected_result: One item and no new issue.
 actual_result: One item and no new issue; test/github-push.test.ts covers both.
 component: github
-files[7]{path,scope}:
+comments[1]{created_at,author,text}:
+  "2027-01-01T00:33:26.217Z",claude-orchestrator,"After the review: the origin of an imported item has its own table, pm_github_item_sources, so a push to another repository no longer replaces it. The import stores the issue before it creates the item, finds existing items by the id of the issue and by push links, also after a rename, and refuses pull requests. A push is refused while the source issue exists in the linked repository. Schema revision 3. Known limit: a transferred issue gets a new id, so importing it from its new repository is a new import until a push or update has followed the transfer. All nine new tests fail with the code on main."
+files[10]{path,scope}:
   public/src/api-types.ts,project
   public/src/views/github.ts,project
   sql/schema.sql,project
+  src/database-check.ts,project
   src/db.ts,project
   src/routes/github.ts,project
+  src/services/pm-runner.ts,project
   test/github-push.test.ts,project
   test/github-routes.test.ts,project
+  test/startup-readiness.test.ts,project
 close_reason: "An issue that already has an item is not imported again, an imported item is not pushed as a new issue to the same repository, and Update is refused for it. 16 tests pass, three of the four new ones fail with the old code."
 body: "Left out of pm-web-pbp3 on purpose, because the link must not let Update overwrite text that was written on GitHub."
