@@ -1,0 +1,21 @@
+id: pm-web-github-ec206b5ea075-510
+title: Decision inbox refuses valid requests when PM_AUTHOR is blank despite a configured project author
+description: "GH issue #510: https://github.com/unbraind/pm-web/issues/510 · author @unbraind · created 2026-12-31T14:39:27Z · updated 2026-12-31T14:39:27Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-web#510","github_author:unbraind"
+created_at: "2026-12-31T14:39:27Z"
+updated_at: "2027-01-01T08:18:21.179Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-31T14:39:27Z"
+github_link_only: false
+github_number: 510
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-31T14:39:27Z"
+github_url: "https://github.com/unbraind/pm-web/issues/510"
+body: "### Reproduced on current main\nAfter [#509](https://github.com/unbraind/pm-web/pull/509), `runInboxCommand` still treats a non-undefined but blank `PM_AUTHOR` as an explicit author. With a configured author and a valid decision request, both empty and whitespace-only `PM_AUTHOR` cause a misleading generic `invalid_input` refusal. This is separate from the configured-author provenance improvement in `pm-web-inbox-project-author` ([tracker record](https://github.com/unbraind/pm-web/blob/e672cc9e2b22f80f5c4bdafd36a4388be43b0a35/.agents/pm/issues/pm-web-inbox-project-author.toon)) and parallels [core #1955](https://github.com/unbraind/pm-cli/issues/1955).\n\nTested immutable #509 head `a64ff40b4e76cd38d413d655561ce32f80c6b636` (archive SHA256 `ebfedc23adcb6d6f2570501520523da28ba9b81a45fb6af2cd63e7bb17d7bfa3`, pinned local Core 2026.12.30). Current merged main `e672cc9e2b22f80f5c4bdafd36a4388be43b0a35` has identical Git blobs for [`src/decision-commands.ts`](https://github.com/unbraind/pm-web/blob/e672cc9e2b22f80f5c4bdafd36a4388be43b0a35/src/decision-commands.ts) (`2b07a2677ee4e64561a32aff47860a5df5f1f696`) and `src/services/decision-inbox.ts` (`e912c11dfaa11dfdbc32e192ba58e258ff09df84`). No live database/provider or user's data used. The older v2026.12.31 tag has the same nullish blank-env selection pattern statically; this is not a claim that the latest merge is published.\n\n### Reproduction\nInitialize a fresh Git fixture via `PmClient` with `author_default: project-agent`, create a Plan with two steps, then invoke real `runInboxCommand` for the same valid request (`question`, two distinct alternatives and evidence) with no actor option. Read native Plan history after each success.\n\n| PM_AUTHOR | Actual |\n|---|---|\n| unset | success; `project-agent configured` |\n| `\"\"` | refusal, `invalid_input` |\n| `\"  \"` | refusal, `invalid_input` |\n| `env-agent` | success; `env-agent asserted` |\n\n### Expected / acceptance\nA blank environment value names nobody and should follow the same configured-author fallback as an unset environment. Cover request **and** revision-bound respond, empty/whitespace, explicit nonblank actor precedence, blank project fallback, invalid explicit actor handling, native history author/source, and no mutations for refused inputs. Avoid accidentally passing an explicit configured author into the SDK, which would mislabel provenance; test against the actual supported Core version(s), including the older Core behavior tracked in #1955. Preserve actionable error classification and the existing no-DB local command behavior."
