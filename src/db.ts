@@ -207,6 +207,20 @@ CREATE TABLE IF NOT EXISTS pm_agent_context (
     `CREATE INDEX IF NOT EXISTS pm_github_item_links_project ON pm_github_item_links(project_id)`
   );
 
+  // The GitHub issue from which an item was imported. A push elsewhere does not change it.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS pm_github_item_sources (
+      project_id UUID NOT NULL REFERENCES pm_projects(id) ON DELETE CASCADE,
+      pm_item_id TEXT NOT NULL,
+      issue_id BIGINT NOT NULL,
+      issue_number INTEGER NOT NULL,
+      issue_url TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (project_id, pm_item_id),
+      UNIQUE (project_id, issue_id)
+    );
+  `);
+
   // One row while a request changes the GitHub issues of a project.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS pm_github_leases (

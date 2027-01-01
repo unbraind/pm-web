@@ -4,7 +4,7 @@ import path from "node:path";
 import { pool } from "../db.js";
 import { PROJECT_READ_POLICIES } from './project-read-policy.js';
 import { ProjectInventoryPreflightError } from './project-read-error.js';
-import { agentSessionEnvironment, getSettingsPath, discoverExtensions, resolveItemTypeRegistry, pathExists, readSettingsWithMetadata, writeSettings, certifyCompleteListResult, getItemAt, listAllComplete, listAllItemMetadataLight, stripGlobalBootstrapTokens, PM_TOOL_PARAMETERS_SCHEMA, PmClient, PmCliError, isPmCliExpectedError, EXIT_CODE, } from "@unbrained/pm-cli/sdk";
+import { agentSessionEnvironment, getSettingsPath, discoverExtensions, generateItemId, resolveItemTypeRegistry, pathExists, readSettingsWithMetadata, writeSettings, certifyCompleteListResult, getItemAt, listAllComplete, listAllItemMetadataLight, stripGlobalBootstrapTokens, PM_TOOL_PARAMETERS_SCHEMA, PmClient, PmCliError, isPmCliExpectedError, EXIT_CODE, } from "@unbrained/pm-cli/sdk";
 import { workspaceInitialized } from "../tracker-preflight.js";
 import { resolveNpmSpec } from "./package-catalog.js";
 // Re-exported so route handlers and tests can reference the verified projection
@@ -1281,6 +1281,22 @@ async function commandOwnershipError(storage, expected, env) {
     catch {
         return unknownOwner;
     }
+}
+/**
+ * Choose an unused item id of a project, so that it can be stored before the item exists.
+ *
+ * @param userId - The owner of the project.
+ * @param slug - The slug of the project.
+ * @returns The full id, with the prefix of the project.
+ * @throws When the settings of the project cannot be read.
+ */
+export function newItemId(userId, slug) {
+    return runSerialized(getProjectDir(userId, slug), async (storage) => {
+        await assertPhysicalProjectStorage(storage);
+        const { settings, warnings } = await readSettingsWithMetadata(storage.tracker);
+        assertObservationalInventoryWarnings(warnings);
+        return generateItemId(storage.tracker, settings.id_prefix, { tokenLength: settings.ids.token_length });
+    });
 }
 /**
  * Reconstruct a single item at a one-based version or ISO timestamp using the

@@ -387,6 +387,8 @@ export interface GitHubItemLink {
   issue_url: string;
   /** Whether the issue is in the repository the project is linked to now. */
   current: boolean;
+  /** Whether the item was imported from the issue and has not been pushed. */
+  imported: boolean;
 }
 
 /** A pushed item from `POST /api/projects/:id/github/push` — see src/routes/github.ts. */
