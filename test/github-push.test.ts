@@ -471,7 +471,7 @@ test("an import creates no item without its issue and starts again after a faile
   github.details.set("one#1", { title: "" });
   const refused = await f.importIssues(1);
   assert.deepEqual([refused.created, refused.errors.length], [[], 1], "pm refuses an empty title");
-  assert.equal((await f.sources()).length, 1, "the entry stays, because a create that reports a failure can have made the item");
+  assert.deepEqual(await f.sources(), [], "pm says that there is no item");
   github.details.clear();
   const [id] = (await f.importIssues(1)).created as [string];
   assert.equal(count(), before + 1);
@@ -500,6 +500,23 @@ test("an import never guesses about an item that it cannot read", async t => {
   await writeFile(path.join(f.pmRoot, files[0]!), "{{{");
   assert.deepEqual(await f.importIssues(1), unreadable);
   assert.deepEqual(await f.sources(), [{ pm_item_id: id, issue_number: 1 }]);
+});
+
+test("an import keeps its entry when nobody can say whether the item was created", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#1");
+  const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+  const stopping = t.mock.method(pool, "query", (async (...args: unknown[]) => {
+    const result = await query(...args);
+    if (String(args[0]).includes("INSERT INTO pm_github_item_sources")) await rename(f.pmRoot, `${f.pmRoot}-away`);
+    return result;
+  }) as typeof pool.query);
+  const { created, errors } = await f.importIssues(1);
+  stopping.mock.restore();
+  await rename(`${f.pmRoot}-away`, f.pmRoot);
+  assert.deepEqual([created, errors.length, (await f.sources()).length], [[], 1, 1]);
+  const again = (await f.importIssues(1)).created;
+  assert.deepEqual((await f.sources()).map(source => source.pm_item_id), again);
 });
 
 test("a pull request is not imported as an issue", async t => {
