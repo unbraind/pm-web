@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: github,import
 created_at: "2026-12-25T23:25:04.126Z"
-updated_at: "2027-01-01T00:48:30.562Z"
+updated_at: "2027-01-01T00:53:21.699Z"
 deadline: "2027-01-15T23:25:04.126Z"
 closed_at: "2027-01-01T00:01:27.186Z"
 completed_at: "2027-01-01T00:01:27.186Z"
@@ -19,9 +19,10 @@ resolution: The import stores a link that is marked as imported and takes the lo
 expected_result: One item and no new issue.
 actual_result: One item and no new issue; test/github-push.test.ts covers both.
 component: github
-comments[2]{created_at,author,text}:
+comments[3]{created_at,author,text}:
   "2027-01-01T00:33:26.217Z",claude-orchestrator,"After the review: the origin of an imported item has its own table, pm_github_item_sources, so a push to another repository no longer replaces it. The import stores the issue before it creates the item, finds existing items by the id of the issue and by push links, also after a rename, and refuses pull requests. A push is refused while the source issue exists in the linked repository. Schema revision 3. Known limit: a transferred issue gets a new id, so importing it from its new repository is a new import until a push or update has followed the transfer. All nine new tests fail with the code on main."
   "2027-01-01T00:48:30.562Z",claude-orchestrator,"Verified the version with a table of its own for the origin: 21 tests in test/github-push.test.ts pass. A create that reports a failure keeps its entry, because a create that timed out can have made the item; the next import looks for it."
+  "2027-01-01T00:53:21.699Z",claude-orchestrator,"An item can be pushed to the repository that gave its issue away, and All keeps boxes of imported items that were checked by hand. 24 tests in test/github-push.test.ts and test/github-routes.test.ts pass."
 files[10]{path,scope}:
   public/src/api-types.ts,project
   public/src/views/github.ts,project

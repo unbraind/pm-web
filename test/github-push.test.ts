@@ -432,6 +432,17 @@ test("a push follows an imported issue that was transferred", async t => {
   assert.deepEqual(writes(f.calls), []);
 });
 
+test("an item can be pushed to the repository that gave its issue away", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#7");
+  github.transfer("one#7", "two#7");
+  await f.link("two");
+  const [id] = (await f.importIssues(7)).created as [string];
+  await f.link("one");
+  const { body } = await f.push([id]);
+  assert.deepEqual([(body.pushed as unknown[]).length, body.errors], [1, []]);
+});
+
 test("an imported item becomes a new issue only after its issue was deleted", async t => {
   const { github, ...f } = await setupItem(t);
   github.issues.add("one#1");

@@ -196,7 +196,8 @@ async function locateSourceIssue(projectId, source, gh) {
      AND NOT EXISTS (SELECT 1 FROM pm_github_item_sources WHERE project_id = $1 AND issue_id = $3 AND pm_item_id <> $2)`, [projectId, source.pm_item_id, issue.id, issue.number, issue.html_url]);
     const resp = await ghFetch(issueApiUrl(gh, source.issue_number), gh.token);
     const issue = resp.ok ? (await resp.json()) : null;
-    if (!issue || String(issue.id) !== source.issue_id)
+    // The linked repository also answers for an issue that it gave away, so the address decides where the issue is.
+    if (!issue || String(issue.id) !== source.issue_id || !isLinkIn({ issue_url: issue.html_url }, gh))
         return locateIssue(source, gh, correct);
     await correct(issue);
     return issue;

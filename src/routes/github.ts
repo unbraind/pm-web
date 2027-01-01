@@ -261,7 +261,8 @@ async function locateSourceIssue(projectId: string, source: ItemSource, gh: Repo
   );
   const resp = await ghFetch(issueApiUrl(gh, source.issue_number), gh.token);
   const issue = resp.ok ? (await resp.json()) as GithubIssue : null;
-  if (!issue || String(issue.id) !== source.issue_id) return locateIssue(source, gh, correct);
+  // The linked repository also answers for an issue that it gave away, so the address decides where the issue is.
+  if (!issue || String(issue.id) !== source.issue_id || !isLinkIn({ issue_url: issue.html_url }, gh)) return locateIssue(source, gh, correct);
   await correct(issue);
   return issue;
 }

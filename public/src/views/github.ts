@@ -302,12 +302,15 @@ export async function loadItemsForPush(keepSelection = false): Promise<void> {
 
 /**
  * Checks or unchecks every push-candidate item checkbox in the export list,
- * leaving out items that already have an issue in the linked repository.
+ * leaving out items that already have an issue in the linked repository. A box
+ * of such an item that was checked by hand stays checked.
  *
  * @param checked - whether to check or clear the boxes.
  */
 export function selectAllPushItems(checked: boolean): void {
-  document.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => { cb.checked = checked && cb.dataset['imported'] === undefined; });
+  document.querySelectorAll<HTMLInputElement>('.gh-push-cb:not(:disabled)').forEach(cb => {
+    if (!checked || cb.dataset['imported'] === undefined) cb.checked = checked;
+  });
 }
 
 /**
