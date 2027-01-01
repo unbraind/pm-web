@@ -8,6 +8,10 @@
 - The decision inbox records local-user although the project has a default author ([pm-web-inbox-project-author](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-inbox-project-author.toon))
 - The README installs a version from October ([pm-web-readme-current-version](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-readme-current-version.toon))
 
+### Dependencies
+
+- Bump jscpd ([#513](https://github.com/unbraind/pm-web/pull/513))
+
 ## 2026.12.31 - 2026-12-31
 
 ### Fixed

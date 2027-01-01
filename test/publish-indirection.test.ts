@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import { activateExtensionForTest, runRegisteredCommandForTest } from "@unbrained/pm-cli/sdk/testing";
+import type { SourceFile } from "pm-ops/shell-scan";
 import extension from "../dist/index.js";
 import { auditPublishAttestation, verify } from "../scripts/verify-release-publish-attestation.ts";
 
@@ -76,6 +77,151 @@ const cases: readonly IndirectionCase[] = [
   { name: "disabled flag wins", script: 'PUB="npm publish"\n$PUB --provenance --no-provenance', accepted: false },
   { name: "displayed shell text", script: 'echo \'alias ship="npm publish"\'\necho "$FLAG"', accepted: true },
 ];
+
+const additionalShellCases: readonly IndirectionCase[] = [
+  { name: "builtin alias", script: 'builtin alias ship="npm publish"; ship', accepted: false },
+  { name: "exported alias command", script: 'export ALIAS=alias\n$ALIAS ship="npm publish"; ship', accepted: false },
+  { name: "alias-looking assignment", script: 'MESSAGE=\'alias ship="npm publish"\'\nprintf "%s\\n" "$MESSAGE"', accepted: true },
+  { name: "function with literal tail flags", script: 'ship() { npm publish --provenance "$@"; }; ship --no-provenance', accepted: false },
+  { name: "function with readonly program", script: 'ship() { readonly NPM=npm; $NPM publish --provenance; }; ship', accepted: true },
+  { name: "literal environment prefix", script: "env CI=true npm publish --provenance", accepted: true },
+  { name: "expanded environment prefix", script: 'env CI="$CI" npm publish --provenance', accepted: true },
+  { name: "publisher via env split string", script: 'env -S "npm publish --provenance"', accepted: true },
+  { name: "unknown env command", script: 'env "$PUBLISHER" publish --provenance', accepted: false },
+  { name: "unresolved value of a known publish option", script: 'npm publish --provenance --tag "$TAG"', accepted: false },
+  { name: "unresolved npm script name after a global option", script: 'npm --silent run "$TASK"', accepted: false },
+  { name: "unknown npm ping operand", script: 'npm ping "$VALUE"', accepted: false },
+  { name: "npm view with unknown package", script: 'npm view "$PACKAGE"', accepted: true },
+  { name: "xargs with a fixed npm view verb", script: "xargs npm view", accepted: false },
+  { name: "scalar program receiving an unresolved operand", script: 'DISPLAY=printf\n$DISPLAY "%s\\n" "$VALUE"', accepted: false },
+  { name: "quoted scalar with single-word executable", script: 'NPM=npm\n"$NPM" publish --provenance', accepted: false },
+  { name: "scalar executable joined with a literal suffix", script: 'ROOT=tools\n$ROOT/npm publish --provenance', accepted: false },
+  { name: "executable assembled from two scalar words", script: 'FIRST=n\nLAST=pm\n$FIRST$LAST publish --provenance', accepted: false },
+  { name: "array expansion after a fixed npm view verb", script: 'PACKAGES=(one two)\nnpm view "${PACKAGES[@]}"', accepted: false },
+  { name: "literal eval split into arguments", script: "eval npm publish --provenance", accepted: true },
+  { name: "dynamic sh command string", script: 'BODY="npm publish --provenance"\nsh -c "$BODY"', accepted: false },
+  { name: "resolved non-evaluator scalar", script: 'E=printf\n$E "%s\\n" "npm publish"', accepted: true },
+  { name: "readonly evaluator scalar", script: 'readonly E=eval\n$E "npm publish --provenance"', accepted: false },
+  { name: "npx selects npm with an explicit package", script: "npx --package npm -- npm publish --provenance", accepted: true },
+  { name: "npx runner receives an unknown verb", script: 'npx npm "$VERB" --provenance', accepted: false },
+  { name: "yarn npm publish", script: "yarn npm publish --provenance", accepted: false },
+  { name: "yarn run with a publish-looking script name", script: "yarn run publish", accepted: true },
+  { name: "pnpm with a global flag", script: "pnpm --tag latest publish --provenance", accepted: false },
+  { name: "pnpm with an unknown verb", script: 'pnpm "$VERB" --provenance', accepted: false },
+  { name: "bun publish with a provenance-looking flag", script: "bun publish --provenance", accepted: false },
+  { name: "bun run with a publish-looking script name", script: "bun run publish", accepted: true },
+  { name: "quoted heredoc with a bare publish line is conservatively refused", script: "cat <<'TEXT'\nnpm publish\nTEXT", accepted: false },
+  { name: "unquoted heredoc with a command substitution", script: "cat <<TEXT\n$(npm publish --no-provenance)\nTEXT", accepted: false },
+  { name: "heredoc feeding a shell", script: "bash <<'SCRIPT'\nnpm publish --no-provenance\nSCRIPT", accepted: false },
+  { name: "comment with multiple publish-looking commands", script: '# npm publish; alias ship="npm publish"', accepted: true },
+  { name: "quoted semicolon and publish words", script: "printf '%s\\n' 'true; npm publish; true'", accepted: true },
+  { name: "quoted provenance in a diagnostic only", script: "npm publish; printf '%s\\n' '--provenance'", accepted: false },
+];
+
+const additionalStructuredCases: ReadonlyArray<{ name: string; source: SourceFile; accepted: boolean }> = [
+  {
+    name: "composite action with an unattested step",
+    source: { file: "action.yml", text: "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: npm publish\n" },
+    accepted: false,
+  },
+  {
+    name: "composite action displaying a publish-shaped string",
+    source: { file: "action.yaml", text: "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo 'npm publish'\n" },
+    accepted: true,
+  },
+  {
+    name: "local reusable workflow caller",
+    source: { file: ".github/workflows/caller.yml", text: "jobs:\n  release:\n    uses: ./.github/workflows/worker.yml\n" },
+    accepted: true,
+  },
+  {
+    name: "local reusable workflow body",
+    source: { file: ".github/workflows/worker.yml", text: "on: workflow_call\njobs:\n  release:\n    steps:\n      - run: npm publish\n" },
+    accepted: false,
+  },
+  {
+    name: "matrix expression supplies a publish argument",
+    source: { file: ".github/workflows/matrix.yml", text: "jobs:\n  release:\n    strategy:\n      matrix:\n        flag: [--provenance, --no-provenance]\n    steps:\n      - run: npm publish --provenance ${{ matrix.flag }}\n" },
+    accepted: false,
+  },
+  {
+    name: "matrix metadata displays an unattested publish",
+    source: { file: ".github/workflows/matrix.yml", text: "jobs:\n  release:\n    strategy:\n      matrix:\n        label: ['npm publish']\n    steps:\n      - run: npm publish --provenance\n" },
+    accepted: true,
+  },
+  {
+    name: "manifest scripts do not share shell bindings",
+    source: { file: "package.json", text: JSON.stringify({ scripts: { setup: "FLAG=--provenance", release: "npm publish $FLAG" } }) },
+    accepted: false,
+  },
+  {
+    name: "manifest with array-shaped scripts cannot hide a publish",
+    source: { file: "package.json", text: JSON.stringify({ scripts: ["npm publish"] }) },
+    accepted: false,
+  },
+  {
+    name: "manifest with a non-string entry in array-shaped scripts",
+    source: { file: "package.json", text: JSON.stringify({ scripts: [7] }) },
+    accepted: false,
+  },
+  {
+    name: "manifest with null scripts beside an attested sibling",
+    source: { file: "package.json", text: JSON.stringify({ scripts: null }) },
+    accepted: true,
+  },
+  {
+    name: "nested workflow-shaped shell file still checks individual run bodies",
+    source: { file: ".github/workflows/nested/release.yml", text: '#!/bin/sh\njobs:\n  release:\n    steps:\n      - run: npm view "${PACKAGES[@]}"\n' },
+    accepted: false,
+  },
+  {
+    name: "compose argv forwards an unresolved publish option",
+    source: { file: "compose.yml", text: 'services:\n  release:\n    command: ["npm", "publish", "--provenance", "--tag", "$TAG"]\n' },
+    accepted: false,
+  },
+  {
+    name: "supplemental raw compose scan refuses a publish in a multiline scalar",
+    source: { file: "compose.yml", text: "x-notes: |\n  npm publish\n" },
+    accepted: false,
+  },
+  {
+    name: "supplemental raw compose scan refuses an unresolved tag in a multiline scalar",
+    source: { file: "compose.yml", text: 'x-notes: |\n  npm publish --provenance --tag "$TAG"\n' },
+    accepted: false,
+  },
+  {
+    name: "isolated compose text still refuses alias definitions",
+    source: { file: "compose.yml", text: 'x-notes: |\n  alias ship="npm publish"; ship\n' },
+    accepted: false,
+  },
+  {
+    name: "isolated compose text still refuses a routed evaluator",
+    source: { file: "compose.yml", text: 'x-notes: |\n  E=eval\n  $E "npm publish --provenance"\n' },
+    accepted: false,
+  },
+  {
+    name: "isolated compose text still refuses a dynamic evaluator",
+    source: { file: "compose.yml", text: 'x-notes: |\n  eval "$BODY"\n' },
+    accepted: false,
+  },
+];
+
+test("additional fixture corpus guards existing publish verdicts", async (t) => {
+  const sibling = { file: "scripts/attested.sh", text: "npm publish --provenance" };
+  const scenarios = [
+    ...additionalShellCases.map(({ name, script, accepted }) => ({
+      name, source: { file: "scripts/release.sh", text: script }, accepted,
+    })),
+    ...additionalStructuredCases,
+  ];
+  for (const { name, source, accepted } of scenarios) {
+    await t.test(name, () => {
+      const { failures } = auditPublishAttestation([sibling, source]);
+      assert.equal(failures.length === 0, accepted, failures.join("\n"));
+      if (!accepted) assert.ok(failures.some((failure) => failure.startsWith(`${source.file}:`)));
+    });
+  }
+});
 
 /**
  * Initialize a real tracker and staged release source in a disposable Git tree.
