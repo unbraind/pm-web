@@ -3,17 +3,19 @@ title: Remove the second publish check that pm-ops covers itself
 description: "scripts/verify-release-publish-attestation.ts adds its own check for aliases and evaluators behind the audit of pm-ops. With two of its conditions inverted (lines 56 and 144) all 82 tests still pass, because the audit of pm-ops refuses the same inputs by now. Compare both on the fixtures of the two test files, then remove what adds nothing."
 type: Chore
 pm_format_version: 2
-status: in_progress
+status: open
 priority: 3
 tags: []
 created_at: "2026-12-30T05:57:11.231Z"
-updated_at: "2027-01-01T04:09:14.642Z"
+updated_at: "2027-01-01T04:20:05.451Z"
 author: claude-orchestrator
 acceptance_criteria: Every fixture is still refused or admitted as before with less code; an inverted condition in what stays turns a test red
-comments[3]{created_at,author,text}:
+comments[5]{created_at,author,text}:
   "2027-01-01T03:57:06.744Z",codex-agent,"Capture baseline verdicts from both layers and each layer independently, then remove checks covered by the pinned auditor. Preserve existing assertions and verify every retained guard by inversion."
   "2027-01-01T04:01:46.410Z",codex-agent,"Baseline measured with pm-ops 2026.12.30. The canonical scanner handles alias and evaluator checks, including on raw bodies rescanned as shell. Retaining local refusals for expanded executable words, ambiguous arguments and spawning input, raw Compose text and array-shaped manifest scripts."
   "2027-01-01T04:09:12.736Z",codex-agent,"Compared 165 fixture evaluations across the baseline combination, pm-ops alone, and the isolated supplemental layer, including 54 added fixtures. All combined verdicts match after the cleanup. Eighteen canonical-only passes remain refused. All 18 predicate inversions fail a behavioral assertion. The two linked files pass 137 tests with full targeted verifier coverage. Typecheck, test build, lint, duplication, docstrings, both release verifiers, production audit and isolated npm tarball installation and web status pass. Ambient strict tracker health reports pre-existing global pm-github skew; isolated strict tracker health passes. Releasing the claim for orchestrator verification."
+  "2027-01-01T04:14:58.236Z",codex-agent,A follow-up differential check found three more fixtures that require the local evaluator-binding guard. pm-ops can accept a routed evaluator after a leading redirection or branch keyword. Restoring that existing guard and retaining the three refusals and a matching display control.
+  "2027-01-01T04:20:03.376Z",codex-agent,"Final comparison matches main on 170 fixture evaluations, including 59 added fixtures. The 22 canonical-only passes remain refused, including routed evaluator bindings after shell prefixes and quoted executable expansion in a disabled workflow step. Filtering disabled bodies makes the regression test fail. All 22 retained predicate inversions fail a test. The PM-linked suite passes 142 tests with 100 percent verifier coverage in all four measures. Reopening and releasing the item for orchestrator verification."
 files[3]{path,scope}:
   scripts/verify-release-publish-attestation.ts,project
   test/publish-indirection.test.ts,project

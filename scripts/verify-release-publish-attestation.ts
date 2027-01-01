@@ -1,9 +1,9 @@
 /**
  * Require --provenance on every npm publish, including indirect invocations.
  *
- * pm-ops audits alias and evaluator indirection. Keep the supplemental
- * restrictions on publisher arguments and executable expansions that the
- * pinned auditor can accept, including its interpretation of structured files.
+ * pm-ops audits direct aliases and evaluator calls. Keep the supplemental
+ * restrictions on evaluator bindings, publisher arguments and executable
+ * expansions that the pinned auditor can accept.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -31,6 +31,10 @@ import { isMainInvocation } from "./main-invocation.ts";
 const NON_PUBLISH_VERBS = new Set([
   "add", "audit", "ci", "config", "install", "ls", "pack", "pkg", "run", "test", "version", "view",
 ]);
+
+/** Evaluator names that the supplemental check recognizes in scalar bindings. */
+const EVALUATORS = new Set(["eval", "bash", "sh", "dash", "zsh", "ksh"]);
+
 /**
  * Read the independent bodies used by the supplemental check.
  *
@@ -61,8 +65,8 @@ function shellBodies(source: SourceFile): string[] {
  * Audit resolved publishes and reject indirection the pinned auditor omits.
  *
  * Preserve the local refusals for raw shell bodies, ambiguous executable words
- * and arguments the canonical scanner leaves unresolved. Raw bodies are audited
- * through pm-ops too, so both paths use its alias and evaluator checks.
+ * and arguments the canonical scanner leaves unresolved. pm-ops also audits
+ * raw bodies. The binding check covers routed evaluators after shell prefixes.
  *
  * @param sources - Tracked executable sources, with repository-relative paths.
  * @returns Canonical recognition and notes plus any indirection failures.
@@ -93,6 +97,23 @@ export function auditPublishAttestation(sources: SourceFile[]): PublishAttestati
           }
         }
         const commands = tokenizeCommands(joinContinuations(body));
+        const opaqueVariables = new Set<string>();
+        for (const command of commands) {
+          // In an assignment-only command, redirections and shell keywords
+          // can appear before a binding that the canonical scan skips.
+          const assignmentOnly = commandName(command) === undefined;
+          for (const token of command) {
+            const binding = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/su.exec(token.value);
+            if (binding === null || token.startsQuoted) {
+              if (assignmentOnly) continue;
+              break;
+            }
+            if (tokenizeCommands(binding[2]).some((bound) => {
+              const name = commandName(bound);
+              return name === "alias" || (name !== undefined && EVALUATORS.has(name));
+            })) opaqueVariables.add(binding[1]);
+          }
+        }
         for (const command of commands) {
           for (const candidate of commandCandidates(command)) {
             const program = commandName(candidate);
@@ -104,8 +125,12 @@ export function auditPublishAttestation(sources: SourceFile[]): PublishAttestati
               reasons.add("spawned publisher arguments from input cannot be proved");
             }
             if (primary && program?.startsWith("$")) {
-              if (!/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/u.test(program)) {
+              const reference = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/u.exec(program);
+              if (reference === null) {
                 reasons.add("compound executable expansion cannot be proved");
+              }
+              if (reference !== null && opaqueVariables.has(reference[1])) {
+                reasons.add("variable-routed alias or evaluator cannot be proved");
               }
               if (args.some((token) => token.unresolved)) {
                 reasons.add("variable-routed publisher arguments cannot be proved");

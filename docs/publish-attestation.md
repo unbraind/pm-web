@@ -7,7 +7,7 @@ also a failure.
 
 The pinned **pm-ops 2026.12.30** auditor resolves literal scalar bindings, including
 `NPM=npm` and `PUB="npm publish"`, checks literal function bodies, and refuses
-aliases and dynamic evaluators. The consumer adds failures for indirection that
+direct alias definitions and dynamic evaluator calls. The consumer adds failures for indirection that
 the canonical audit can accept.
 
 For example, the following fails even if the workflow also contains a normal
@@ -24,7 +24,9 @@ still wins, so `--provenance --no-provenance` fails.
 
 The supplemental checks reject quoted, compound and partially expanded executable
 words, unresolved publisher arguments and subcommands, array operands in publisher
-paths, and publisher arguments supplied by `xargs` or `parallel`. For example,
+paths, and publisher arguments supplied by `xargs` or `parallel`. They also
+refuse routed aliases and evaluators whose binding follows shell syntax such as
+a redirection or `then`. For example,
 the gate still rejects `npm publish --provenance --tag "$TAG"` and `xargs npm view`
 under its existing conservative policy. Literal
 `eval "npm publish --provenance"` and quoted scalar provenance flags remain supported.

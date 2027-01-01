@@ -102,6 +102,10 @@ const additionalShellCases: readonly IndirectionCase[] = [
   { name: "dynamic sh command string", script: 'BODY="npm publish --provenance"\nsh -c "$BODY"', accepted: false },
   { name: "resolved non-evaluator scalar", script: 'E=printf\n$E "%s\\n" "npm publish"', accepted: true },
   { name: "readonly evaluator scalar", script: 'readonly E=eval\n$E "npm publish --provenance"', accepted: false },
+  { name: "evaluator binding after a redirection", script: '>receipt E=eval\n$E "npm publish --provenance"', accepted: false },
+  { name: "builtin evaluator binding after a descriptor redirection", script: '2>receipt E="builtin eval"\n$E "npm publish --provenance"', accepted: false },
+  { name: "evaluator binding after a branch keyword", script: 'if true; then E=eval\n$E "npm publish --provenance"\nfi', accepted: false },
+  { name: "display command binding after a redirection", script: '>receipt E=printf\n$E "%s\\n" "npm publish"', accepted: true },
   { name: "npx selects npm with an explicit package", script: "npx --package npm -- npm publish --provenance", accepted: true },
   { name: "npx runner receives an unknown verb", script: 'npx npm "$VERB" --provenance', accepted: false },
   { name: "yarn npm publish", script: "yarn npm publish --provenance", accepted: false },
@@ -148,6 +152,11 @@ const additionalStructuredCases: ReadonlyArray<{ name: string; source: SourceFil
     name: "matrix metadata displays an unattested publish",
     source: { file: ".github/workflows/matrix.yml", text: "jobs:\n  release:\n    strategy:\n      matrix:\n        label: ['npm publish']\n    steps:\n      - run: npm publish --provenance\n" },
     accepted: true,
+  },
+  {
+    name: "disabled workflow step retains the quoted executable refusal",
+    source: { file: ".github/workflows/disabled.yml", text: 'jobs:\n  release:\n    steps:\n      - if: false\n        run: |\n          NPM=npm\n          "$NPM" publish --provenance\n' },
+    accepted: false,
   },
   {
     name: "manifest scripts do not share shell bindings",
