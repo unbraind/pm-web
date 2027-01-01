@@ -335,8 +335,9 @@ async function findIssueItem(access: GithubProjectAccess, projectId: string, iss
 /**
  * Create a pm item from an issue.
  *
- * The issue is stored before the item exists. If the server stops in between,
- * the next import finds an entry without an item and starts again.
+ * The issue is stored before the item exists. If the server stops in between or
+ * the create fails, the next import looks for the item and starts again only
+ * when there is none.
  *
  * @param access - The project and its owner.
  * @param projectId - The project that gets the item.
@@ -360,10 +361,8 @@ async function createIssueItem(access: GithubProjectAccess, projectId: string, i
     [projectId, itemId, issue.id, issue.number, issue.html_url]
   );
   const result = await runPm({ args, userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-  if (!result.ok) {
-    await removeItemSource(projectId, itemId);
-    throw new Error(result.stderr || "create failed");
-  }
+  // A create that timed out can still have made the item, so the next import decides whether the entry has one.
+  if (!result.ok) throw new Error(result.stderr || "create failed");
   return itemId;
 }
 

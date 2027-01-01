@@ -447,7 +447,7 @@ test("an imported item becomes a new issue only after its issue was deleted", as
   assert.deepEqual([await f.sources(), (await f.links()).map(link => link.imported)], [[], [false]]);
 });
 
-test("an import creates no item without its issue and keeps no issue without its item", async t => {
+test("an import creates no item without its issue and starts again after a failed create", async t => {
   const { github, ...f } = await setupItem(t);
   github.issues.add("one#1");
   const count = () => (JSON.parse(f.pm("list-all", "--json")) as { items: unknown[] }).items.length;
@@ -459,10 +459,12 @@ test("an import creates no item without its issue and keeps no issue without its
 
   github.details.set("one#1", { title: "" });
   const refused = await f.importIssues(1);
-  assert.deepEqual([refused.created, refused.errors.length, await f.sources()], [[], 1, []], "pm refuses an empty title");
+  assert.deepEqual([refused.created, refused.errors.length], [[], 1], "pm refuses an empty title");
+  assert.equal((await f.sources()).length, 1, "the entry stays, because a create that reports a failure can have made the item");
   github.details.clear();
   const [id] = (await f.importIssues(1)).created as [string];
   assert.equal(count(), before + 1);
+  assert.deepEqual(await f.sources(), [{ pm_item_id: id, issue_number: 1 }]);
 
   // A server that stopped before it created the item leaves only the issue.
   github.issues.add("one#2");
