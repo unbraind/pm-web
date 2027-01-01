@@ -396,8 +396,7 @@ test("a renamed repository does not make its issues new", async t => {
   // The project still has the old name and gets the new one from GitHub, together with its stored addresses.
   github.rename("renamed", "again");
   assert.deepEqual((await f.importIssues(1, 2)).errors, known);
-  const addresses = (await f.links()).map(link => link.issue_url);
-  assert.ok(addresses.includes("https://github.com/Octo/again/issues/1") && addresses.includes("https://github.com/Octo/again/issues/2"), String(addresses));
+  assert.deepEqual((await f.links()).map(link => link.issue_url).sort(), [1, 2, 3].map(at => `https://github.com/Octo/again/issues/${at}`));
   github.failures.set("again#3", failure(404));
   assert.equal(((await f.push([other])).body.pushed as unknown[]).length, 0, "an issue that GitHub does not show is not replaced");
   assert.equal(writes(f.calls).length, 1);
