@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS pm_github_item_links (
   UNIQUE (project_id, pm_item_id)
 );
 CREATE INDEX IF NOT EXISTS pm_github_item_links_project ON pm_github_item_links(project_id);
+ALTER TABLE pm_github_item_links ADD COLUMN IF NOT EXISTS imported BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- One row while a request changes the GitHub issues of a project.
 CREATE TABLE IF NOT EXISTS pm_github_leases (

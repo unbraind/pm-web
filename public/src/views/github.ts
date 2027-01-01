@@ -278,10 +278,10 @@ export async function loadItemsForPush(keepSelection = false): Promise<void> {
         ${items.map((i) => {
           const link = linkMap.get(i.id);
           const linkedBadge = link ? `<a href="${escHtml(link.issue_url)}" target="_blank" rel="noopener" style="font-size:10px;color:var(--app-accent);margin-top:2px;display:block">#${link.issue_number} ↗</a>` : '';
-          const updateBtn = link ? `<button class="btn btn-ghost btn-sm" style="font-size:10px;padding:2px 6px" onclick="window.__app.updateGitHubIssue('${escHtml(i.id)}')">Update</button>` : '';
+          const updateBtn = link && !link.imported ? `<button class="btn btn-ghost btn-sm" style="font-size:10px;padding:2px 6px" onclick="window.__app.updateGitHubIssue('${escHtml(i.id)}')">Update</button>` : '';
           return `
           <label style="display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:var(--app-bg-card2);border:1px solid ${link ? 'var(--pm-graphite,var(--pm-stamp))' : 'var(--app-border)'};border-radius:var(--app-radius);cursor:pointer;transition:none">
-            <input type="checkbox" class="gh-push-cb" data-item-id="${escHtml(i.id)}"${link?.current ? ' disabled title="Already on GitHub. Use Update to change the issue."' : ''} style="margin-top:2px;accent-color:var(--app-accent)">
+            <input type="checkbox" class="gh-push-cb" data-item-id="${escHtml(i.id)}"${link?.current ? ` disabled title="${link.imported ? 'Imported from GitHub.' : 'Already on GitHub. Use Update to change the issue.'}"` : ''} style="margin-top:2px;accent-color:var(--app-accent)">
             <div style="flex:1;min-width:0">
               <div style="font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(i.title||i.id)}</div>
               <div style="font-size:11px;color:var(--app-text-muted);margin-top:1px">${escHtml(i.id)} · ${escHtml(i.type||'Task')} · ${escHtml(i.status||'open')}${linkedBadge}</div>

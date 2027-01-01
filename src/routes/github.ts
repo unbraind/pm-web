@@ -63,6 +63,9 @@ async function ghFetch(url: string, token: string, opts: RequestInit = {}): Prom
 /** Longest wait for one GitHub answer; without it a silent connection holds the request for minutes. */
 const GITHUB_TIMEOUT_MS = 30_000;
 
+/** Exit code of the pm CLI for an unknown or deleted item. */
+const PM_NOT_FOUND = 3;
+
 /** Added to a failure after which GitHub may still have created the issue. */
 const CREATION_UNCERTAIN = "GitHub may have created the issue; check there before you push this item again";
 
@@ -82,12 +85,14 @@ interface GithubIssue {
   html_url: string;
 }
 
-/** The stored link between a pm item and the GitHub issue it was pushed to. */
+/** The stored link between a pm item and the GitHub issue it was pushed to or imported from. */
 interface ItemLink {
   pm_item_id: string;
   issue_number: number;
   issue_url: string;
   synced_at: string;
+  /** Whether the item was created from the issue, whose text was written on GitHub. */
+  imported: boolean;
 }
 
 /**
@@ -113,7 +118,7 @@ function isLinkIn(link: Pick<ItemLink, "issue_url">, repository: { owner: string
 /** Read every GitHub link of a project, newest first. */
 async function projectItemLinks(projectId: string): Promise<ItemLink[]> {
   const result = await pool.query<ItemLink>(
-    `SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`,
+    `SELECT pm_item_id, issue_number, issue_url, synced_at, imported FROM pm_github_item_links WHERE project_id = $1 ORDER BY synced_at DESC`,
     [projectId]
   );
   return result.rows;
@@ -126,7 +131,7 @@ async function projectItemLinks(projectId: string): Promise<ItemLink[]> {
  */
 async function findItemLink(projectId: string, itemId: string): Promise<ItemLink | undefined> {
   const result = await pool.query<ItemLink>(
-    `SELECT pm_item_id, issue_number, issue_url, synced_at FROM pm_github_item_links
+    `SELECT pm_item_id, issue_number, issue_url, synced_at, imported FROM pm_github_item_links
      WHERE project_id = $1 AND (pm_item_id = $2 OR right($2, length(pm_item_id) + 1) = '-' || pm_item_id)
      ORDER BY pm_item_id = $2 DESC, synced_at DESC LIMIT 1`,
     [projectId, itemId]
@@ -206,14 +211,48 @@ async function locateLinkedIssue(projectId: string, itemId: string, link: ItemLi
   throw new Error(`already linked to ${link.issue_url}, but GitHub does not show that issue (HTTP ${resp.status}). Check the access of the GitHub token`);
 }
 
-/** Store the issue of a pm item, replacing an earlier link. */
-async function saveItemLink(projectId: string, itemId: string, issue: GithubIssue): Promise<void> {
+/**
+ * Store the issue of a pm item, replacing an earlier link.
+ *
+ * @param projectId - The project of the item.
+ * @param itemId - The full id of the item.
+ * @param issue - The issue on GitHub.
+ * @param imported - Whether the item was created from the issue.
+ */
+async function saveItemLink(projectId: string, itemId: string, issue: GithubIssue, imported = false): Promise<void> {
   await pool.query(
-    `INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, synced_at)
-     VALUES ($1, $2, $3, $4, NOW())
-     ON CONFLICT (project_id, pm_item_id) DO UPDATE SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, synced_at = NOW()`,
-    [projectId, itemId, issue.number, issue.html_url]
+    `INSERT INTO pm_github_item_links (project_id, pm_item_id, issue_number, issue_url, imported, synced_at)
+     VALUES ($1, $2, $3, $4, $5, NOW())
+     ON CONFLICT (project_id, pm_item_id) DO UPDATE
+     SET issue_number = EXCLUDED.issue_number, issue_url = EXCLUDED.issue_url, imported = EXCLUDED.imported, synced_at = NOW()`,
+    [projectId, itemId, issue.number, issue.html_url, imported]
   );
+}
+
+/**
+ * Find the item that already belongs to an issue.
+ *
+ * The links of items that were deleted since are removed, so that their issue
+ * can be imported again.
+ *
+ * @param access - The project and its owner.
+ * @param projectId - The project to search.
+ * @param issue - The issue on GitHub.
+ * @returns The id of the item, or `null` when the issue has none.
+ * @throws When the tracker does not say whether the linked item exists.
+ */
+async function findIssueItem(access: GithubProjectAccess, projectId: string, issue: GithubIssue): Promise<string | null> {
+  const links = await pool.query<{ pm_item_id: string }>(
+    `SELECT pm_item_id FROM pm_github_item_links WHERE project_id = $1 AND lower(issue_url) = lower($2) ORDER BY synced_at`,
+    [projectId, issue.html_url]
+  );
+  for (const { pm_item_id: itemId } of links.rows) {
+    const result = await runPm({ args: ["get", itemId, "--json"], userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
+    if (result.ok) return itemId;
+    if (result.exitCode !== PM_NOT_FOUND) throw new Error(`already linked to ${itemId}, but that item could not be read`);
+    await pool.query(`DELETE FROM pm_github_item_links WHERE project_id = $1 AND pm_item_id = $2`, [projectId, itemId]);
+  }
+  return null;
 }
 
 /**
@@ -262,7 +301,7 @@ async function withGithubIssues(
   const started = await extend().catch((error: unknown) => { logError("github_lease_error", error); return null; });
   if (started === null) { refuseUnchanged(res, 503, "The database did not answer. Nothing was changed; try again."); return; }
   // An offline queue keeps a change that gets 429, while repeated 5xx answers would stop it.
-  if (!started) { refuseUnchanged(res, 429, "Another push or update of this project is still running. Try again when it is finished."); return; }
+  if (!started) { refuseUnchanged(res, 429, "Another import, push or update of this project is still running. Try again when it is finished."); return; }
   try {
     const gh = await resolveRepository(projectId, linked).catch((error: unknown) => { refuseUnchanged(res, 502, errorText(error)); return null; });
     if (gh) await work(gh, extend);
@@ -610,7 +649,7 @@ router.get("/issues", async (req: AuthRequest, res) => {
   }
 });
 
-// POST /api/projects/:id/github/import — import selected GitHub issues as pm items
+// POST /api/projects/:id/github/import — import selected GitHub issues as pm items; issues that already have an item are refused
 router.post("/import", ownProjectMutation(async (req: AuthRequest, res) => {
   const access = await requireGithubEditAccess(req, res);
   if (!access) return;
@@ -641,50 +680,56 @@ router.post("/import", ownProjectMutation(async (req: AuthRequest, res) => {
     issueNumbers.push(value);
   }
 
-  const gh = await requireRepoAndToken(res, routeParam(req, "id"), access.ownerUserId, "No GitHub repo linked");
-  if (!gh) return;
-  const { owner, repo, token } = gh;
-
+  const linked = await requireRepoAndToken(res, routeParam(req, "id"), access.ownerUserId, "No GitHub repo linked");
+  if (!linked) return;
+  const projectId = routeParam(req, "id");
   const created: string[] = [];
   const errors: string[] = [];
 
-  for (const num of issueNumbers) {
-    try {
-      const resp = await ghFetch(
-        issueApiUrl(gh, num),
-        token
-      );
-      if (!resp.ok) { errors.push(`#${num}: not found`); continue; }
-      const issue = (await resp.json()) as GitHubIssue;
+  await withGithubIssues(res, projectId, linked, async (gh, extend) => {
+    for (const num of new Set(issueNumbers)) {
+      try {
+        if (!await extend()) { errors.push(`#${num}: not imported, because another import or push of this project has started`); continue; }
+        const resp = await ghFetch(
+          issueApiUrl(gh, num),
+          gh.token
+        );
+        if (!resp.ok) { errors.push(`#${num}: not found`); continue; }
+        const issue = (await resp.json()) as GitHubIssue;
+        const existing = await findIssueItem(access, projectId, issue);
+        if (existing) { errors.push(`#${num}: already linked to ${existing}`); continue; }
 
-      const tags = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")).filter(Boolean).join(",");
-      const body = `GitHub: ${owner}/${repo}#${num}\nURL: ${issue.html_url}\n\n${issue.body || ""}`.trim();
-      const type = issue.labels.some(l => l.name.toLowerCase().includes("bug")) ? "Bug" : "Issue";
+        const tags = issue.labels.map(l => l.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")).filter(Boolean).join(",");
+        const body = `GitHub: ${gh.owner}/${gh.repo}#${num}\nURL: ${issue.html_url}\n\n${issue.body || ""}`.trim();
+        const type = issue.labels.some(l => l.name.toLowerCase().includes("bug")) ? "Bug" : "Issue";
 
-      const args = [
-        "create",
-        "--title", issue.title,
-        "--type", type,
-        "--body", body,
-      ];
-      if (tags) args.push("--tags", tags);
-      if (issue.assignee) args.push("--assignee", issue.assignee.login);
+        const args = [
+          "create",
+          "--title", issue.title,
+          "--type", type,
+          "--body", body,
+        ];
+        if (tags) args.push("--tags", tags);
+        if (issue.assignee) args.push("--assignee", issue.assignee.login);
 
-      const result = await runPm({ args, userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
-      if (result.ok && result.parsed) {
-        // `pm create --json` (and the in-process SDK dispatcher) return the flat
-        // envelope { id, status, changed_field_count } — no `item` wrapper.
-        const parsed = result.parsed as { id?: string };
-        created.push(parsed.id || `#${num}`);
-      } else {
-        errors.push(`#${num}: ${result.stderr || "create failed"}`);
+        const result = await runPm({ args, userId: access.ownerUserId, slug: access.slug, jsonOutput: true });
+        if (result.ok && result.parsed) {
+          // `pm create --json` (and the in-process SDK dispatcher) return the flat
+          // envelope { id, status, changed_field_count } — no `item` wrapper.
+          const parsed = result.parsed as { id?: string };
+          if (!parsed.id) throw new Error("the item was created, but its id is unknown. Do not import this issue again");
+          await saveItemLink(projectId, parsed.id, issue, true)
+            .catch((error: unknown) => { throw new Error(`item ${parsed.id} was created, but its link could not be saved. Do not import this issue again`, { cause: error }); });
+          created.push(parsed.id);
+        } else {
+          errors.push(`#${num}: ${result.stderr || "create failed"}`);
+        }
+      } catch (err) {
+        errors.push(`#${num}: ${errorText(err)}`);
       }
-    } catch (err) {
-      errors.push(`#${num}: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }
-
-  res.json({ created, errors, total: issueNumbers.length });
+    res.json({ created, errors, total: issueNumbers.length });
+  });
 }));
 
 // GET /api/projects/:id/github/links — fetch pm-item ↔ GitHub-issue links
@@ -740,7 +785,7 @@ router.post("/push", ownProjectMutation(async (req: AuthRequest, res) => {
         const link = await findItemLink(projectId, itemId);
         const located = link ? await locateLinkedIssue(projectId, itemId, link, gh) : "elsewhere";
         if (typeof located === "object") {
-          errors.push(`${itemId}: already linked to #${located.number}; use Update to change that issue`);
+          errors.push(`${itemId}: already linked to #${located.number}${link?.imported ? "" : "; use Update to change that issue"}`);
           continue;
         }
 
@@ -799,6 +844,10 @@ router.patch("/push/:itemId", ownProjectMutation(async (req: AuthRequest, res) =
   await withGithubIssues(res, projectId, context.gh, async gh => {
     const link = await findItemLink(projectId, itemId);
     if (!link) { res.status(404).json({ error: "No linked GitHub issue for this item" }); return; }
+    if (link.imported) {
+      res.status(409).json({ error: `The item was imported from issue #${link.issue_number}. Update would replace the text that was written on GitHub.` });
+      return;
+    }
 
     const located = await locateLinkedIssue(projectId, itemId, link, gh)
       .catch((error: unknown) => { refuseUnchanged(res, 502, `${itemId}: ${errorText(error)}`); return null; });

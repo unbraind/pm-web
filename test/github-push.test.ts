@@ -1,12 +1,12 @@
 /**
- * Pushing pm items to GitHub through the production app, Postgres and a real
+ * Exchanging pm items and GitHub issues through the production app, Postgres and a real
  * tracker. Only outbound `api.github.com` calls are answered by the test.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
@@ -51,8 +51,10 @@ async function setup(t: TestContext, count: number, answer: (call: GithubCall, c
     });
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  const links = async () => (await request("GET", "links")).body.links as { pm_item_id: string; issue_url: string; synced_at: string; current: boolean }[];
-  return { projectId: project.id, pmRoot, items, calls, link, links, request, push: (itemIds: string[], key?: string) => request("POST", "push", { itemIds }, key) };
+  const links = async () => (await request("GET", "links")).body.links as { pm_item_id: string; issue_url: string; synced_at: string; current: boolean; imported: boolean }[];
+  const importIssues = async (...issueNumbers: number[]) => (await request("POST", "import", { issueNumbers })).body as { created: string[]; errors: string[] };
+  const pm = (...args: string[]) => execFileSync("pm", ["--pm-path", pmRoot, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  return { projectId: project.id, pmRoot, pm, importIssues, items, calls, link, links, request, push: (itemIds: string[], key?: string) => request("POST", "push", { itemIds }, key) };
 }
 
 /** A GitHub with numbered issues per repository, renamed repositories, transferred issues and fixed error answers. */
@@ -72,7 +74,8 @@ function fakeGithub() {
       if (method === "POST") issues.add(created);
       const key = method === "POST" ? created : redirects.get(`${repo}#${number}`) ?? `${repo}#${number}`;
       if (!issues.has(key)) return Response.json({ message: "Not Found" }, { status: 404 });
-      return Response.json({ number: Number(key.split("#")[1]), html_url: `https://github.com/Octo/${key.replace("#", "/issues/")}`, state: "open" });
+      return Response.json({ number: Number(key.split("#")[1]), html_url: `https://github.com/Octo/${key.replace("#", "/issues/")}`, state: "open",
+        title: `Issue ${key}`, body: "Written on GitHub", labels: [{ name: "Bug" }], assignee: null });
     },
   };
 }
@@ -85,6 +88,13 @@ async function setupItem(t: TestContext) {
   const github = fakeGithub();
   const f = await setup(t, 1, github.answer);
   return { ...f, github, id: f.items[0]! };
+}
+
+/** Make every insert into one table fail until the mock is restored. */
+function failInserts(t: TestContext, table: string) {
+  const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+  return t.mock.method(pool, "query", ((...args: unknown[]) =>
+    String(args[0]).includes(`INSERT INTO ${table}`) ? Promise.reject(new Error("no connection")) : query(...args)) as typeof pool.query);
 }
 
 /** Wait until the app has released a request key, which happens shortly after its answer. */
@@ -234,9 +244,7 @@ test("a request that changed nothing can be repeated with the same key", { timeo
 test("a push that cannot take the lock can be repeated with the same key", { timeout: 60_000 }, async t => {
   const { id, ...f } = await setupItem(t);
   const key = randomUUID();
-  const query = pool.query.bind(pool) as (...args: unknown[]) => unknown;
-  const failing = t.mock.method(pool, "query", ((...args: unknown[]) =>
-    String(args[0]).includes("INSERT INTO pm_github_leases") ? Promise.reject(new Error("no connection")) : query(...args)) as typeof pool.query);
+  const failing = failInserts(t, "pm_github_leases");
   assert.equal((await f.push([id], key)).status, 503);
   failing.mock.restore();
   await keyReleased(key);
@@ -283,4 +291,61 @@ test("Update refuses unknown items and items without a linked issue", async t =>
   assert.equal((await f.request("PATCH", "push/unknown")).status, 404);
   assert.match(String(((await f.push(["unknown"])).body.errors as string[])[0]), /unknown: item not found/);
   assert.deepEqual(writes(f.calls), []);
+});
+
+test("an issue is imported once, and its text on GitHub is never replaced", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#1").add("one#2");
+  const first = await f.importIssues(1, 1);
+  assert.deepEqual([first.created.length, first.errors], [1, []]);
+  const [id] = first.created as [string];
+  assert.match(f.pm("get", id, "--json"), /Written on GitHub/);
+  assert.deepEqual((await f.links()).map(link => [link.pm_item_id, link.issue_url, link.current, link.imported]),
+    [[id, "https://github.com/Octo/one/issues/1", true, true]]);
+
+  assert.deepEqual(await f.importIssues(1), { created: [], errors: [`#1: already linked to ${id}`], total: 1 });
+  assert.deepEqual((await f.push([id])).body.errors, [`${id}: already linked to #1`]);
+  const update = await f.request("PATCH", `push/${id}`);
+  assert.equal(update.status, 409);
+  assert.match(String(update.body.error), /would replace the text that was written on GitHub/);
+  assert.deepEqual(writes(f.calls), []);
+
+  f.pm("close", id, "Done");
+  assert.deepEqual((await f.importIssues(1)).created, [], "a finished item still belongs to its issue");
+  f.pm("delete", id);
+  const again = await f.importIssues(1, 2);
+  assert.equal(again.created.length, 2, "a deleted item does not block its issue");
+  assert.deepEqual((await f.links()).map(link => link.pm_item_id).sort(), [...again.created].sort());
+});
+
+test("an issue created by a push is not imported as a second item", async t => {
+  const { id, ...f } = await setupItem(t);
+  await f.push([id]);
+  assert.deepEqual((await f.importIssues(1)).errors, [`#1: already linked to ${id}`]);
+  assert.equal((await f.request("PATCH", `push/${id}`)).status, 200);
+});
+
+test("an imported item can be pushed to another repository and updated there", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#1");
+  const [id] = (await f.importIssues(1)).created as [string];
+  await f.link("two");
+  assert.equal(((await f.push([id])).body.pushed as unknown[]).length, 1);
+  assert.equal((await f.request("PATCH", `push/${id}`)).status, 200);
+  assert.deepEqual(writes(f.calls), ["POST /repos/Octo/two/issues", "PATCH /repos/Octo/two/issues/1"]);
+});
+
+test("an import says when its item was created without a link, and never guesses about an unreadable item", async t => {
+  const { github, ...f } = await setupItem(t);
+  github.issues.add("one#1");
+  const failing = failInserts(t, "pm_github_item_links");
+  assert.match((await f.importIssues(1)).errors[0]!, /#1: item \S+ was created, but its link could not be saved/);
+  failing.mock.restore();
+
+  const [id] = (await f.importIssues(1)).created as [string];
+  const files = (await readdir(f.pmRoot, { recursive: true })).filter(file => path.basename(file) === `${id}.toon`);
+  assert.equal(files.length, 1);
+  await writeFile(path.join(f.pmRoot, files[0]!), "{{{");
+  assert.deepEqual((await f.importIssues(1)).errors, [`#1: already linked to ${id}, but that item could not be read`]);
+  assert.deepEqual((await f.links()).map(link => link.pm_item_id), [id]);
 });
