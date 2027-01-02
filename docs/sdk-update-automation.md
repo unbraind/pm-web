@@ -14,8 +14,9 @@ standalone SDK version and executes the extension's real `web status` handler.
 An incompatible future update fails acceptance; changing the floor requires a
 deliberate manifest edit and the same acceptance checks.
 
-The current candidate pins published SDK 2026.10.10, pm-ops 2026.10.6 and pm-changelog
-2026.10.5. The supported extension-host minimum remains 2026.10.4. The behavioral
+The candidate of October 2026 pinned published SDK 2026.10.10, pm-ops 2026.10.6 and
+pm-changelog 2026.10.5, with 2026.10.4 as the supported extension-host minimum. `package.json`
+and `manifest.json` have the current versions. The behavioral
 automation regression simulates dependency-only updates, including a year
 rollover, and rejects old SDKs, ranges and malformed floors. Restoring the
 original equality assertion makes the regression fail on the real SDK update.
@@ -405,7 +406,7 @@ TypeScript consumer. Source, tests and generated distribution bytes are unchange
 No new test or dependency-only source-revert claim is introduced.
 
 The package and manifest version remain 2026.10.9; the independently tested
-minimum extension host remains 2026.10.4. Registry checks confirm the existing
+minimum extension host was 2026.10.4 then. Registry checks confirm the existing
 pm-ops 2026.10.6 and pm-changelog 2026.10.5 pins remain current. pm-graph remains
 2026.10.5. Node 24.19.0, npm 11.17.0 and native Bun 1.3.5 run the checks.
 
