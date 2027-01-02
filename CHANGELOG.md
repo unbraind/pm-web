@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Security
+
+- Use a patched glob in the coverage tool ([pm-web-glob-15](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-glob-15.toon))
+
 ## 2027.1.2 - 2027-01-02
 
 ### Fixed
