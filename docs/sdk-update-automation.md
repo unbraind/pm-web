@@ -14,8 +14,9 @@ standalone SDK version and executes the extension's real `web status` handler.
 An incompatible future update fails acceptance; changing the floor requires a
 deliberate manifest edit and the same acceptance checks.
 
-The current candidate pins published SDK 2026.10.10, pm-ops 2026.10.6 and pm-changelog
-2026.10.5. The supported extension-host minimum was 2026.10.4 then; it is 2026.11.23 now. The behavioral
+The candidate of October 2026 pinned published SDK 2026.10.10, pm-ops 2026.10.6 and
+pm-changelog 2026.10.5, with 2026.10.4 as the supported extension-host minimum. `package.json`
+and `manifest.json` have the current versions. The behavioral
 automation regression simulates dependency-only updates, including a year
 rollover, and rejects old SDKs, ranges and malformed floors. Restoring the
 original equality assertion makes the regression fail on the real SDK update.
