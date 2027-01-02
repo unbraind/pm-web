@@ -8,8 +8,9 @@ The standalone SDK remains exact-pinned. `manifest.json` declares a separately
 supported extension-host minimum. Both versions must meet the certified SDK API
 baseline, 2026.11.23, and the standalone version must meet the host floor. That
 baseline is the oldest certified SDK contract for the complete readers,
-mutation subscriptions and extension commands used here. With older versions,
-`web inbox` never ends when a program starts it through `PmClient.run`. Matching older pins cannot lower it silently.
+mutation subscriptions and extension commands used here. Before 2026.11.23,
+`web inbox` never ended when a program started it through `PmClient.run` with a `cwd`;
+the manifest refuses those hosts now. Matching older pins cannot lower it silently.
 Packed acceptance installs the actual archive with npm and native Bun on both
 the declared minimum host and current host, resolves the standalone SDK
 independently and executes the real extension handler in disposable trackers.

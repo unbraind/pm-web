@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[1]: compatibility
 created_at: "2027-01-02T05:16:27.380Z"
-updated_at: "2027-01-02T05:18:30.610Z"
+updated_at: "2027-01-02T05:37:45.692Z"
 closed_at: "2027-01-02T05:16:36.522Z"
 completed_at: "2027-01-02T05:16:36.522Z"
 author: claude-orchestrator
@@ -15,9 +15,11 @@ repro_steps: "Install @unbrained/pm-web@2027.1.1, the release before this change
 resolution: "manifest.json names pm 2026.11.23, so an older pm refuses the package with a clear message."
 expected_result: With pm 2026.11.23 every command answers. An older pm is refused.
 actual_result: "With pm 2026.11.23 every command answered. With 2026.10.4 and 2026.11.22, a command that PmClient.run started with a cwd did not end."
-files[3]{path,scope}:
+files[5]{path,scope}:
   docs/dependency-update-policy.md,project
+  docs/sdk-update-automation.md,project
   manifest.json,project
+  README.md,project
   test/packaging.test.ts,project
 close_reason: "The published package was installed next to pm 2026.11.23, and each of its commands answered when it was started through PmClient.run. With pm 2026.11.22 it still failed."
 body: ""

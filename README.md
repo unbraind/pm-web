@@ -325,7 +325,8 @@ HTTP compatibility route remains deliberately paginated for interactive clients,
 but uses the canonical SDK list action with all statuses and a scoped cursor; consumers that need the whole
 workspace must use a complete-read endpoint rather than assembling a page as if
 it were the corpus. The standalone server exact-pins its pm CLI/SDK in
-`package.json`. The extension manifest declares a separate supported-host minimum;
+`package.json`. The extension manifest declares a separate supported-host minimum,
+pm CLI 2026.11.23;
 packed acceptance exercises that minimum and the current SDK host under npm and
 native Bun. Dependency-only updates preserve the minimum unless those checks
 require a deliberate compatibility change. See [SDK update automation](https://github.com/unbraind/pm-web/blob/main/docs/sdk-update-automation.md).
