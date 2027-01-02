@@ -1,20 +1,20 @@
 id: pm-web-minimum-pm
-title: "Require pm 2026.11.23, because older versions cannot install the package"
+title: "Require pm 2026.11.23, because with older versions a command started through the SDK can wait forever"
 description: "With pm 2026.10.4, web inbox did not answer when a program started it through PmClient.run with a folder. A read inside of the command waits for the extensions that the command itself holds, so it never ends. pm repaired this in 2026.11.23. No test starts the commands this way with the oldest version. A search over the published versions of pm found 2026.11.23 as the first one with which the package installs and every command answers; with 2026.11.22 it does not."
 type: Issue
 status: closed
 priority: 2
 tags[1]: compatibility
 created_at: "2027-01-02T05:16:27.380Z"
-updated_at: "2027-01-02T05:55:56.166Z"
+updated_at: "2027-01-02T05:57:36.541Z"
 closed_at: "2027-01-02T05:16:36.522Z"
 completed_at: "2027-01-02T05:16:36.522Z"
 author: claude-orchestrator
 acceptance_criteria: "manifest.json names 2026.11.23, and the documentation names no other minimum."
-repro_steps: "Install @unbrained/pm-web@2027.1.1, the release before this change, with pm 2026.10.4."
+repro_steps: "Install @unbrained/pm-web@2027.1.1, the release before this change, with pm 2026.10.4 and start its commands through PmClient.run with cwd."
 resolution: "manifest.json names pm 2026.11.23, so an older pm refuses the package with a clear message."
-expected_result: pm 2026.11.23 installs the package. An older pm is refused with the version to install.
-actual_result: "pm 2026.11.23 installed the package. 2026.10.4 and 2026.11.22 stopped with: the SDK does not provide an export named ."
+expected_result: With pm 2026.11.23 every command answers. An older pm is refused.
+actual_result: "With pm 2026.11.23 every command answered. With 2026.10.4 and 2026.11.22, a command that PmClient.run started with a cwd did not end."
 files[5]{path,scope}:
   docs/dependency-update-policy.md,project
   docs/sdk-update-automation.md,project
