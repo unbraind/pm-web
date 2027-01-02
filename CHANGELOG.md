@@ -6,6 +6,10 @@
 
 - Require pm 2026.11.23, because with older versions a command started through the SDK can wait forever ([pm-web-minimum-pm](https://github.com/unbraind/pm-web/blob/main/.agents/pm/issues/pm-web-minimum-pm.toon))
 
+### Security
+
+- Use a patched glob in the coverage tool ([pm-web-glob-15](https://github.com/unbraind/pm-web/blob/main/.agents/pm/chores/pm-web-glob-15.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Fixed
